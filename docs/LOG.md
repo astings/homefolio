@@ -4,14 +4,14 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [Foundation](#2026-12-25--foundation) · planning only |
-| Next | [S01 — Find out what USB can read](superpowers/plans/2026-12-25-homefolio.md#s01--find-out-what-usb-can-read) |
+| Last completed | [S01](#2026-12-25--s01) · verified read-only USB probe |
+| Next | [S02 — Choose the Mac interface](superpowers/plans/2026-12-25-homefolio.md#s02--choose-the-mac-interface) |
 | Active owner | Unclaimed |
-| Open input | First test iPhone model and iOS build. No supported version has been established. |
+| Open input | GPUI accessibility, interaction and packaging evidence. No phone required for S02. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Take S01 only. Evaluate Rust USB access starting with the candidate in the research notes. Work read-only, document what can be seen, and leave an invented fixture and a reproducible check for S02 and S03. If no test phone is available, mark the hardware check open. Update the log and stop before UI work.
+> Read AGENTS.md and docs/LOG.md. Take S02 only. Try GPUI with tests/fixtures/phone.plist and synthetic artwork. Check cross-page dragging with delayed images, keyboard moves, VoiceOver and a packaged Mac launch. Assess MCP bundling and signed updates. Use the same trial in Tauri only if GPUI hits a material blocker. Record evidence, update the handoff and stop before S03.
 
 ## How to hand off
 
@@ -40,3 +40,19 @@ Initialized the local repository, compared the [three references](RESEARCH.md#wh
 **For S05** — The references disagree about preserving widget settings and gaps. Read the [test matrix](RESEARCH.md#the-first-experiment) before designing the first write. Include a physical comparison on the test phone even if the returned layout matches.
 
 **For S09** — The owner has an Apple developer account. Confirm signing access and the release destination at that point. No distribution or repository visibility decision has been made.
+
+### 2026-12-25 — S01
+
+**Codex · complete · main**
+
+Delivered the [read-only Rust probe](../src/bin/probe/main.rs), [compatibility report](RESEARCH.md#s01-results) and [synthetic example](../tests/fixtures/phone.plist) requested in the foundation handoff. The owner authorized reads, supplied four screenshots and confirmed a physical reconnect. No writes. No personal captures were saved in the project.
+
+**Hardware** — Built with `cargo build --locked --offline --bin probe`. Ran `target/debug/probe --usb` with local socket access. Two fresh reads matched within each run. Counts matched the four screenshots and stayed stable after reconnecting. No locked or unpaired test. See the report for remaining limits.
+
+**Offline checks** — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (four passing), `cargo run --locked --offline --bin probe`, `plutil -lint tests/fixtures/phone.plist` and Git whitespace checks passed.
+
+**For S02** — The fixture has a dock, two pages, a folder with two pages and missing artwork. Use the sample as offline data. The six display-only matches on hardware all had inventory flags for placeholders or demoted apps. One still returned icon art.
+
+**For S03 and S05** — Keep placement identity separate from bundle identity. Preserve unknown data and display-only records. The inventory includes many hidden entries. S01 established no safe reconstruction of the App Library and no write compatibility.
+
+**For S07** — The tested category attribute was empty. Investigate other local sources before considering an opt-in lookup.

@@ -1,6 +1,41 @@
 # Research notes
 
-Reviewed on 2026-12-25. Everything below is a report from another project or a question for Homefolio. No device tests have run here.
+The [S01 results](#s01-results) describe our own hardware observations. The references and test matrix below them describe external reports and checks for future sessions.
+
+## S01 results
+
+**2026-12-25 · USB read verified on one device.** [iPhone 16 Pro](https://everymac.com/ultimate-mac-lookup/?identify=iPhone17%2C1) (`iPhone17,1`), iOS 27.2.1 (24B156), Apple silicon Mac running macOS 27.2.1 (26B131), Rust 1.100.1. See the [session log](LOG.md#2026-12-25--s01) and [reproduction steps](../README.md#run-the-probe).
+
+**Decision** — Keep [idevice 0.1.68](https://docs.rs/idevice/0.1.68/idevice/) pinned for the next read-only integration. Its [MIT license](https://github.com/jkcoxson/idevice/blob/d32c8189c51c2789496b0768039419c3705498c3/LICENSE.txt) and tested coverage make it a viable candidate. Include its notice when distributing and review transitive dependencies before release. No second USB library was needed.
+
+### Hardware comparison
+
+The [probe](../src/bin/probe/usb.rs) reused Finder trust via local usbmuxd and lockdown. It read SpringBoard format 2, icon metrics and PNG samples, and browsed selected inventory fields with placeholders enabled. Trust succeeded before and after a physical cable reconnect. A sandbox denial of local socket access was resolved by running the same binary with socket access. No device trust failure was observed. Locked and unpaired cases remain untested.
+
+Each run compared two fresh SpringBoard and installation proxy sessions. Decoded layouts, metrics and inventory sorted by bundle ID matched within each pair. The visible counts also stayed stable across the reconnect. We retained only aggregate observations between runs. The library normalizes date precision, so this check compares decoded values.
+
+| Page in screenshot order | Visible items / USB items | Visible folders / USB folders | Visible widgets / USB widgets |
+| --- | --- | --- | --- |
+| 1 | 14 / 14 | 3 / 3 | 2 / 2 |
+| 2 | 17 / 17 | 8 / 8 | 1 / 1 |
+| 3 | 18 / 18 | 9 / 9 | 2 / 2 |
+| 4 | 15 / 15 | 4 / 4 | 3 / 3 |
+
+| Feature | Observation and limits |
+| --- | --- |
+| Grid and folders | **Observed** a 4 × 6 grid and four dock items with a reported limit of four. The phone returned 24 folders with 28 internal pages and a 3 × 3 folder grid. Screenshots confirmed top-level counts. Individual item order and folder interiors were not audited. |
+| Widgets | **Observed** six small and two medium widgets, matching the screenshots. Only one exposed a nonempty `userSelectedElementIdentifier`. No multi-element stack was identified. Preserving settings remains **unknown**. |
+| Identity | **Observed** 201 distinct direct bundle IDs plus six entries with only a display ID matching the inventory. All six matched a placeholder or demoted app flag. Carry those records forward intact. Joining them by display ID is an **inference** and cannot justify rewriting them. |
+| App Library | **Observed** 430 distinct inventory IDs, 203 hidden tags and seven placeholder or demoted IDs. After matching the six display IDs, 223 inventory IDs had no corresponding app icon. This includes potential system entries. Actual Library membership remains **unknown**. |
+| Categories | **Observed** zero nonempty `LSApplicationCategoryType` strings in this browse response. S07 needs another source or user corrections. This does not rule out other metadata. |
+| Artwork | **Observed** 192 × 192 PNG headers for all seven sampled IDs, including one display-only match. Final sequential batches took 91 ms and 76 ms. The probe checks headers only. Cache state, pixel fidelity, alternate icons and failure behavior on missing artwork remain **unknown**. |
+| Gaps, hidden pages and web clips | **Unknown**. No controlled example or confirmed web clip. Four visible pages matching four returned lists cannot prove visibility or cell coordinates. |
+
+### Offline example and write boundary
+
+The [invented plist](../tests/fixtures/phone.plist) combines three responses for repeatable offline checks. The display-only item matching a placeholder reproduces the difficult identity case above. The duplicate label, repeated placement, two-page folder, widget stack, clip, unplaced app and opaque record are deliberate test inputs. No screenshot or phone capture is in the fixture.
+
+**S05 recommendation** — Keep this personal layout read-only. First test recovery offline. On a separately authorized, disposable test layout, use one visible page with two ordinary installed apps, unchanged dock, known inventory and no folders, widgets, gaps, hidden pages, clips, placeholders or ambiguous items. Swap the two apps only after independently establishing what must stay off the page and validating recovery. Check all pages, the dock and Library before and after restore. If the inventory cannot be reconciled, stop before writing.
 
 ## What to borrow
 

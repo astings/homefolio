@@ -1,0 +1,10 @@
+[package]
+name = "homefolio"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+idevice = { version = "=0.1.68", default-features = false, features = ["ring", "usbmuxd", "springboardservices", "installation_proxy"] }
+plist = "1.8"
+tokio = { version = "1", features = ["macros", "rt", "time"] }

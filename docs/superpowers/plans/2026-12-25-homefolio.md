@@ -15,7 +15,7 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 ## S01 — Find out what USB can read
 
-- [ ] **Deliver a compatibility report and a repeatable read-only probe.** Start here. Investigate Rust device access and licensing. Follow the [observation table](../../RESEARCH.md#the-first-experiment), including how to obtain real icon images. Capture a synthetic layout that reproduces the hardest observed case.
+- [x] **Deliver a compatibility report and a repeatable read-only probe.** See the [S01 results](../../RESEARCH.md#s01-results), [run instructions](../../../README.md#run-the-probe) and [synthetic layout](../../../tests/fixtures/phone.plist).
 
 **Pass when** two independent reads on a named model and OS build have been compared with the visible phone. Record stable fields, omissions, trust failures and changes after reconnecting in the research notes. Recommend the smallest layout that could safely be tested in S05. Zero writes.
 
