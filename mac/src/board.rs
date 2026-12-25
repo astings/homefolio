@@ -500,14 +500,12 @@ impl Editor {
                             .child("Approximate grid · USB read only"),
                     ),
             )
-            .when(!self.connection.live() && !self.connection.busy(), |el| {
-                el.child(
-                    button("sharing", self.sharing_label())
-                        .aria_keyshortcuts("Meta+K")
-                        .when(self.share.is_some(), accent)
-                        .on_click(cx.listener(|this, _, w, cx| this.open_sharing(w, cx))),
-                )
-            })
+            .child(
+                button("sharing", format!("{}  ⌘K", self.sharing_label()))
+                    .aria_keyshortcuts("Meta+K")
+                    .when(self.share.is_some(), accent)
+                    .on_click(cx.listener(|this, _, w, cx| this.open_sharing(w, cx))),
+            )
             .child(
                 button("undo", "Undo")
                     .aria_keyshortcuts("Meta+Z")
@@ -837,7 +835,7 @@ impl Render for Editor {
             .capture_key_down(cx.listener(Self::key));
         if self.sharing || self.profiles.is_some() || self.organizer.is_some() {
             let (title, panel) = if self.sharing {
-                ("MCP sharing", self.sharing_panel(height, cx))
+                ("MCP server", self.sharing_panel(height, cx))
             } else if self.profiles.is_some() {
                 ("Profiles", self.profile_panel(cx))
             } else {

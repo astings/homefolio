@@ -134,6 +134,9 @@ impl Editor {
     }
 
     fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sharing {
+            self.status.clear();
+        }
         self.profiles = None;
         self.organizer = None;
         self.sharing = false;
@@ -502,6 +505,12 @@ impl Editor {
 
 fn main() -> std::io::Result<()> {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--mcp") {
+        use std::io::IsTerminal;
+        if std::io::stdin().is_terminal() {
+            eprintln!(
+                "Homefolio MCP server ready on stdio. Waiting for an MCP client. Press Ctrl-C to exit."
+            );
+        }
         return mcp::serve(
             std::io::stdin().lock(),
             std::io::stdout().lock(),

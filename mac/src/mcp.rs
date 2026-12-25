@@ -2,8 +2,31 @@
 
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
+use std::process::{Command, Stdio};
 
 const MAX_MESSAGE: u64 = 64 * 1024;
+const INIT: &str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"Homefolio check","version":"1"}}}"#;
+const READY: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+const LIST: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+
+/// Check the same executable a client starts, without requesting access to a draft.
+pub(super) fn check_server() -> io::Result<bool> {
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg("--mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let sent = writeln!(child.stdin.take().unwrap(), "{INIT}\n{READY}\n{LIST}");
+    let output = child.wait_with_output()?;
+    sent?;
+    let replies = serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(output.status.success()
+        && replies.len() == 2
+        && replies[0]["result"]["serverInfo"]["name"] == "Homefolio"
+        && replies[1]["result"] == tools())
+}
 
 enum Phase {
     New,
@@ -206,8 +229,6 @@ fn tools() -> Value {
 mod tests {
     use super::*;
 
-    const INIT: &str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}"#;
-    const READY: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
     const READ: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_draft","_meta":{"progressToken":7}}}"#;
     const PING: &str = r#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#;
 
@@ -222,6 +243,15 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn server_check_lists_the_tools_without_touching_a_draft() {
+        let input = format!("{INIT}\n{READY}\n{LIST}\n");
+        let replies = exchange(input.as_bytes(), |_, _| panic!("check accessed the draft"));
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0]["result"]["serverInfo"]["name"], "Homefolio");
+        assert_eq!(replies[1]["result"], tools());
     }
 
     #[test]

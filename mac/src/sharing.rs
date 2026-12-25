@@ -4,27 +4,43 @@ use gpui::{ClickEvent, Div, FontWeight, Role, div};
 
 impl Editor {
     pub(super) fn sharing_label(&self) -> &'static str {
-        if self.share.is_none() {
-            "MCP off"
-        } else if self.pending.is_some() {
-            "MCP review"
-        } else {
-            "MCP on"
+        match &self.share {
+            None => "MCP server",
+            Some(_) if self.pending.is_some() => "MCP review",
+            Some(share) if share.last_read.is_some() => "MCP shared",
+            Some(_) => "MCP ready",
         }
     }
 
     pub(super) fn open_sharing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.connection.live()
-            || self.connection.busy()
-            || self.profiles.is_some()
-            || self.organizer.is_some()
-            || cx.has_active_drag()
-        {
+        if self.profiles.is_some() || self.organizer.is_some() || cx.has_active_drag() {
             return;
         }
         self.clear(w, cx);
         self.sharing = true;
         w.focus(&self.review_focus, cx);
+    }
+
+    fn test_server(&mut self, cx: &mut Context<Self>) {
+        const TESTING: &str = "Testing the local MCP server…";
+        if self.status == TESTING {
+            return;
+        }
+        self.status = TESTING.into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async { mcp::check_server() }).await;
+            let _ = this.update(cx, |editor, cx| {
+                if editor.sharing && editor.status == TESTING {
+                    editor.status = match result {
+                        Ok(true) => "Test passed · The server started and listed read_draft and propose_moves.",
+                        Ok(false) => "Test failed · The server did not return both Homefolio tools.",
+                        Err(_) => "Test failed · Could not run the bundled MCP server. Rebuild and reopen Homefolio.",
+                    }.into();
+                    cx.notify();
+                }
+            });
+        }).detach();
     }
 
     pub(super) fn sharing_key(
@@ -67,13 +83,23 @@ impl Editor {
                 )
             });
         let heading = div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD);
-        if self.share.is_none() {
+        let test = button("test-server", "Test server")
+            .on_click(cx.listener(|this, _, _, cx| this.test_server(cx)));
+        if self.connection.busy() || self.connection.live() {
+            return body
+                .child(heading.child("Your iPhone layout stays private"))
+                .child("MCP sharing is available only in the offline sample. Save any edits before reopening Homefolio to try the sample.")
+                .child("You can test the server here without sharing anything.")
+                .child(row().child(test));
+        }
+        let Some(share) = &self.share else {
             return body
                 .child(heading.child("Sharing is off"))
+                .child("Your MCP client starts the server on demand. Choose Test server to check both tools without sharing your draft.")
                 .child("While sharing is on, any local client under your Mac account can read this sample draft’s app and folder names, placement IDs and positions, including later edits.")
                 .child("A client may forward the shared data to a model provider.")
                 .child("You decide which proposals to accept. Clients cannot change the draft or write to an iPhone.")
-                .child(row().child(
+                .child(row().gap_2().child(
                     accent(button("share-start", "Share sample draft")).on_click(
                         cx.listener(|this, event: &ClickEvent, w, cx| {
                             if event.click_count() <= 1 {
@@ -83,8 +109,8 @@ impl Editor {
                             }
                         }),
                     ),
-                ));
-        }
+                ).child(test));
+        };
         let body = body.child(
             row()
                 .justify_between()
@@ -102,9 +128,14 @@ impl Editor {
                 ),
         );
         let Some(pending) = &self.pending else {
+            let activity = match share.last_read {
+                Some(rev) => format!("Last client read · Draft revision {rev}"),
+                None => "Ready · Waiting for a client to call read_draft".into(),
+            };
             return body
-                .child("Waiting for a proposal. You can keep editing while the client reads this draft.")
-                .child("Sharing stays on when you return to the layout. Press ⌘K to review a proposal or revoke access.");
+                .child(div().id("mcp-activity").role(Role::Status).aria_label(activity.clone()).child(activity))
+                .child("Sharing stays on when you return to the layout. Press ⌘K to review a proposal or revoke access.")
+                .child(row().child(test));
         };
         let changes = pending.changes().to_vec();
         body.child("Review all proposed changes, including items shifted by other moves.")
@@ -153,7 +184,7 @@ mod tests {
         draw(cx);
         editor.read_with(cx, |e, _| {
             assert!(e.sharing && e.share.is_none());
-            assert_eq!(e.sharing_label(), "MCP off");
+            assert_eq!(e.sharing_label(), "MCP server");
         });
         cx.simulate_keystrokes("tab");
         draw(cx);
@@ -217,6 +248,8 @@ mod tests {
             cx.simulate_click(target.center(), Default::default());
         };
         click(cx, "sharing");
+        draw(cx);
+        assert!(cx.debug_bounds("test-server").is_some());
         click(cx, "share-start");
         editor.update(cx, |e, cx| e.demo_proposal(cx));
         draw(cx);

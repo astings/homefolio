@@ -4,7 +4,7 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [S08](#2026-12-25--s08) · [MCP sharing, review and Work demo](MCP.md) on the offline sample |
+| Last completed | [S08 startup feedback](#2026-12-25--s08-startup-feedback) · [Test server](MCP.md#check-the-server) and see client activity |
 | Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
 | Next | [S09 — Automate signing and notarization](superpowers/plans/2026-12-25-homefolio.md#s09--automate-signing-and-notarization) · confirm bundle identity, release destination, supported targets and signing access |
 | Follow-up | [S04 offline recheck](#2026-12-25--s04-offline-recheck) · three fixes remain on separate branches for review. |
@@ -183,3 +183,11 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 **Checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (62 passed), the [locked CI commands](../README.md#check-the-workspace), `./mac/package.sh`, `codesign --verify --strict target/Homefolio.app`, `plutil -lint tests/fixtures/phone.plist tests/fixtures/recovery.plist`, relative Markdown links and anchors, `git diff --check` and `git diff --cached --check` passed. No phone, model provider, release credentials or hosted CI. S02 and S05 remain open.
 
 **For S09** — Confirm the release destination, identity and signing access. Repeat the [Work example](MCP.md#try-the-work-example) on the installed signed candidate, including its `Contents/MacOS/Homefolio --mcp` invocation, on a clean Mac. The current signature is ad hoc.
+
+### 2026-12-25 — S08 startup feedback
+
+**Codex · complete · main** — The owner reported no visible startup confirmation. The bundled server answered initialization and listed both tools, but the editor hid the MCP control during a phone read or with a phone layout loaded. The [toolbar](../mac/src/board.rs) now keeps **MCP server** and **⌘K** available. The [panel](../mac/src/sharing.rs) can check server startup and tool discovery with sharing off. It shows the last requested revision when a client reads the sample. Phone drafts remain private.
+
+**Checks** — Reproduced the missing button, unchanged activity label and silent Terminal startup. Ran `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (64 passed with local socket access) and `cargo build --locked --offline -p homefolio-mac`. Staged an ad hoc signed bundle and replaced just the executable to preserve the open editor. `codesign --verify --strict target/Homefolio.app` passed. A temporary `cargo test --locked --offline -p homefolio-mac packaged_status_check -- --nocapture` used the built app path in place of the test runner and clicked Test server at 610 × 650. Both tools appeared with no draft access. A pseudo-terminal received the startup message on stderr. Piped JSON-RPC got clean stdout and no stderr. Opened the updated build with `open -n target/Homefolio.app`. Markdown links and Git whitespace checks passed. No phone or model provider was used.
+
+**For S09** — Include [Test server](MCP.md#check-the-server) in the installed app check before testing with a separate client.

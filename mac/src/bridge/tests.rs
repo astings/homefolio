@@ -69,7 +69,9 @@ fn shared_sample_round_trips_through_the_editor_and_work_profile() {
         e.share.as_ref().unwrap().path.clone()
     });
     cx.run_until_parked();
+    assert_eq!(editor.read_with(cx, |e, _| e.sharing_label()), "MCP ready");
     let shared = exchange(cx, &path, "read_draft", json!({})).unwrap();
+    assert_eq!(editor.read_with(cx, |e, _| e.sharing_label()), "MCP shared");
     let args = moves(shared["share"].as_str().unwrap(), 0);
     assert!(exchange(cx, &path, "apply", json!({})).is_err());
     let preview = exchange(cx, &path, "propose_moves", args.clone()).unwrap();

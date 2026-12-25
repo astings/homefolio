@@ -4,6 +4,12 @@ Homefolio starts with sharing off. You can share the **offline sample** while th
 
 The client sees a share ID, revision, placement IDs, labels, positions and which items can move. It has no access through MCP to a connected phone, device identifiers, inventory, artwork, profile files or backups. Only you can accept a proposal in the editor.
 
+## Check the server
+
+From the layout, click **MCP server** (**⌘K**) and choose **Test server**. A passing test means the bundled executable started and listed both tools. The test exits without reading a draft. This works with a phone layout open too.
+
+Your client launches its own server process on demand. If you run `Homefolio --mcp` in Terminal, it prints a readiness message and waits for protocol input. Press **Control-C** to exit.
+
 ## Connect a local client
 
 1. [Build and open the Mac app](../README.md#try-the-mac-prototype). Leave it on the original eight-page sample. No phone is needed.
@@ -22,7 +28,8 @@ The client sees a share ID, revision, placement IDs, labels, positions and which
 ```
 
 4. Reconnect the client. It should list exactly two Homefolio [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools), `read_draft` and `propose_moves`. Calls fail while sharing is off.
-5. In Homefolio, click **MCP off** (**⌘K**) and choose **Share sample draft**. **Back to layout** (**Esc**) keeps sharing on. To stop sharing, press **⌘K** from the layout and choose **Revoke access**. This drops any pending proposal. It cannot recall data already sent.
+5. In Homefolio, click **MCP server** (**⌘K**) and choose **Share sample draft**. **Back to layout** (**Esc**) keeps sharing on. The toolbar shows **MCP ready** until a client requests the draft. Ask the client to call `read_draft`. Look for **MCP shared** and press **⌘K** to see the last revision requested. This records activity even after that client exits.
+6. To stop sharing, press **⌘K** from the layout and choose **Revoke access**. This drops any pending proposal. It cannot recall data already sent.
 
 One editor can share at a time. Opening another profile, discarding the draft, starting a phone read or quitting ends the share. Manual moves, organizing, undo and redo keep sharing on and invalidate pending proposals when the layout changes.
 

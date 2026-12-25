@@ -193,6 +193,26 @@ mod tests {
     use super::*;
     use homefolio::{List, Position};
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn mcp_status_is_visible_during_a_read_without_offering_to_share() {
+        let mut app = gpui::TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        cx.simulate_resize(gpui::size(gpui::px(610.), gpui::px(650.)));
+        editor.update(cx, |e, cx| {
+            e.connection.busy = true;
+            cx.notify();
+        });
+        cx.update(|w, app| w.draw(app).clear(app));
+        let mcp = cx.debug_bounds("sharing").expect("MCP toolbar button");
+        cx.simulate_click(mcp.center(), Default::default());
+        cx.update(|w, app| w.draw(app).clear(app));
+        assert!(cx.debug_bounds("test-server").is_some());
+        assert!(cx.debug_bounds("share-start").is_none());
+        cx.simulate_keystrokes("escape cmd-k");
+        editor.read_with(cx, |e, _| assert!(e.sharing && e.share.is_none()));
+    }
+
     fn sample() -> Draft {
         let source =
             Value::from_reader_xml(&include_bytes!("../../tests/fixtures/phone.plist")[..])

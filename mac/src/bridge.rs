@@ -18,11 +18,12 @@ use std::{
 
 const DIR: &str = "Library/Caches/Homefolio";
 const SOCKET: &str = "draft.sock";
-const OFF: &str = "No shared draft. Open MCP sharing in Homefolio and share the offline sample.";
+const OFF: &str = "No shared draft. Open MCP server in Homefolio and choose Share sample draft.";
 type Reply = Result<Value, String>;
 
 pub(super) struct Share {
     id: String,
+    pub(super) last_read: Option<u64>,
     path: PathBuf,
     _lock: File,
     _task: Task<()>,
@@ -117,6 +118,7 @@ fn listen(dir: &Path, cx: &mut Context<Editor>) -> io::Result<Share> {
     });
     Ok(Share {
         id,
+        last_read: None,
         path,
         _lock: lock,
         _task: task,
@@ -178,14 +180,16 @@ impl Editor {
     }
 
     fn request(&mut self, session: &str, tool: &str, args: Value, cx: &mut Context<Self>) -> Reply {
-        if self.connection.live()
-            || self.connection.busy()
-            || self.share.as_ref().is_none_or(|s| s.id != session)
-        {
+        if self.connection.live() || self.connection.busy() {
             return Err(OFF.into());
         }
+        let share = self.share.as_mut().filter(|s| s.id == session).ok_or(OFF)?;
         match tool {
-            "read_draft" if args == json!({}) => Ok(proposals::read(&self.draft, session)),
+            "read_draft" if args == json!({}) => {
+                share.last_read = Some(self.draft.revision());
+                cx.notify();
+                Ok(proposals::read(&self.draft, session))
+            }
             "propose_moves" => {
                 if self.pending.is_some() {
                     return Err("Review or dismiss the current proposal in Homefolio first.".into());
