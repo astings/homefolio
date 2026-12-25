@@ -1,6 +1,29 @@
 # Research notes
 
-The [S01 results](#s01-results) describe our own hardware observations. The references and test matrix below them describe external reports and checks for future sessions.
+See [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac prototype. The references and test matrix below them describe external reports and checks for future sessions.
+
+## S02 results
+
+**2026-12-25 · Retain GPUI for the prototype.** [GPUI](https://gpui.rs/) and `gpui_platform` 0.3.0 ran the interaction sample on Apple silicon with macOS 27.2.1, Xcode 27.3 and Rust 1.100.1. Both crates declare Apache-2.0. Pin the pair together, include applicable license and notice files before distribution and review the full dependency tree in S09. No framework blocker justified a second implementation in Tauri.
+
+### What worked
+
+The [standalone Mac package](../mac/Cargo.toml) has no USB dependency. It reads the bundled fixture, adds 16 invented icons and uses fixed widget positions for this trial. The local [packaging script](../mac/package.sh) produced a launchable development app. Its ad hoc signature passed `codesign --verify --strict`. No Apple account or signing secrets were used.
+
+| Check | Evidence |
+| --- | --- |
+| Build and rendering | Xcode could locate `metal` but the optional Metal toolchain was absent. GPUI's `runtime_shaders` feature worked. An initial rendered frame lacked text. Enabling `gpui_platform/font-kit` restored the labels. Inspected a 2× frame rendered by GPUI. |
+| Keyboard | In GPUI's offscreen Metal test window, **2** moved Maps from page 1 to page 2, row 5, column 3 while only one image was available. **1** moved it back. Focus followed the icon. |
+| Mouse | Simulated a press on Maps, dragged across the pages through two artwork updates and released on page 2, row 6, column 4. Both placement and focus landed there. Two-click placement, Escape cancellation, dock movement and reset also passed. |
+| Responsiveness | A single local run took about 9 ms from dispatched key to redraw and 5 ms from mouse release to redraw. These timings include the test harness and exclude physical display latency. Image updates did not shift the target. |
+| Accessibility | Buttons expose name, page, row and column or dock position through [GPUI accessibility](https://gpui.rs/docs/app/accessibility/). The focus change was verified in GPUI. **Spoken output is open.** macOS disallowed external accessibility control and the owner deferred the listening check. VoiceOver settings were left alone. |
+
+Reproduce the check with the [prototype controls](../README.md#try-the-mac-prototype). With VoiceOver enabled, reset, press **2** and listen for Maps and its new location. Repeat by drag. Confirm the label changes when an empty slot becomes occupied. Record results in the [log](LOG.md#2026-12-25--s02). A failure here calls for investigating focus and announcements before reconsidering the framework.
+
+### Packaging implications
+
+- **MCP in S08** — Use a [stdio subprocess](https://modelcontextprotocol.io/specification/latest/basic/transports) launched from the installed bundle. A dedicated invocation of the app executable before GPUI startup would avoid packaging a second binary. Keep stdout for protocol messages. Sharing the current draft with the running window remains a separate integration task.
+- **Updates in S09–S10** — Evaluate [Sparkle](https://sparkle-project.org/documentation/) via a small native bridge to its updater controller. CI will need to embed and sign the framework and its helpers, preserve framework symlinks, then [generate the signed update feed](https://sparkle-project.org/documentation/publishing/). Test the installed bundle and a staged upgrade. This trial only packaged the editor.
 
 ## S01 results
 

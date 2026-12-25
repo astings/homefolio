@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1008" height="1368" viewBox="0 0 336 456">
+  <linearGradient id="sky" x2=".28" y2="1">
+    <stop stop-color="#13273e"/><stop offset=".46" stop-color="#285268"/>
+    <stop offset=".84" stop-color="#528c9b"/><stop offset="1" stop-color="#f8b994"/>
+  </linearGradient>
+  <linearGradient id="water" x2="0" y2="1">
+    <stop stop-color="#f8c79c"/><stop offset="1" stop-color="#367e8a"/>
+  </linearGradient>
+  <clipPath id="frame"><rect width="336" height="456" rx="26"/></clipPath>
+  <g clip-path="url(#frame)">
+    <rect width="336" height="456" fill="url(#sky)"/>
+    <circle cx="238" cy="362" r="31" fill="#ffe8b7"/>
+    <path d="M0 316 64 347 88 337 172 372 207 360 254 378 336 337V456H0Z" fill="#42798a"/>
+    <path d="M0 299 71 355 96 352 131 374 186 391H0Z" fill="#275869"/>
+    <path d="M0 386h336v70H0Z" fill="url(#water)"/>
+    <path fill="#fff1d2" opacity=".8" d="M198 390h75l-43 2zm14 5h56l-26 2zm18 4h26l-18 2z"/>
+    <path d="M336 335 285 366 263 385 206 406 177 411 336 421Z" fill="#204b5c"/>
+    <path d="M0 349Q62 369 114 402L196 421 0 449Z" fill="#153d50"/>
+    <path d="M336 389 275 407 216 416 156 435 65 437 0 421V456H336Z" fill="#102b40"/>
+  </g>
+</svg>

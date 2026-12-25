@@ -5,13 +5,14 @@
 | State | Details |
 | --- | --- |
 | Last completed | [S01](#2026-12-25--s01) · verified read-only USB probe |
-| Next | [S02 — Choose the Mac interface](superpowers/plans/2026-12-25-homefolio.md#s02--choose-the-mac-interface) |
+| Latest work | [S02](#2026-12-25--s02) · GPUI sample running, VoiceOver listening check deferred by owner |
+| Next independent work | [S03 — Make layout changes testable offline](superpowers/plans/2026-12-25-homefolio.md#s03--make-layout-changes-testable-offline) |
 | Active owner | Unclaimed |
-| Open input | GPUI accessibility, interaction and packaging evidence. No phone required for S02. |
+| Open input | S02 stays partial until a listener confirms spoken destination feedback. This does not block the offline Rust model. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Take S02 only. Try GPUI with tests/fixtures/phone.plist and synthetic artwork. Check cross-page dragging with delayed images, keyboard moves, VoiceOver and a packaged Mac launch. Assess MCP bundling and signed updates. Use the same trial in Tauri only if GPUI hits a material blocker. Record evidence, update the handoff and stop before S03.
+> Read AGENTS.md and docs/LOG.md. Take S03 only. Build the offline Rust draft and change preview using tests/fixtures/phone.plist. Preserve identity, unknown fields and omitted apps. Cover moves, undo, redo, validation and phone-free CI. Keep S02's spoken VoiceOver check open as requested. Do not touch the iPhone. Update the log and stop before S04.
 
 ## How to hand off
 
@@ -56,3 +57,17 @@ Delivered the [read-only Rust probe](../src/bin/probe/main.rs), [compatibility r
 **For S03 and S05** — Keep placement identity separate from bundle identity. Preserve unknown data and display-only records. The inventory includes many hidden entries. S01 established no safe reconstruction of the App Library and no write compatibility.
 
 **For S07** — The tested category attribute was empty. Investigate other local sources before considering an opt-in lookup.
+
+### 2026-12-25 — S02
+
+**Codex · partial · main**
+
+Kept GPUI 0.3.0 after the [Mac trial](RESEARCH.md#s02-results). Built the [offline sample](../README.md#try-the-mac-prototype) from S01's fixture with delayed synthetic artwork. The [Mac package](../mac/Cargo.toml) and the existing probe share a Cargo workspace. No phone access.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (six passing), `./mac/package.sh`, `codesign --verify --strict target/Homefolio.app` and `open target/Homefolio.app` passed. A temporary GPUI test build using `VisualTestAppContext` verified offscreen Metal rendering, keyboard and drag moves during loading, focus, cancellation, dock movement and reset. The persistent unit tests cover placement and swaps. See the trial report for reproduction and limits.
+
+**For S02** — The owner chose to leave VoiceOver verification open. The only remaining acceptance check is to listen for the moved icon and its destination when the owner revisits this. No VoiceOver setting was changed.
+
+**For S03** — Use the original fixture, including the two Maps placements. The [sample](../mac/src/sample.rs) stages the cells of a single fixture and has no general placement rules. Keep domain logic independent of GPUI and use the workspace checks in AGENTS.md.
+
+**For S08–S10** — See [packaging implications](RESEARCH.md#packaging-implications). The local identifier and ad hoc signature are for development only.

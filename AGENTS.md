@@ -18,6 +18,6 @@ Homefolio is a macOS editor for iPhone Home Screens. Keep the work small enough 
 
 ## Close a session
 
-1. Run the session's completion checks. For Rust changes, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` once a Cargo project exists. For docs, check relative links and `git diff --check` (also `git diff --cached --check` for staged changes).
+1. Run the session's completion checks. For Rust changes, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` so both the probe and Mac sample are covered. For docs, check relative links and `git diff --check` (also `git diff --cached --check` for staged changes).
 2. Update the relevant document if a decision or capability changed. Separate observations on hardware from simulations and reports by other projects. Mark the roadmap checkbox only when its completion check passes.
 3. Append a dated entry to [the log](docs/LOG.md) even if blocked. Refresh **Now**, release ownership and leave a concrete next action. Address messages to a session ID. Answer them in a later entry so the original context survives.

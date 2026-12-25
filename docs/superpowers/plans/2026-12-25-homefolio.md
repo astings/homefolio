@@ -25,6 +25,8 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [ ] **Deliver one framework decision and a runnable interaction sample.** Use the S01 example. Try GPUI first with several pages of icons, delayed images, a folder and the dock. Check the cost of packaging a Mac app, bundling MCP and integrating signed updates. Record the choice in [research notes](../../RESEARCH.md).
 
+**Trial status** — [GPUI retained](../../RESEARCH.md#s02-results). The [offline sample](../../../README.md#try-the-mac-prototype) launched and passed the interaction checks. Leave this session unchecked until spoken destination feedback is confirmed. The owner deferred that check.
+
 **Pass when** an icon can move across pages by mouse and keyboard while images load, VoiceOver announces the destination, and a packaged app launches on the test Mac. Record observed responsiveness and any blockers. If GPUI requires disproportionate custom work for these basics, try the same exercise in Tauri and document the tradeoff. Keep only the selected approach.
 
 ## S03 — Make layout changes testable offline

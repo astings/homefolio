@@ -1,0 +1,127 @@
+use gpui::{Image, ImageFormat};
+use std::sync::Arc;
+
+pub fn svg(source: &str) -> Arc<Image> {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Svg,
+        source.as_bytes().to_vec(),
+    ))
+}
+
+// Original sample art. Each icon has the same intrinsic size as the S01 PNG samples.
+pub fn icon(name: &str) -> Arc<Image> {
+    let (top, bottom, mark) = match name {
+        "Travel" => (
+            "adc7d2",
+            "7a99ae",
+            r##"<rect x="9" y="9" width="21" height="21" rx="6" fill="#1874d3"/><rect x="34" y="9" width="21" height="21" rx="6" fill="#ff8047"/><rect x="9" y="34" width="21" height="21" rx="6" fill="#13ab8c"/><rect x="34" y="34" width="21" height="21" rx="6" fill="#425279"/><path d="M12 19h15m-11-4 7 9m15-4h13M19 39v12m-5-6h10m16-4h9v8h-9z" fill="none" stroke="white" stroke-width="2.5"/>"##,
+        ),
+        "Maps" => (
+            "bcf6cb",
+            "48b89c",
+            r##"<path fill="#3ba7fb" d="M0 64V41Q39 31 52 0h14v66z"/><path stroke="white" stroke-width="8" d="M-4 15 68 48M17 68 46 -3"/><circle fill="#235ddb" stroke="white" stroke-width="3" cx="32" cy="31" r="13"/><path d="m32 22 7 17-7-4-7 4z"/>"##,
+        ),
+        "Calls" => (
+            "6de990",
+            "05ad61",
+            r##"<path d="M15 12q-8 7 4 24t27 16q6-1 7-8l-11-7-6 4q-9-5-13-14l4-6-6-10z"/>"##,
+        ),
+        "Camera" => (
+            "f2f5fb",
+            "b2b9cd",
+            r##"<path fill="#172135" d="M11 22h10l4-6h14l4 6h10v26H11z"/><circle cx="32" cy="34" r="10" fill="#356394" stroke="white" stroke-width="3"/><circle cx="35" cy="31" r="3"/>"##,
+        ),
+        "Music" => (
+            "ff789a",
+            "eb1d4e",
+            r##"<path d="M24 18 47 12v28a7 6 0 1 1-4-5V23l-15 4v18a7 6 0 1 1-4-5z"/>"##,
+        ),
+        "Journal" => (
+            "eb9973",
+            "ae503a",
+            r##"<path d="M16 12h32v40H16z"/><path d="M22 12v40m5-30h15m-15 6h11" stroke="#b65c45" stroke-width="3"/>"##,
+        ),
+        "Weather" => (
+            "359dfe",
+            "8dcaff",
+            r##"<circle cx="38" cy="24" r="12" fill="#ffda59"/><path d="M18 46a8 8 0 1 1 2-16 12 12 0 0 1 23 0 8 8 0 1 1 1 16z"/>"##,
+        ),
+        "Pulse" => (
+            "ff7263",
+            "dc2854",
+            r##"<path d="M32 51 13 32C2 15 24 6 32 21 40 6 62 15 51 32Z"/><path fill="none" stroke="#ef4656" stroke-width="3" d="M11 32h14l4-7 6 13 4-6h14"/>"##,
+        ),
+        "Clock" => (
+            "303a4b",
+            "101724",
+            r##"<circle cx="32" cy="32" r="24"/><path d="M32 15v17l11 6" fill="none" stroke="#121a25" stroke-linecap="round" stroke-width="4"/><path stroke="#ff563b" stroke-width="2" d="M28 37 47 16"/>"##,
+        ),
+        "Photos" => (
+            "fff1da",
+            "ffd49c",
+            r##"<circle cx="37" cy="26" r="13" fill="#ff9957"/><path fill="#1eab92" d="M6 48 24 24l17 24z"/><path fill="#24759c" d="m24 48 17-17 17 17z"/>"##,
+        ),
+        "Podcasts" => (
+            "d68bff",
+            "7934dd",
+            r##"<g fill="none" stroke="white" stroke-width="3"><circle cx="32" cy="29" r="20"/><circle cx="32" cy="29" r="13"/></g><circle cx="32" cy="28" r="6"/><path d="M25 42a7 7 0 0 1 14 0l-3 13h-8z"/>"##,
+        ),
+        "Timetable" => (
+            "ff8250",
+            "f04d32",
+            r##"<rect x="12" y="15" width="40" height="35" rx="6"/><path stroke="#ef6037" stroke-width="4" d="M12 25h40M18 32h28m-28 9h15"/>"##,
+        ),
+        "Mail" => (
+            "23c2ff",
+            "0661ed",
+            r##"<rect x="10" y="17" width="44" height="31" rx="5"/><path d="M10 19 32 36 54 19" fill="none" stroke="#1b9af7" stroke-width="3"/>"##,
+        ),
+        "Notes" => (
+            "ffcd21",
+            "ffad07",
+            r##"<path d="M0 20h64v44H0z"/><path d="M13 29h38M13 37h38M13 45h28" stroke="#c5ccd0" stroke-width="3"/>"##,
+        ),
+        "Studio" => (
+            "5753db",
+            "252254",
+            r##"<circle cx="25" cy="28" r="14" fill="#ff7a91"/><circle cx="39" cy="28" r="14" fill="#fcc86a" opacity=".85"/><circle cx="32" cy="40" r="14" fill="#59ecdf" opacity=".85"/>"##,
+        ),
+        "Compass" => (
+            "314056",
+            "121721",
+            r##"<circle cx="32" cy="32" r="22" fill="none" stroke="#9cbbc4" stroke-width="2" stroke-dasharray="2 3"/><path d="M18 48 27 27 37 37Z"/><path fill="#ff533d" d="m27 27 19-11-9 21z"/>"##,
+        ),
+        "Books" => (
+            "ffbc34",
+            "fd7511",
+            r##"<path d="M10 17q11-4 20 3v30q-9-7-20-4zm44 0q-11-4-20 3v30q9-7 20-4z"/>"##,
+        ),
+        "Files" => (
+            "effbff",
+            "bbdcff",
+            r##"<path fill="#337be3" d="M10 16h16l6 6h22v24H10z"/><path fill="#50b9ff" d="M8 26h48l-4 23H12z"/>"##,
+        ),
+        "Messages" => (
+            "49e6c6",
+            "009986",
+            r##"<path d="M32 13c-28 0-28 29-11 34l-4 7 14-5c31 0 30-36 1-36"/><path stroke="#16b69f" stroke-width="3" d="M20 27h24m-24 7h15"/>"##,
+        ),
+        "Focus" => (
+            "797dfb",
+            "513bba",
+            r##"<path d="M36 10a22 22 0 1 0 17 30A23 23 0 0 1 36 10"/>"##,
+        ),
+        _ => (
+            "879daa",
+            "536977",
+            r##"<path d="M29 43h6v6h-6zm0-6c0-9 9-9 9-15a6 6 0 0 0-12 0h-6a12 12 0 0 1 24 0c0 9-9 9-9 15z"/>"##,
+        ),
+    };
+    svg(&format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 64 64">
+      <linearGradient id="g" x2="0" y2="1"><stop stop-color="#{top}"/><stop offset="1" stop-color="#{bottom}"/></linearGradient>
+      <clipPath id="mask"><rect width="64" height="64" rx="15"/></clipPath>
+      <g clip-path="url(#mask)" fill="white"><rect width="64" height="64" fill="url(#g)"/>{mark}</g>
+    </svg>"##
+    ))
+}
