@@ -18,6 +18,12 @@ pub(super) struct Connection {
 }
 
 impl Connection {
+    pub fn storage_key(&self) -> String {
+        self.device
+            .as_ref()
+            .map_or_else(|| "demo".into(), |(key, _)| key.storage_key())
+    }
+
     pub fn label(&self) -> &str {
         self.device
             .as_ref()

@@ -10,4 +10,8 @@ members = ["mac"]
 [dependencies]
 idevice = { version = "=0.1.68", default-features = false, features = ["ring", "usbmuxd", "springboardservices", "installation_proxy"] }
 plist = "1.8"
+ring = "0.17"
 tokio = { version = "1", features = ["io-util", "rt", "time"] }
+
+[dev-dependencies]
+tempfile = "3.27"

@@ -2,7 +2,11 @@ mod art;
 mod board;
 mod connection;
 mod layout;
+mod organize;
+mod organizer_panel;
+mod profiles;
 mod sample;
+mod storage;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +34,10 @@ struct Editor {
     review: Option<usize>,
     review_focus: FocusHandle,
     confirm_reset: bool,
+    profiles: Option<profiles::Profiles>,
+    organizer: Option<organizer_panel::Organizer>,
+    #[cfg(test)]
+    data_root: tempfile::TempDir,
 }
 
 impl Editor {
@@ -50,6 +58,10 @@ impl Editor {
             review: None,
             review_focus: cx.focus_handle().tab_stop(true),
             confirm_reset: false,
+            profiles: None,
+            organizer: None,
+            #[cfg(test)]
+            data_root: tempfile::tempdir().unwrap(),
         };
         editor.start(window, cx);
         sample::load_icons(cx);
@@ -80,9 +92,40 @@ impl Editor {
         self.hover = None;
         self.query = None;
         self.review = None;
+        self.profiles = None;
+        self.organizer = None;
         self.confirm_reset = false;
         self.status.clear();
         cx.notify();
+    }
+
+    fn open_panel(&mut self, profiles: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.connection.busy() || cx.has_active_drag() {
+            return;
+        }
+        if !self.data_dir().is_absolute() {
+            self.status = "Cannot find your home directory".into();
+            cx.notify();
+            return;
+        }
+        self.query = None;
+        self.hover = None;
+        self.review = None;
+        self.confirm_reset = false;
+        self.status.clear();
+        window.focus(&self.review_focus, cx);
+        if profiles {
+            self.open_profiles(window, cx);
+        } else {
+            self.open_organizer(cx);
+        }
+        cx.notify();
+    }
+
+    fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.profiles = None;
+        self.organizer = None;
+        self.jump(self.active, window, cx);
     }
 
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -325,13 +368,25 @@ impl Editor {
         let k = key.key.as_str();
         let shift = key.modifiers.shift;
         self.hover = None;
+        if key.modifiers.platform && matches!(k, "q" | "w") {
+            window.remove_window();
+            return;
+        }
+        if self.profiles.is_some() {
+            self.profile_key(event, window, cx);
+            return;
+        }
+        if self.organizer.is_some() {
+            self.organizer_key(event, window, cx);
+            return;
+        }
         if cx.has_active_drag() && matches!(k, "space" | "enter") {
             window.prevent_default();
             return;
         }
         if key.modifiers.platform {
             match k {
-                "q" | "w" => window.remove_window(),
+                "p" | "o" => self.open_panel(k == "p", window, cx),
                 "f" => self.find(String::new(), 0, window, cx),
                 "z" => self.history(shift, window, cx),
                 "i" => self.review(window, cx),

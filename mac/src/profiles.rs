@@ -215,7 +215,11 @@ impl Editor {
                     }
                     "Open draft"
                 }
-                Action::Save => "Save profile",
+                Action::Save => {
+                    body = body
+                        .child("This saves the original layout, app list and draft on this Mac.");
+                    "Save profile"
+                }
                 Action::Duplicate(_) => "Duplicate",
                 Action::Rename(_) => "Rename",
             };

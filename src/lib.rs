@@ -126,18 +126,28 @@ impl Draft {
             return Err(Error::InvalidPosition(to));
         }
         target.splice(to.index..to.index, ids.iter().copied());
-        self.snapshot.validate(&next)?;
         Ok(next)
     }
 
     /// Preview only the difference from the current draft. No history is changed.
     pub fn preview_move(&self, ids: &[PlacementId], to: Position) -> Result<Vec<Change>, Error> {
-        Ok(changes(&self.layout, &self.proposal(ids, to)?))
+        self.preview_layout(&self.proposal(ids, to)?)
     }
 
     /// Insert the selection in the given order, as a single undoable change.
     pub fn move_items(&mut self, ids: &[PlacementId], to: Position) -> Result<(), Error> {
-        let next = self.proposal(ids, to)?;
+        self.replace_layout(self.proposal(ids, to)?)
+    }
+
+    /// Validate a proposed arrangement of this snapshot's placements without changing history.
+    pub fn preview_layout(&self, next: &Layout) -> Result<Vec<Change>, Error> {
+        self.snapshot.validate(next)?;
+        Ok(changes(&self.layout, next))
+    }
+
+    /// Commit the complete arrangement as one undoable edit.
+    pub fn replace_layout(&mut self, next: Layout) -> Result<(), Error> {
+        self.snapshot.validate(&next)?;
         if next != self.layout {
             self.undo.push(std::mem::replace(&mut self.layout, next));
             self.redo.clear();

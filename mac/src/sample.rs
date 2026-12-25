@@ -35,12 +35,17 @@ pub fn load() -> Draft {
             app.insert("CFBundleIdentifier".into(), bundle.into());
             inventory.push(Value::Dictionary(app));
         }
-        if page == 2 {
+        if let Some(name) = match page {
+            2 => Some("Design"),
+            4 => Some("Business"),
+            5 => Some("Entertainment"),
+            _ => None,
+        } {
             let items = pages[page+1].as_array_mut().unwrap();
             let children = items.split_off(items.len()-2);
             let mut folder = Dictionary::new();
             folder.insert("listType".into(),"folder".into());
-            folder.insert("displayName".into(),"Design".into());
+            folder.insert("displayName".into(),name.into());
             folder.insert("iconLists".into(),Value::Array(vec![Value::Array(children)]));
             items.push(folder.into());
         }

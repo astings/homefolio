@@ -21,6 +21,17 @@ const TRUST: &str = "Unlock the iPhone and confirm trust in Finder, then retry";
 #[derive(Clone, PartialEq, Eq)]
 pub struct DeviceKey(String);
 
+impl DeviceKey {
+    /// Stable local storage namespace, without the raw device ID in files or paths.
+    pub fn storage_key(&self) -> String {
+        ring::digest::digest(&ring::digest::SHA256, self.0.as_bytes())
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+}
+
 /// Dropping the phone closes the SpringBoard session and stops all USB work.
 pub struct Phone {
     pub key: DeviceKey,
@@ -268,6 +279,15 @@ mod tests {
 
     const ICON: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0:~\x9bU\
         \0\0\0\nIDATx\x9cc\x60\0\0\0\x02\0\x01H\xaf\xa4q\0\0\0\0IEND\xaeB\x60\x82";
+
+    #[test]
+    fn storage_keys_are_stable_private_path_components() {
+        let key = DeviceKey("synthetic/one".into()).storage_key();
+        assert_eq!(key, DeviceKey("synthetic/one".into()).storage_key());
+        assert_ne!(key, DeviceKey("synthetic/two".into()).storage_key());
+        assert_eq!(key.len(), 64);
+        assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
 
     #[test]
     fn no_network_and_no_guessing_between_devices() {

@@ -6,11 +6,11 @@ use gpui::{
 use homefolio::Change;
 use std::collections::BTreeSet;
 
-fn row() -> Div {
+pub(super) fn row() -> Div {
     div().flex().items_center()
 }
 
-fn button(id: impl Into<String>, label: impl Into<String>) -> Stateful<Div> {
+pub(super) fn button(id: impl Into<String>, label: impl Into<String>) -> Stateful<Div> {
     let label = label.into();
     let id = id.into();
     row()
@@ -34,11 +34,11 @@ fn button(id: impl Into<String>, label: impl Into<String>) -> Stateful<Div> {
         .child(label)
 }
 
-fn accent(button: Stateful<Div>) -> Stateful<Div> {
+pub(super) fn accent(button: Stateful<Div>) -> Stateful<Div> {
     button.bg(rgb(0x126859)).text_color(rgb(0xffffff))
 }
 
-fn picture(name: &str, image: Option<&Arc<Image>>, side: f32) -> Div {
+pub(super) fn picture(name: &str, image: Option<&Arc<Image>>, side: f32) -> Div {
     let initial = name.chars().next().unwrap_or('?').to_string();
     let placeholder = move || {
         row()
@@ -546,7 +546,7 @@ impl Editor {
             List::Folder(id, _) => Some(locate(&self.draft, id)),
             _ => None,
         };
-        let space = if parent.is_some() { 406. } else { 350. };
+        let space = if parent.is_some() { 560. } else { 504. };
         let limit = ((width - space) / 34.).max(3.) as usize;
         let start = page_number(self.active)
             .saturating_sub(limit / 2)
@@ -604,6 +604,16 @@ impl Editor {
             button("find", "Find  ⌘F")
                 .aria_keyshortcuts("Meta+F")
                 .on_click(cx.listener(|this, _, w, cx| this.find(String::new(), 0, w, cx))),
+        )
+        .child(
+            button("profiles", "Profiles")
+                .aria_keyshortcuts("Meta+P")
+                .on_click(cx.listener(|this, _, w, cx| this.open_panel(true, w, cx))),
+        )
+        .child(
+            button("organize", "Organize")
+                .aria_keyshortcuts("Meta+O")
+                .on_click(cx.listener(|this, _, w, cx| this.open_panel(false, w, cx))),
         )
         .child(
             row()
@@ -804,7 +814,44 @@ impl Render for Editor {
             .bg(rgb(bg))
             .text_color(rgb(ink))
             .text_size(px(13.))
-            .capture_key_down(cx.listener(Self::key))
+            .capture_key_down(cx.listener(Self::key));
+        if self.profiles.is_some() || self.organizer.is_some() {
+            let (title, panel) = if self.profiles.is_some() {
+                ("Profiles", self.profile_panel(cx))
+            } else {
+                ("Organize", self.organizer_panel(cx))
+            };
+            return app
+                .child(
+                    row()
+                        .w_full()
+                        .h(px(56.))
+                        .flex_none()
+                        .px_4()
+                        .gap_3()
+                        .bg(rgb(surface))
+                        .child(
+                            div()
+                                .text_size(px(18.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(self.connection.label().to_owned()),
+                        )
+                        .child(
+                            button("close-panel", "Back to layout")
+                                .track_focus(&self.review_focus)
+                                .on_click(cx.listener(|this, _, w, cx| this.close_panel(w, cx))),
+                        ),
+                )
+                .child(panel);
+        }
+        app = app
             .on_mouse_move(cx.listener(|this, _, _, cx| {
                 if this.hover.take().is_some() {
                     cx.notify();

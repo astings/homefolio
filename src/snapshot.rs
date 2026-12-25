@@ -51,6 +51,10 @@ impl Snapshot {
         &self.source
     }
 
+    pub fn original(&self) -> &Layout {
+        &self.original
+    }
+
     pub fn movable(&self, id: PlacementId) -> bool {
         self.items
             .get(id.0)
