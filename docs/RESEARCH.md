@@ -1,6 +1,19 @@
 # Research notes
 
-See [S05](#s05-recovery-simulation) for the recovery rehearsal, [S07](#s07-category-sources) for categorization, [S04](#s04-results) and [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac trial.
+See [S08](#s08-results) for the local MCP client, [S07](#s07-category-sources) for categorization, [S05](#s05-recovery-simulation) for the recovery rehearsal, [S04](#s04-results) and [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac trial.
+
+## S08 results
+
+**2026-12-25 · Offline sample.** Python MCP SDK 1.29.0 launched the development bundle's `Homefolio --mcp` over [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio) and negotiated MCP 2025-11-25. A temporary GPUI test window used a separate home directory and the eight-page demo. A script supplied the [documented moves](MCP.md#inspect-the-calls). No model provider, personal profiles or phone participated.
+
+| Check | Observed result |
+| --- | --- |
+| Tools and consent | The client listed only `read_draft` and `propose_moves`. Reads failed before opt-in and after revocation. A label containing a line break and an Apply instruction round-tripped as text. Both Tickets placements kept distinct IDs. |
+| Validation | Direct Apply, malformed and empty moves, an invented placement, the full fourth page and a wrong share were rejected. A second proposal could not replace a pending review. The draft stayed intact. |
+| Concurrent edit | Reordering the dock invalidated the pending review. Undo restored the original order at a newer revision. Both states rejected the old request. |
+| Acceptance | The client preview matched the editor's six changes. Files, Messages and Focus went to page 5. Photos, Podcasts and Books went to page 6. Every other placement, including the dock and Travel, matched the input. The Mac saved Work in temporary storage and one undo restored the original. The [persistent integration test](../mac/src/bridge/tests.rs) also reopens Work and checks that opening a profile ends sharing. |
+
+**Boundary** — The [stdio server](../mac/src/mcp.rs) starts before GPUI. The [running editor](../mac/src/bridge.rs) accepts one request per 50 ms at most through a Unix socket under `~/Library/Caches/Homefolio/`. A private directory and an exclusive lock limit sharing to one editor per Mac account. Any process running as that user can access the shared sample. The share ID distinguishes sessions. It does not authenticate individual clients. A client may retain or forward what it has read.
 
 ## S05 recovery simulation
 
@@ -53,7 +66,7 @@ For the deferred check with the [current controls](../README.md#try-the-mac-prot
 
 ### Packaging implications
 
-- **MCP in S08** — Use a [stdio subprocess](https://modelcontextprotocol.io/specification/latest/basic/transports) launched from the installed bundle. A dedicated invocation of the app executable before GPUI startup would avoid packaging a second binary. Keep stdout for protocol messages. Sharing the current draft with the running window remains a separate integration task.
+- **MCP in S08** — The [bundle check](#s08-results) verified a dedicated `--mcp` invocation of the app executable before GPUI startup. Keep stdout for protocol messages. Repeat the check with the signed candidate in S09.
 - **Updates in S09–S10** — Evaluate [Sparkle](https://sparkle-project.org/documentation/) via a small native bridge to its updater controller. CI will need to embed and sign the framework and its helpers, preserve framework symlinks, then [generate the signed update feed](https://sparkle-project.org/documentation/publishing/). Test the installed bundle and a staged upgrade. This trial only packaged the editor.
 
 ## S01 results

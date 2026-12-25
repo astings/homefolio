@@ -73,7 +73,9 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 ## S08 — Let an MCP client propose a layout
 
-- [ ] **Deliver an opt-in local MCP server, setup instructions and a demo.** Use S03–S04 and S07. Share a selected draft, its revision and minimal app metadata. Let a client propose structured moves, inspect validation errors and review the same diff in the editor. Use S06 to save an accepted proposal.
+- [x] **Deliver an opt-in local MCP server, setup instructions and a demo.** Use S03–S04 and S07. Share a selected draft, its revision and minimal app metadata. Let a client propose structured moves, inspect validation errors and review the same diff in the editor. Use S06 to save an accepted proposal.
+
+**Result** — The [packaged MCP entry point](../../MCP.md) and a Python MCP client passed the [offline walkthrough](../../RESEARCH.md#s08-results). The editor reviewed the same six changes, saved Work and restored the original with one undo. Sharing is limited to the offline sample.
 
 **Pass when** a compatible client handles the sample request end to end on invented data. Check malformed proposals, a simultaneous manual edit, a fabricated app, an app name that looks like an instruction and a request to apply directly. No client tool can write to the phone. A rejected proposal leaves the current draft intact.
 

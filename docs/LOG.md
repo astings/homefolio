@@ -4,34 +4,16 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [S06 and S07](#2026-12-25--s05s07) · local profiles and reversible organizers |
+| Last completed | [S08](#2026-12-25--s08) · [MCP sharing, review and Work demo](MCP.md) on the offline sample |
 | Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| In progress | [S08 — Let an MCP client propose a layout](superpowers/plans/2026-12-25-homefolio.md#s08--let-an-mcp-client-propose-a-layout) · offline demo only, following the [parallel plan](#2026-12-25--s08-planning) |
-| S08 · Codex proposals | `s08/proposals` · Rust draft revision, filtered view, validation, preview and fixture tests |
-| S08 · Codex server | `s08/server` · stdio MCP module, protocol tests and setup guide |
-| S08 · Codex editor | `s08/editor` · GPUI sharing and review panel and its interaction tests |
-| S08 · Codex integrator | `main` · entry points, Cargo, local socket, acceptance, packaging, client verification and handoff |
+| Next | [S09 — Automate signing and notarization](superpowers/plans/2026-12-25-homefolio.md#s09--automate-signing-and-notarization) · confirm bundle identity, release destination, supported targets and signing access |
 | Follow-up | [S04 offline recheck](#2026-12-25--s04-offline-recheck) · three fixes remain on separate branches for review. |
-| Open input | No write or restore authorization. The tested phone remains read-only. No remote is configured for hosted CI. |
+| Active owner | Unclaimed |
+| Open input | No remote or release destination configured. Developer ID signing and notarization access remain unverified. No device write or restore authorization. |
 
 **Starter prompt for the next session**
 
-> Coordinate S08 work with the four owners above. Keep USB and private device data out of scope. Leave S02 listening and S05 hardware verification open.
-
-**S08 agreement** — The bundled `Homefolio --mcp` forwards only `read_draft` and `propose_moves` over a private Unix socket to the running editor. A fresh share ID identifies each opt-in. The editor owns the draft and one pending review. Recheck share and revision before acceptance. All list and placement indexes are zero-based. Read returns `{share,revision,items:[{id,label,movable,position}]}`. A position is `{list,index}` with list `"dock"`, `{"page":4}` or `{"folder":[2,0]}`. Remove all sources before inserting at final positions. For example, append Files, Messages and Focus to page 5 and Photos, Podcasts and Books to page 6.
-
-```json
-{"share":"demo","revision":0,"moves":[
-  {"id":25,"to":{"list":{"page":4},"index":7}},
-  {"id":26,"to":{"list":{"page":4},"index":8}},
-  {"id":27,"to":{"list":{"page":4},"index":9}},
-  {"id":15,"to":{"list":{"page":5},"index":9}},
-  {"id":16,"to":{"list":{"page":5},"index":10}},
-  {"id":24,"to":{"list":{"page":5},"index":11}}
-]}
-```
-
-Return `{share,revision,changes:[{id,label,from,to}]}` with all six changes, starting with `{"id":25,"label":"Files","from":{"list":{"page":1},"index":8},"to":{"list":{"page":4},"index":7}}`. Tool errors carry a safe validation message. Only the Mac reviewer can accept.
+> Read AGENTS.md and docs/LOG.md. Take S09 only. Review the S08 bundle check and confirm release targets, bundle identity, destination and signing access with the owner. Keep the rehearsal private. Verify the signed editor and its bundled --mcp entry point. Leave S02 listening, S05 hardware work and the S04 follow-ups separate.
 
 ## How to hand off
 
@@ -187,3 +169,17 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 **Later** — Keep the [S04 fixes](#2026-12-25--s04-offline-recheck) separate from S08. The keyboard branch touches the editor entry point. [S09](superpowers/plans/2026-12-25-homefolio.md#s09--automate-signing-and-notarization) needs the bundled S08 entry point, release destination and signing access. S10 needs signed candidates from S09.
 
 **Checks** — Compared the roadmap, handoff and product brief with `git status --short --branch`, `git log -8 --oneline`, `git branch --no-merged main` and `git remote`. Only the three S04 follow-ups are unmerged. Checked relative Markdown links and anchors and ran `git diff --check` and `git diff --cached --check`. Documentation only. No app, hardware or Rust checks repeated.
+
+### 2026-12-25 — S08
+
+**Codex integrator and three parallel agents · complete offline · main · integration `82add8f`** — Following [S08 planning](#2026-12-25--s08-planning), the team agreed on the share, revision, placements and six final positions at `88d40a4`. Each branch used its own worktree and Cargo target. The [setup guide](MCP.md) includes the example request and client configuration.
+
+- **Proposals · `s08/proposals` · `d8d81db`** — The [Rust proposal code](../src/proposals.rs) filters labels and positions, builds one validated layout and previews displaced items. It checks the share and revision again before one undoable replacement.
+- **Server · `s08/server` · `9f4a23a`** — The [stdio server](../mac/src/mcp.rs) exposes only `read_draft` and `propose_moves`. The app executable handles `--mcp` before starting GPUI.
+- **Editor · `s08/editor` · `09e0de3`** — The [panel](../mac/src/sharing.rs) starts with sharing off. It explains forwarding, shows the same changes and lets the reviewer accept, dismiss or revoke. The [local socket](../mac/src/bridge.rs) serves only the shared offline draft. Serde and serde_json handle the payloads and ring generates a fresh share ID. All were already locked.
+
+**Client check** — A temporary `cargo test --locked --offline -p homefolio-mac packaged_python_mcp -- --nocapture` harness paired the packaged executable with Python MCP SDK 1.29.0 and a GPUI test window. The [recorded results](RESEARCH.md#s08-results) cover malformed requests, a fabricated item, instruction-like text, a simultaneous manual edit, direct Apply refusal, revocation, the six changes, saving Work and one undo. The [retained tests](../mac/src/bridge/tests.rs) exercise the local socket and reopening Work without Python. Run `cargo test --locked --offline -p homefolio-mac bridge::` with local Unix socket access. The sandbox blocked binding. The first socket test also waited for the full response before reading and stopped at 8 KiB. Running the client concurrently resolved that failure.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (62 passed), the [locked CI commands](../README.md#check-the-workspace), `./mac/package.sh`, `codesign --verify --strict target/Homefolio.app`, `plutil -lint tests/fixtures/phone.plist tests/fixtures/recovery.plist`, relative Markdown links and anchors, `git diff --check` and `git diff --cached --check` passed. No phone, model provider, release credentials or hosted CI. S02 and S05 remain open.
+
+**For S09** — Confirm the release destination, identity and signing access. Repeat the [Work example](MCP.md#try-the-work-example) on the installed signed candidate, including its `Contents/MacOS/Homefolio --mcp` invocation, on a clean Mac. The current signature is ad hoc.
