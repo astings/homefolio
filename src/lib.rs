@@ -24,7 +24,6 @@ pub type Layout = BTreeMap<List, Vec<PlacementId>>;
 /// Approximate visual location, distinct from the index in the ordered icon list.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Cell {
-    pub id: PlacementId,
     pub row: usize,
     pub column: usize,
     pub width: usize,
@@ -104,7 +103,8 @@ impl Draft {
         &self.layout
     }
 
-    pub fn cells(&self, list: List) -> Vec<Cell> {
+    /// Cells in list order, plus one append target at the first free cell if space remains.
+    pub fn slots(&self, list: List) -> Vec<Cell> {
         let Some(ids) = self.layout.get(&list) else {
             return Vec::new();
         };

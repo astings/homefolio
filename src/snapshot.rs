@@ -273,7 +273,7 @@ impl Snapshot {
     pub(super) fn pack(&self, list: List, ids: &[PlacementId]) -> Result<Vec<Cell>, Error> {
         let (columns, rows) = self.grid(list);
         let mut cells = vec![false; rows * columns];
-        let mut packed = Vec::with_capacity(ids.len());
+        let mut packed = Vec::with_capacity(ids.len() + 1);
         for &id in ids {
             let (width, height) = match self.items[id.0].kind {
                 Kind::Widget(w, h) => (w, h),
@@ -291,11 +291,18 @@ impl Snapshot {
                 cells[offset..offset + width].fill(true);
             }
             packed.push(Cell {
-                id,
                 row: start / columns,
                 column: start % columns,
                 width,
                 height,
+            });
+        }
+        if let Some(next) = cells.iter().position(|&occupied| !occupied) {
+            packed.push(Cell {
+                row: next / columns,
+                column: next % columns,
+                width: 1,
+                height: 1,
             });
         }
         Ok(packed)

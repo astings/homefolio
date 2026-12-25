@@ -3,6 +3,8 @@ mod board;
 mod connection;
 mod layout;
 mod sample;
+#[cfg(test)]
+mod tests;
 
 use gpui::{
     App, Bounds, Context, FocusHandle, Image, KeyDownEvent, TitlebarOptions, Window, WindowBounds,
@@ -393,7 +395,7 @@ impl Editor {
             self.step(k == "]", window, cx);
         } else if let Some(mut pos) = self.focused(window) {
             let (columns, _) = self.draft.snapshot().grid(pos.list);
-            let last = layout::slots(&self.draft, pos.list).len() - 1;
+            let last = self.draft.slots(pos.list).len() - 1;
             match k {
                 "space" | "enter" if !event.is_held => {
                     self.activate(pos, k == "space", shift, window, cx)

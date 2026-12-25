@@ -15,6 +15,7 @@ fn button(id: impl Into<String>, label: impl Into<String>) -> Stateful<Div> {
     let id = id.into();
     row()
         .id(id.clone())
+        .debug_selector(|| id.clone())
         .accessibility_id(id)
         .role(Role::Button)
         .aria_label(label.clone())
@@ -275,7 +276,7 @@ impl Editor {
     fn tile(
         &self,
         pos: Position,
-        cell: &layout::Slot,
+        cell: &homefolio::Cell,
         board: &Board,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -297,9 +298,13 @@ impl Editor {
             cell.row + 1,
             cell.column + 1
         );
-        let element_id = format!("{:?}-{}", pos.list, pos.index);
+        let element_id = match pos.list {
+            List::Folder(_, page) => format!("Folder({page})-{}", pos.index),
+            list => format!("{list:?}-{}", pos.index),
+        };
         let mut tile = row()
             .id(element_id.clone())
+            .debug_selector(|| element_id.clone())
             .accessibility_id(element_id)
             .role(Role::Button)
             .aria_label(location)
@@ -452,7 +457,7 @@ impl Editor {
                     .object_fit(ObjectFit::Cover),
             );
         }
-        for (index, cell) in layout::slots(&self.draft, list).iter().enumerate() {
+        for (index, cell) in self.draft.slots(list).iter().enumerate() {
             grid = grid.child(self.tile(Position { list, index }, cell, board, cx));
         }
         grid

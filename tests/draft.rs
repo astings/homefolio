@@ -145,18 +145,19 @@ fn batch_preview_is_non_destructive_and_one_undo_restores_the_selection() {
 #[test]
 fn cells_use_the_same_geometry_as_validation() {
     let draft = draft();
-    let first = draft.cells(Page(0));
+    let first = draft.slots(Page(0));
+    let items = &draft.layout()[&Page(0)];
     let widget = &first[1];
     assert_eq!(
         (widget.row, widget.column, widget.width, widget.height),
         (0, 1, 2, 2)
     );
-    assert!(!draft.snapshot().movable(widget.id));
-    assert!(draft.snapshot().movable(first[2].id));
+    assert!(!draft.snapshot().movable(items[1]));
+    assert!(draft.snapshot().movable(items[2]));
     assert_eq!(first[2].column, 3);
-    assert_eq!(draft.cells(Page(1))[1].row, 2);
+    assert_eq!(draft.slots(Page(1))[1].row, 2);
     assert_eq!(draft.snapshot().grid(Dock), (4, 1));
-    assert_eq!(draft.snapshot().grid(Folder(first[0].id, 0)), (3, 3));
+    assert_eq!(draft.snapshot().grid(Folder(items[0], 0)), (3, 3));
     assert_eq!(draft.snapshot().grid(Page(0)), (4, 6));
 }
 

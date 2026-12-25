@@ -1,41 +1,6 @@
 use homefolio::{Draft, List, PlacementId, Position};
 use plist::Value;
 
-pub struct Slot {
-    pub row: usize,
-    pub column: usize,
-    pub width: usize,
-    pub height: usize,
-}
-
-// One extra target at the first free cell appends to the ordered list.
-pub fn slots(draft: &Draft, list: List) -> Vec<Slot> {
-    let (columns, rows) = draft.snapshot().grid(list);
-    let mut free = vec![true; columns * rows];
-    let mut slots = Vec::new();
-    for cell in draft.cells(list) {
-        for row in cell.row..cell.row + cell.height {
-            let start = row * columns + cell.column;
-            free[start..start + cell.width].fill(false);
-        }
-        slots.push(Slot {
-            row: cell.row,
-            column: cell.column,
-            width: cell.width,
-            height: cell.height,
-        });
-    }
-    if let Some(next) = free.iter().position(|&available| available) {
-        slots.push(Slot {
-            row: next / columns,
-            column: next % columns,
-            width: 1,
-            height: 1,
-        });
-    }
-    slots
-}
-
 // A folder owns its pages even when its placement moves to the dock.
 pub fn locate(draft: &Draft, id: PlacementId) -> Position {
     draft
@@ -208,8 +173,9 @@ mod tests {
         let source = List::Page(3);
         let free = 24
             - draft
-                .cells(page)
-                .iter()
+                .slots(page)
+                .into_iter()
+                .take(draft.layout()[&page].len())
                 .map(|cell| cell.width * cell.height)
                 .sum::<usize>();
         let incoming = draft.layout()[&source][..free].to_vec();
@@ -218,7 +184,7 @@ mod tests {
             index: draft.layout()[&page].len(),
         };
         draft.move_items(&incoming, target).unwrap();
-        assert_eq!(slots(&draft, page).len(), draft.layout()[&page].len());
+        assert_eq!(draft.slots(page).len(), draft.layout()[&page].len());
         let dock = draft.layout()[&List::Dock].clone();
         draft
             .move_items(
@@ -229,7 +195,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let empty = slots(&draft, List::Dock);
+        let empty = draft.slots(List::Dock);
         assert_eq!(empty.len(), 1);
         assert_eq!((empty[0].row, empty[0].column), (0, 0));
     }
