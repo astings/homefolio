@@ -500,6 +500,14 @@ impl Editor {
                             .child("Approximate grid · USB read only"),
                     ),
             )
+            .when(!self.connection.live() && !self.connection.busy(), |el| {
+                el.child(
+                    button("sharing", self.sharing_label())
+                        .aria_keyshortcuts("Meta+K")
+                        .when(self.share.is_some(), accent)
+                        .on_click(cx.listener(|this, _, w, cx| this.open_sharing(w, cx))),
+                )
+            })
             .child(
                 button("undo", "Undo")
                     .aria_keyshortcuts("Meta+Z")
@@ -673,11 +681,16 @@ impl Editor {
         )
     }
 
-    fn details(&mut self, changes: &[Change], height: f32, cx: &mut Context<Self>) -> Div {
-        let rows = ((height - 265.) / 46.).max(1.) as usize;
+    pub(super) fn details(
+        &mut self,
+        changes: &[Change],
+        available: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let rows = (available / 46.).max(1.) as usize;
         let page = self
             .review
-            .unwrap()
+            .unwrap_or_default()
             .min(changes.len().saturating_sub(1) / rows);
         self.review = Some(page);
         let scope = changed_lists(changes)
@@ -691,7 +704,7 @@ impl Editor {
             .flex_col()
             .items_center()
             .justify_center()
-            .px_6()
+            .when(!self.sharing, |el| el.px_6())
             .w_full()
             .child(
                 div()
@@ -716,18 +729,13 @@ impl Editor {
                             let pos = c.to;
                             let title = self.name(c.id).to_owned();
                             let route =
-                                format!("{}    →    {}", self.location(c.from), self.location(pos));
-                            row()
+                                format!("{} → {}", self.location(c.from), self.location(pos));
+                            let item = row()
                                 .id(("change", i))
-                                .role(Role::Button)
+                                .debug_selector(move || format!("change-{i}"))
                                 .aria_label(format!("{title}, {route}"))
-                                .focusable()
-                                .tab_stop(true)
-                                .cursor_pointer()
                                 .border_1()
                                 .border_color(rgba(0x899aa344))
-                                .focus(|s| s.border_color(rgb(0x23a78d)))
-                                .hover(|s| s.bg(rgba(0x899aa322)))
                                 .rounded_md()
                                 .h(px(38.))
                                 .gap_2()
@@ -740,8 +748,20 @@ impl Editor {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(title),
                                 )
-                                .child(div().flex_1().min_w_0().truncate().child(route))
-                                .on_click(cx.listener(move |this, _, w, cx| this.go(pos, w, cx)))
+                                .child(div().flex_1().min_w_0().truncate().child(route));
+                            if self.sharing {
+                                item.role(Role::Label)
+                            } else {
+                                item.role(Role::Button)
+                                    .focusable()
+                                    .tab_stop(true)
+                                    .cursor_pointer()
+                                    .focus(|s| s.border_color(rgb(0x23a78d)))
+                                    .hover(|s| s.bg(rgba(0x899aa322)))
+                                    .on_click(
+                                        cx.listener(move |this, _, w, cx| this.go(pos, w, cx)),
+                                    )
+                            }
                         },
                     ))
                     .when(changes.len() > rows, |el| {
@@ -815,8 +835,10 @@ impl Render for Editor {
             .text_color(rgb(ink))
             .text_size(px(13.))
             .capture_key_down(cx.listener(Self::key));
-        if self.profiles.is_some() || self.organizer.is_some() {
-            let (title, panel) = if self.profiles.is_some() {
+        if self.sharing || self.profiles.is_some() || self.organizer.is_some() {
+            let (title, panel) = if self.sharing {
+                ("MCP sharing", self.sharing_panel(height, cx))
+            } else if self.profiles.is_some() {
                 ("Profiles", self.profile_panel(cx))
             } else {
                 ("Organize", self.organizer_panel(cx))
@@ -843,6 +865,9 @@ impl Render for Editor {
                                 .truncate()
                                 .child(self.connection.label().to_owned()),
                         )
+                        .when(!self.sharing && self.share.is_some(), |el| {
+                            el.child(self.sharing_label())
+                        })
                         .child(
                             button("close-panel", "Back to layout")
                                 .track_focus(&self.review_focus)
@@ -876,7 +901,7 @@ impl Render for Editor {
             .child(self.toolbar(&changes, cx).bg(rgb(surface)))
             .child(self.navigation(&changes, width, cx));
         if self.review.is_some() {
-            app = app.child(self.details(&changes, height, cx));
+            app = app.child(self.details(&changes, height - 265., cx));
         } else {
             app = app
                 .child(
