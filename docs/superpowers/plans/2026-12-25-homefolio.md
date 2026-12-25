@@ -31,7 +31,9 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 ## S03 — Make layout changes testable offline
 
-- [ ] **Deliver the Rust draft model, change preview and fixture tests.** Use S01 observations and invented data. Distinguish the phone snapshot from editable state and preserve unknown fields. Cover moves, folder membership, dock limits, undo and redo. Set up phone-free CI checks for formatting, lint, tests and a Mac build on the selected host.
+- [x] **Deliver the Rust draft model, change preview and fixture tests.** Use S01 observations and invented data. Distinguish the phone snapshot from editable state and preserve unknown fields. Cover moves, folder membership, dock limits, undo and redo. Set up phone-free CI checks for formatting, lint, tests and a Mac build on the selected host.
+
+**Result** — [Offline checks](../../LOG.md#2026-12-25--s03) passed on the development Mac. The [GitHub Actions workflow](../../../.github/workflows/ci.yml) is configured. Its first hosted run is pending a repository remote.
 
 **Pass when** an untouched layout has an empty diff, moving and undoing restores the original, and tests catch loss, unintended duplication, invalid placement, overflow and unrepresentable state. Include two icons with identical labels, two widgets from one app and an app absent from all pages. No signing credentials in ordinary CI.
 

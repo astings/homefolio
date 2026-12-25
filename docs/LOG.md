@@ -4,16 +4,16 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [S01](#2026-12-25--s01) · verified read-only USB probe |
-| Latest work | [S02](#2026-12-25--s02) · GPUI sample running, VoiceOver listening check deferred by owner |
-| Next independent work | [S03 — Make layout changes testable offline](superpowers/plans/2026-12-25-homefolio.md#s03--make-layout-changes-testable-offline) |
-| Parallel option | [S03 model and CI can start separately alongside S07 category research](#2026-12-25--session-close) |
+| Last completed | [S03](#2026-12-25--s03) · offline draft, validation, change preview and Mac CI configuration |
+| Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S07](#2026-12-25--s07-category-research) · category research only. |
+| Next | [S04 — Edit a live layout without writing](superpowers/plans/2026-12-25-homefolio.md#s04--edit-a-live-layout-without-writing) |
+| Parallel option | [Read-only adapter and icon loading can run alongside GPUI work](#2026-12-25--session-close) using the same draft. |
 | Active owner | Unclaimed |
-| Open input | S02 stays partial until a listener confirms spoken destination feedback. This does not block the offline Rust model. |
+| Open input | No remote is configured. Check the first hosted CI run when a repository is connected. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Take S03 only. Build the offline Rust draft and change preview using tests/fixtures/phone.plist. Preserve identity, unknown fields and omitted apps. Cover moves, undo, redo, validation and phone-free CI. Keep S02's spoken VoiceOver check open as requested. Do not touch the iPhone. Update the log and stop before S04.
+> Read AGENTS.md and docs/LOG.md. Take S04 only. Connect the GPUI editor to the S03 draft and a read-only device adapter. Keep the fixture demo. Follow the S04 roadmap checks, use only an authorized device for live reads and leave S02's spoken VoiceOver check open. No writes or restores. Update the log and stop before S05.
 
 ## How to hand off
 
@@ -89,3 +89,27 @@ Kept GPUI 0.3.0 after the [Mac trial](RESEARCH.md#s02-results). Built the [offli
 **Coordination** — Record each owner and file scope under **Now** before starting. Use separate branches for concurrent edits. One integrator merges shared UI, Cargo and log changes and runs the workspace checks. Keep hardware tests with one owner. S01 consent covers reads only. Any live write or restore needs an explicitly authorized test device and a reviewed change.
 
 **Checks** — Reviewed dependencies against the roadmap, checked local Markdown links and ran `git diff --check`. Documentation only. No app or device checks repeated.
+
+### 2026-12-25 — S07 category research
+
+**Codex categories · partial · s07/categories · `344212e`**
+
+Following the [parallel handoff](#2026-12-25--session-close), compared [category sources](RESEARCH.md#s07-category-sources) with the S01 observations. Folder names suggested a label for three of five invented apps, including both apps named Tickets. They gave no hint for Maps outside the dock. Prefer confirmed local corrections and keep unresolved apps in place. No organizer was built.
+
+**Checks** — `cargo run --locked --offline --bin probe`, Python `plistlib` assertions on the fixture counts and distinct IDs, Markdown links and Git whitespace checks passed. No device or live app lookup. Agreement with actual App Library groups remains unknown.
+
+**For S07** — After S04, exercise the [offline grouping example](PRODUCT.md#three-ways-to-prepare-another-layout) with a full page, missing artwork and ambiguous apps. Keep Travel and the dock fixed and verify one undo restores the input.
+
+### 2026-12-25 — S03
+
+**Codex integrator, model and CI · complete · main · model `bb23fcd` · CI `7a592e8`**
+
+Following the [parallel handoff](#2026-12-25--session-close), the model and CI agents worked on separate branches alongside [S07 research](#2026-12-25--s07-category-research). The [draft](../src/lib.rs) uses placement IDs within one immutable [snapshot](../src/snapshot.rs). A move targets a final index in the dock, a page or a folder page. Review shows every net change, including displaced items. The [fixture tests](../tests/draft.rs) retain both Maps placements, two Tickets labels, two widgets from one app, unknown records and inventory-only entries.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (16 passed, including 10 draft tests) and the [locked CI commands](../README.md#check-the-workspace) passed on the development Mac. A temporary test tried each fixture placement at every list index through the end plus `usize::MAX`. All 40 changes round-tripped through undo and redo. The 212 rejections and 12 no-ops left the layout intact. Ruby YAML checks, relative links, `git diff --check` and `git diff --cached --check` passed.
+
+**CI** — The [workflow](../.github/workflows/ci.yml) uses a [GitHub-hosted Apple silicon Mac](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md) for pull requests and pushes to `main`. No signing credentials. No remote is configured, so the hosted job has yet to run.
+
+**Limits** — Widgets, clips, display-only and opaque records keep their list and index. Simulated widget packing checks capacity. It cannot establish physical coordinates, gaps or hidden pages. There was no phone access, signing or S04 integration. S02's spoken destination check remains deferred.
+
+**For S04** — Connect the [Mac sample](../mac/src/sample.rs) and a read-only adapter to the same draft. Use placement IDs for selection and artwork within a snapshot. Reconcile a fresh read before reusing a placement. Start with the fixture, label approximate positions and keep unrepresentable layouts read-only.
