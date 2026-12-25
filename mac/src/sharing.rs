@@ -1,0 +1,245 @@
+use super::*;
+use board::{accent, button, row};
+use gpui::{ClickEvent, Div, FontWeight, Role, div};
+
+impl Editor {
+    pub(super) fn sharing_label(&self) -> &'static str {
+        if self.share.is_none() {
+            "MCP off"
+        } else if self.pending.is_some() {
+            "MCP review"
+        } else {
+            "MCP on"
+        }
+    }
+
+    pub(super) fn open_sharing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.connection.live()
+            || self.connection.busy()
+            || self.profiles.is_some()
+            || self.organizer.is_some()
+            || cx.has_active_drag()
+        {
+            return;
+        }
+        self.clear(w, cx);
+        self.sharing = true;
+        w.focus(&self.review_focus, cx);
+    }
+
+    pub(super) fn sharing_key(
+        &mut self,
+        event: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = &event.keystroke;
+        match key.key.as_str() {
+            "escape" => self.close_panel(w, cx),
+            "tab" if key.modifiers.shift => w.focus_prev(cx),
+            "tab" => w.focus_next(cx),
+            "enter"
+                if key.modifiers.platform
+                    && !event.is_held
+                    && self.review.is_some()
+                    && self.pending.is_some() =>
+            {
+                self.accept_proposal(w, cx)
+            }
+            "[" | "left" => self.review = self.review.map(|page| page.saturating_sub(1)),
+            "]" | "right" => self.review = self.review.map(|page| page + 1),
+            _ => return,
+        }
+        w.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn sharing_panel(&mut self, height: f32, cx: &mut Context<Self>) -> Div {
+        let body = div()
+            .w_full()
+            .max_w(px(840.))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .p_5()
+            .gap_3()
+            .when(!self.status.is_empty(), |el| {
+                el.child(
+                    div()
+                        .id("share-status")
+                        .role(Role::Status)
+                        .aria_label(self.status.clone())
+                        .child(self.status.clone()),
+                )
+            });
+        let heading = div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD);
+        if self.share.is_none() {
+            return body
+                .child(heading.child("Sharing is off"))
+                .child("While sharing is on, any local client under your Mac account can read this sample draft’s app and folder names, placement IDs and positions, including later edits.")
+                .child("A client may forward the shared data to a model provider.")
+                .child("You decide which proposals to accept. Clients cannot change the draft or write to an iPhone.")
+                .child(row().child(
+                    accent(button("share-start", "Share sample draft")).on_click(
+                        cx.listener(|this, event: &ClickEvent, w, cx| {
+                            if event.click_count() <= 1 {
+                                this.start_sharing(cx);
+                                w.focus(&this.review_focus, cx);
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                ));
+        }
+        let body = body.child(
+            row()
+                .justify_between()
+                .child(heading.child("Sharing is on"))
+                .child(
+                    button("share-revoke", "Revoke access").on_click(cx.listener(
+                        |this, _, w, cx| {
+                            this.revoke();
+                            this.review = None;
+                            this.status = "Access revoked. Your draft is unchanged.".into();
+                            w.focus(&this.review_focus, cx);
+                            cx.notify();
+                        },
+                    )),
+                ),
+        );
+        let Some(pending) = &self.pending else {
+            return body
+                .child("Waiting for a proposal. You can keep editing while the client reads this draft.")
+                .child("Sharing stays on when you return to the layout. Press ⌘K to review a proposal or revoke access.");
+        };
+        let changes = pending.changes().to_vec();
+        body.child("Review all proposed changes, including items shifted by other moves.")
+            .child(self.details(&changes, height - 340., cx))
+            .child(
+                row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .child("Sharing stays on. ⌘Z undoes the edit."),
+                    )
+                    .child(button("share-dismiss", "Dismiss").on_click(cx.listener(
+                        |this, _, w, cx| {
+                            this.pending = None;
+                            this.review = None;
+                            this.status = "Proposal dismissed. Your draft is unchanged.".into();
+                            w.focus(&this.review_focus, cx);
+                            cx.notify();
+                        },
+                    )))
+                    .child(
+                        accent(button("share-accept", "Accept into draft  ⌘↩"))
+                            .aria_keyshortcuts("Meta+Enter")
+                            .on_click(cx.listener(|this, _, w, cx| this.accept_proposal(w, cx))),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{KeyUpEvent, Keystroke, PlatformInput, TestAppContext, VisualTestContext};
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, app| window.draw(app).clear(app));
+    }
+
+    #[test]
+    fn keyboard_opt_in_and_review_leave_draft_unchanged_until_acceptance() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        cx.simulate_keystrokes("cmd-k cmd-enter");
+        draw(cx);
+        editor.read_with(cx, |e, _| {
+            assert!(e.sharing && e.share.is_none());
+            assert_eq!(e.sharing_label(), "MCP off");
+        });
+        cx.simulate_keystrokes("tab");
+        draw(cx);
+        // GPUI activates focused buttons on key up. simulate_keystrokes sends key down.
+        cx.simulate_keystrokes("enter");
+        cx.update(|w, app| {
+            w.dispatch_event(
+                PlatformInput::KeyUp(KeyUpEvent {
+                    keystroke: Keystroke::parse("enter").unwrap(),
+                }),
+                app,
+            );
+        });
+        cx.simulate_keystrokes("escape");
+        editor.update(cx, |e, cx| {
+            assert!(!e.sharing && e.share.is_some());
+            e.demo_proposal(cx);
+            assert_eq!(e.sharing_label(), "MCP review");
+        });
+        cx.simulate_keystrokes("cmd-k");
+        draw(cx);
+        let changes = editor.read_with(cx, |e, _| {
+            assert!(e.draft.preview().is_empty());
+            let changes = e.pending.as_ref().unwrap().changes();
+            assert_eq!(changes.len(), 6);
+            changes.to_vec()
+        });
+        // Force a second review page even for the small demo proposal.
+        cx.simulate_resize(size(px(610.), px(610.)));
+        draw(cx);
+        cx.simulate_keystrokes("right");
+        draw(cx);
+        assert_eq!(editor.read_with(cx, |e, _| e.review), Some(1));
+        cx.simulate_keystrokes("left");
+        draw(cx);
+        assert_eq!(editor.read_with(cx, |e, _| e.review), Some(0));
+        cx.simulate_keystrokes("cmd-enter");
+        editor.read_with(cx, |e, _| {
+            assert!(!e.sharing && e.pending.is_none());
+            assert_eq!(e.draft.preview(), changes);
+        });
+        cx.simulate_keystrokes("cmd-z");
+        assert!(editor.read_with(cx, |e, _| e.draft.preview().is_empty()));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn inspect_dismiss_and_revoke_at_minimum_size() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        cx.simulate_resize(size(px(610.), px(650.)));
+        let click = |cx: &mut VisualTestContext, id: &'static str| {
+            draw(cx);
+            let target = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(
+                target.right() <= px(610.) && target.bottom() <= px(650.),
+                "{id}"
+            );
+            cx.simulate_click(target.center(), Default::default());
+        };
+        click(cx, "sharing");
+        click(cx, "share-start");
+        editor.update(cx, |e, cx| e.demo_proposal(cx));
+        draw(cx);
+        let last = cx.debug_bounds("change-5").unwrap();
+        assert!(last.bottom() <= cx.debug_bounds("share-accept").unwrap().top());
+        click(cx, "share-dismiss");
+        editor.update(cx, |e, cx| {
+            assert!(e.share.is_some() && e.pending.is_none());
+            assert!(e.draft.preview().is_empty());
+            e.demo_proposal(cx);
+        });
+        click(cx, "share-revoke");
+        cx.simulate_keystrokes("cmd-enter");
+        editor.read_with(cx, |e, _| {
+            assert!(e.share.is_none() && e.pending.is_none());
+            assert!(e.draft.preview().is_empty());
+        });
+    }
+}
