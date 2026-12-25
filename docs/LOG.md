@@ -7,13 +7,14 @@
 | Last completed | [S06 and S07](#2026-12-25--s05s07) · local profiles and reversible organizers |
 | Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
 | Next | [S08 — Let an MCP client propose a layout](superpowers/plans/2026-12-25-homefolio.md#s08--let-an-mcp-client-propose-a-layout) · use the offline demo and draft only |
+| Parallel option | [S08 three-agent plan](#2026-12-25--s08-planning) · agree on the shared draft and proposal format first. No implementation started. |
 | Follow-up | [S04 offline recheck](#2026-12-25--s04-offline-recheck) · three fixes remain on separate branches for review. |
 | Active owner | Unclaimed |
 | Open input | No write or restore authorization. The tested phone remains read-only. No remote is configured for hosted CI. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Take S08 only. Use the offline Business and Entertainment example to test an opt-in MCP client against a selected draft. Preview and validate with the same Rust APIs as the editor. Keep the client away from USB, backups, icon files and private identifiers. Leave S02 listening and S05 hardware verification open.
+> Read AGENTS.md and docs/LOG.md. Start S08 only with three parallel agents using the S08 planning entry below. Record owners under Now, agree on the shared format and use separate branches. Integrate and test the offline Business and Entertainment example with a compatible MCP client. Keep USB and private device data out of scope. Leave S02 listening and S05 hardware verification open.
 
 ## How to hand off
 
@@ -151,3 +152,21 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 **For S05** — Keep hardware read-only. Before any live attempt, obtain explicit authorization for a disposable test device and a reviewed change. Revisit the [physical checks](RESEARCH.md#the-first-experiment), use a Mac confirmation flow and prove recovery first. Recheck profile switching on hardware when available.
 
 **For S08** — Accept only the selected draft revision and its placement identities. Reuse `Draft::preview_layout` and `Draft::replace_layout` for the six-move example. Keep the persisted profile source and storage key private.
+
+### 2026-12-25 — S08 planning
+
+**Codex · planning complete · main at `99a9219` · S08 unstarted** — The owner tried the packaged app, reported it working well and quit. [S06 and S07](#2026-12-25--s05s07) are merged. S08 can proceed offline while S05 remains open.
+
+**For S08** — First agree on one example request and response for the [six moves](../README.md#try-work-and-weekend-offline). Define how the running editor shares one draft with the [local subprocess](RESEARCH.md#packaging-implications), including a share identifier, revision, placement IDs, minimal labels and locations, proposed moves, validation errors and preview. Then use three separate branches and worktrees.
+
+| Proposed owner | Scope and independent check |
+| --- | --- |
+| Rust proposals · `s08/proposals` | Own proposal handling under `src/` and fixture tests. Reuse [draft validation and preview](../src/lib.rs). Reject stale revisions, invented placements and invalid moves without changing the draft. |
+| MCP server · `s08/server` | Own the stdio module, client setup instructions and protocol tests. Use a fake editor until integration. Test malformed requests, instruction-like labels and refusals of direct Apply. Exclude USB, identifiers for the phone, profile files, backups and artwork. |
+| Mac editor · `s08/editor` | Own a GPUI sharing and review panel and its interaction tests. Use a sample proposal. Start with sharing off, explain possible forwarding to a model provider, support revocation and let the user accept or dismiss the preview. |
+
+**Integrator** — Own shared entry points, Cargo files, the connection between processes, packaging and the log. Use separate Cargo target directories for concurrent builds to avoid reusing another worktree’s test binary. Recheck the share and revision at acceptance, including after manual edits, undo, profile switches or revocation. Run the [S08 completion checks](superpowers/plans/2026-12-25-homefolio.md#s08--let-an-mcp-client-propose-a-layout) with a compatible client. Compare the client and editor previews, preserve the dock and Travel, save the accepted draft as Work and verify one undo. Run the workspace and packaging checks on the merged result.
+
+**Later** — Keep the [S04 fixes](#2026-12-25--s04-offline-recheck) separate from S08. The keyboard branch touches the editor entry point. [S09](superpowers/plans/2026-12-25-homefolio.md#s09--automate-signing-and-notarization) needs the bundled S08 entry point, release destination and signing access. S10 needs signed candidates from S09.
+
+**Checks** — Compared the roadmap, handoff and product brief with `git status --short --branch`, `git log -8 --oneline`, `git branch --no-merged main` and `git remote`. Only the three S04 follow-ups are unmerged. Checked relative Markdown links and anchors and ran `git diff --check` and `git diff --cached --check`. Documentation only. No app, hardware or Rust checks repeated.
