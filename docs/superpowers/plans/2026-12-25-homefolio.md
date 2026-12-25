@@ -39,7 +39,9 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 ## S04 — Edit a live layout without writing
 
-- [ ] **Deliver the first usable editor.** Connect S01–S03. Implement the [connect, recognize, arrange and review flow](../../PRODUCT.md#a-first-session-on-the-mac), including real icon loading, placeholders, search, folder and dock moves, multi-selection and visible changes. Keep an offline example for demos and UI checks.
+- [x] **Deliver the first usable editor.** Connect S01–S03. Implement the [connect, recognize, arrange and review flow](../../PRODUCT.md#a-first-session-on-the-mac), including real icon loading, placeholders, search, folder and dock moves, multi-selection and visible changes. Keep an offline example for demos and UI checks.
+
+**Result** — [Read-only USB checks](../../RESEARCH.md#s04-results) on one authorized phone and [offline GPUI tests](../../../mac/src/tests.rs) passed. See the [walkthrough](../../../README.md#try-the-mac-prototype) and [handoff](../../LOG.md#2026-12-25--s04).
 
 **Pass when** a person can locate a particular app across many pages, move it into a folder, change the dock and undo both changes. Repeat with the keyboard. Check cold and warm icon loads, resize, disconnect, locked phone and reconnect. Verify the draft survives and no device write occurs.
 

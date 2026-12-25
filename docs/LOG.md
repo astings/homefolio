@@ -4,16 +4,16 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [S03](#2026-12-25--s03) · offline draft, validation, change preview and Mac CI configuration |
+| Last completed | [S04](#2026-12-25--s04) · read-only USB editor and eight-page offline demo |
 | Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S07](#2026-12-25--s07-category-research) · category research only. |
-| Next | [S04 — Edit a live layout without writing](superpowers/plans/2026-12-25-homefolio.md#s04--edit-a-live-layout-without-writing) |
-| Parallel option | [Read-only adapter and icon loading can run alongside GPUI work](#2026-12-25--session-close) using the same draft. |
+| Next | [S05 — Apply one change and recover](superpowers/plans/2026-12-25-homefolio.md#s05--apply-one-change-and-recover) · start with a fake phone |
+| Parallel option | [S05 simulations, S06 local profiles and S07 organizers](#2026-12-25--session-close) can use fixtures independently. |
 | Active owner | Unclaimed |
-| Open input | No remote is configured. Check the first hosted CI run when a repository is connected. |
+| Open input | No write or restore authorization. The tested phone remains read-only. No remote is configured for hosted CI. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Take S04 only. Connect the GPUI editor to the S03 draft and a read-only device adapter. Keep the fixture demo. Follow the S04 roadmap checks, use only an authorized device for live reads and leave S02's spoken VoiceOver check open. No writes or restores. Update the log and stop before S05.
+> Read AGENTS.md and docs/LOG.md. Take S05 only. Test review, durable backup, Apply and Restore against a fake phone first. Follow the product safeguards. Stop on uncertainty. Live writes and restores need explicit authorization for the test device and a reviewed change. Record unverified cases, update the log and leave the deferred S02 listening check open.
 
 ## How to hand off
 
@@ -113,3 +113,17 @@ Following the [parallel handoff](#2026-12-25--session-close), the model and CI a
 **Limits** — Widgets, clips, display-only and opaque records keep their list and index. Simulated widget packing checks capacity. It cannot establish physical coordinates, gaps or hidden pages. There was no phone access, signing or S04 integration. S02's spoken destination check remains deferred.
 
 **For S04** — Connect the [Mac sample](../mac/src/sample.rs) and a read-only adapter to the same draft. Use placement IDs for selection and artwork within a snapshot. Reconcile a fresh read before reusing a placement. Start with the fixture, label approximate positions and keep unrepresentable layouts read-only.
+
+### 2026-12-25 — S04
+
+**Codex integrator, USB and editor · complete · main · integration `baca29a`**
+
+Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [GPUI editor](../mac/src/main.rs) (`18c616b`) were developed in parallel. The [connection](../mac/src/connection.rs) loads a snapshot before its icons, keeps an editable draft across disconnects and compares device, layout, metrics and inventory on recheck. The shared [draft](../src/lib.rs) supplies geometry, previews and one-step undo for multi-selection. See the [walkthrough](../README.md#try-the-mac-prototype).
+
+**Hardware** — The owner authorized read-only USB checks and handled unplug, lock, reconnect and unlock. Ran `target/debug/probe --usb` for the baseline, then temporary read-only checks of the adapter, GPUI connection and integrated offscreen editor. The trusted phone permitted a locked read. All 207 app images were available. Pending edits survived the reconnect and a fresh read, and undo restored the original decoded layout. See [measurements and limits](RESEARCH.md#s04-results). No writes, restores or personal captures.
+
+**Offline checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (28 passed), the [locked CI commands](../README.md#check-the-workspace), `./mac/package.sh`, `codesign --verify --strict target/Homefolio.app`, local Markdown links, `git diff --check` and `git diff --cached --check` passed. Offscreen tests exposed a duplicate hover style that crashed rendering and a drag payload mismatch that ignored drops. Both were fixed. GPUI's test-only support now runs [keyboard, mouse and resize regressions](../mac/src/tests.rs) without a phone.
+
+**For S05** — Start with the [fake phone and preservation checks](RESEARCH.md#the-first-experiment). Prove the recovery copy is usable before sending a change. The editor's recheck and approximate grid cannot establish write safety. No test device has been authorized for writes.
+
+**For S06 and S07** — Use the [offline demo](../mac/src/sample.rs) for integration. It includes a full fourth page, a missing image on page eight, duplicate names, folders and a repeated placement. Placement IDs belong to one snapshot.

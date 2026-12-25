@@ -1,6 +1,25 @@
 # Research notes
 
-See [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac prototype. The references and test matrix below them describe external reports and checks for future sessions.
+See [S04](#s04-results) for the current editor, [S01](#s01-results) for the initial USB observations and [S02](#s02-results) for the Mac trial.
+
+## S04 results
+
+**2026-12-25 · Read-only editing.** Tested one authorized iPhone 16 Pro on iOS 27.2.1 (24B156), an Apple silicon Mac on macOS 27.2.1 (26B131), Rust 1.100.1, GPUI 0.3.0 and idevice 0.1.68. The [editor](../mac/src/main.rs) and [probe](../src/bin/probe/usb.rs) share a [USB reader](../src/usb.rs). See the [handoff](LOG.md#2026-12-25--s04) and [controls](../README.md#try-the-mac-prototype).
+
+### Observed on hardware
+
+| Check | Result |
+| --- | --- |
+| Source | Two fresh reads agreed on layout, metrics and inventory. The dock held four items and the four page counts matched S01. The [snapshot](../src/snapshot.rs) parsed 33 lists including 28 folder pages. The decoded source survived an in-memory dock move and undo. A fresh read still matched. |
+| Icons | The [Mac loader](../mac/src/connection.rs) received 207 app images, including display-only matches. An offscreen GPUI run took about 4.6 s for a fresh load and 3.0 s for a recheck with art already available. These single-run timings include the USB read and test harness. The app batches four requests, prioritizes visible placements and keeps matching images in memory while refreshing them. |
+| Disconnect and lock | The owner unplugged the phone during a connection test with a local dock edit. The Mac detected the disconnect and retained both changed positions and 207 icons. After the owner reconnected the trusted phone **locked**, the read succeeded. It also succeeded after unlocking. Undo restored the original. Other lock, trust and USB restriction states remain unknown. |
+| Editor | A temporary offscreen GPUI run on the live snapshot searched for a movable app, moved it into a folder, reordered the dock and opened review using keyboard events. Rechecking preserved the three changed positions. Two undos restored the original decoded snapshot. No personal screenshots or captures were saved. Zero device writes. |
+
+### Simulated checks and limits
+
+The [GPUI tests](../mac/src/tests.rs) use an eight-page invented example. They exercise keyboard search during loading, mouse moves, review, undo, resizing during a drag and cancellation. The test window switched from two pages to one at 610 × 786. A separate offscreen Metal run checked the dark appearance and delayed artwork. The simulated window used the light appearance. A [fake SpringBoard stream](../src/usb.rs) covered missing artwork, valid PNG data and disconnect. Lock and trust errors were simulated separately.
+
+The reported grid constrains first-fit placement. Actual coordinates, hidden pages, widget settings and alternate icon fidelity remain unverified. Inventory-only entries stay off the pages. A changed phone or source cannot replace pending edits. Search accepts typed characters and pasted text, with no full input method editor support. Spoken VoiceOver feedback is still open. Keep the [S05 test boundary](#offline-example-and-write-boundary).
 
 ## S02 results
 
@@ -8,7 +27,7 @@ See [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac
 
 ### What worked
 
-The [standalone Mac package](../mac/Cargo.toml) has no USB dependency. It reads the bundled fixture, adds 16 invented icons and uses fixed widget positions for this trial. The local [packaging script](../mac/package.sh) produced a launchable development app. Its ad hoc signature passed `codesign --verify --strict`. No Apple account or signing secrets were used.
+The S02 [standalone Mac package](../mac/Cargo.toml) had no USB dependency. It read the bundled fixture, added 16 invented icons and used fixed widget positions. The local [packaging script](../mac/package.sh) produced a launchable development app. Its ad hoc signature passed `codesign --verify --strict`. No Apple account or signing secrets were used.
 
 | Check | Evidence |
 | --- | --- |
@@ -18,7 +37,7 @@ The [standalone Mac package](../mac/Cargo.toml) has no USB dependency. It reads 
 | Responsiveness | A single local run took about 9 ms from dispatched key to redraw and 5 ms from mouse release to redraw. These timings include the test harness and exclude physical display latency. Image updates did not shift the target. |
 | Accessibility | Buttons expose name, page, row and column or dock position through [GPUI accessibility](https://gpui.rs/docs/app/accessibility/). The focus change was verified in GPUI. **Spoken output is open.** macOS disallowed external accessibility control and the owner deferred the listening check. VoiceOver settings were left alone. |
 
-Reproduce the check with the [prototype controls](../README.md#try-the-mac-prototype). With VoiceOver enabled, reset, press **2** and listen for Maps and its new location. Repeat by drag. Confirm the label changes when an empty slot becomes occupied. Record results in the [log](LOG.md#2026-12-25--s02). A failure here calls for investigating focus and announcements before reconsidering the framework.
+For the deferred check with the [current controls](../README.md#try-the-mac-prototype), start the offline sample with VoiceOver enabled. Maps on page 1 starts focused. Press **Space**, **2**, **End**, **Return** and listen for Maps and its new location. Undo and repeat by dragging Maps to the **+** on page 2. Record results in the [log](LOG.md#2026-12-25--s02).
 
 ### Packaging implications
 
@@ -33,7 +52,7 @@ Reproduce the check with the [prototype controls](../README.md#try-the-mac-proto
 
 ### Hardware comparison
 
-The [probe](../src/bin/probe/usb.rs) reused Finder trust via local usbmuxd and lockdown. It read SpringBoard format 2, icon metrics and PNG samples, and browsed selected inventory fields with placeholders enabled. Trust succeeded before and after a physical cable reconnect. A sandbox denial of local socket access was resolved by running the same binary with socket access. No device trust failure was observed. Locked and unpaired cases remain untested.
+The [probe](../src/bin/probe/usb.rs) reused Finder trust via local usbmuxd and lockdown. It read SpringBoard format 2, icon metrics and PNG samples, and browsed selected inventory fields with placeholders enabled. Trust succeeded before and after a physical cable reconnect. A sandbox denial of local socket access was resolved by running the same binary with socket access. No device trust failure was observed. S01 did not test locked or unpaired cases.
 
 Each run compared two fresh SpringBoard and installation proxy sessions. Decoded layouts, metrics and inventory sorted by bundle ID matched within each pair. The visible counts also stayed stable across the reconnect. We retained only aggregate observations between runs. The library normalizes date precision, so this check compares decoded values.
 
@@ -76,7 +95,7 @@ The [invented plist](../tests/fixtures/phone.plist) combines three responses for
 
 Require confirmation before using a folder name as a category. The fixture measures coverage only. Agreement with visible App Library groups remains unknown.
 
-**Optional lookup.** Defer it. Apple's [archived software lookup example](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html) uses a numeric store ID that the [probe](../src/bin/probe/usb.rs) never requests. Bundle ID lookup remains unverified. If added, require consent before sending selected app identifiers and storefront to Apple, which also sees the source IP. Exclude device IDs, layout and the rest of the inventory. Label an exact match **App Store genre**. Keep the offline result on refusal, failure or ambiguity.
+**Optional lookup.** Defer it. Apple's [archived software lookup example](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html) uses a numeric store ID that the [USB reader](../src/usb.rs) never requests. Bundle ID lookup remains unverified. If added, require consent before sending selected app identifiers and storefront to Apple, which also sees the source IP. Exclude device IDs, layout and the rest of the inventory. Label an exact match **App Store genre**. Keep the offline result on refusal, failure or ambiguity.
 
 **Next test.** After S03–S04, try the [Business and Entertainment example](PRODUCT.md#three-ways-to-prepare-another-layout) offline with loose apps, missing artwork and a full page. Verify source labels, zero requests, fixed dock and Travel folder, stable repeat and single-step undo.
 

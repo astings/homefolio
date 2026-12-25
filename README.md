@@ -1,10 +1,8 @@
 # Homefolio
 
-Plan your iPhone Home Screen on a Mac. Plug in over USB, arrange familiar icons across pages, then review the changes before sending them back. Save a Work layout and a Weekend layout so you can switch without arranging everything twice.
+Arrange an iPhone Home Screen on your Mac. Search for apps, move them across pages, folders and the dock, then review every changed position.
 
-**Status — offline Mac prototype, Rust draft model and read-only USB probe.** The app uses sample data. Reading a real iPhone is available from the terminal. Nothing here can change the phone.
-
-We're using Rust and GPUI for the [Mac trial](docs/RESEARCH.md#s02-results). VoiceOver confirmation remains open. Manual edits, category sorting, saved layouts and MCP requests will eventually share a draft. CI will handle signed, notarized releases and automatic updates.
+**USB is read-only.** Edits stay in memory on the Mac and disappear when you quit. Applying, restoring and saving profiles are future [roadmap](docs/superpowers/plans/2026-12-25-homefolio.md) sessions.
 
 ## Try the Mac prototype
 
@@ -15,20 +13,26 @@ On macOS with stable Rust and Xcode, run the following from the repository root.
 open target/Homefolio.app
 ```
 
-You can also run `cargo run --locked -p homefolio-mac` during development. The sample uses the [two-page fixture](tests/fixtures/phone.plist) with extra illustrated icons. Artwork appears gradually so you can test moves while it loads.
+You can also run `cargo run --locked -p homefolio-mac` during development. The app starts offline with eight invented pages based on the [two-page fixture](tests/fixtures/phone.plist). Try finding **Lantern** on page 8. Its missing artwork is intentional.
+
+To read a phone, connect one trusted iPhone by USB, unlock it and confirm trust in Finder. Choose **Read iPhone** or press **⌘R**. Check the model and OS in the toolbar. Icons load progressively. If you unplug, keep editing and choose **Recheck iPhone** after reconnecting. A matching read keeps edits and undo history. If the device or snapshot changed, the app keeps your edited draft. Discard edits only if you're ready to replace it, then read again.
 
 | Action | How |
 | --- | --- |
-| Move or swap | Drag an icon onto a dot or another icon. You can also click the source, then the destination. |
-| Move by keyboard | Tab or Shift-Tab to an icon. Press **1**, **2** or **D** for the first free slot on a page or in the dock. |
-| Cancel | Press **Esc** during a drag or selection. |
-| Start over | Click **Reset sample**. Maps on page 1 gets focus. Press **2** to send it to page 2, row 5, column 3. |
+| Find | Press **⌘F** and type or paste a name. Use **↑** and **↓** to cycle matches, then **Return** to focus one. |
+| Navigate | Use page buttons, **1–9**, **[** and **]**. Press **D** for the dock. Use arrows, **Tab**, **Home** or **End** to choose a position. |
+| Move | Drag onto an icon to insert there, or onto **+** or a page number to append. You can also click a source and destination, or press **Space** on a source and **Return** at the destination. |
+| Select several | Use **⌘-click** or **Space** on each icon. Selection order determines insertion order. **Esc** cancels. |
+| Use folders | Drop onto a folder to append to its first page. Click or press **Return** to open it and choose a position. Use **Pages** to leave, or drop an item there to move it out. **Shift-click** or **Shift-Return** targets the folder's position. |
+| Review and revise | **⌘I** shows individual changes, including displaced items. Use **⌘Z** and **⇧⌘Z** to undo and redo. **Discard…** requires confirmation and clears history. |
 
-The folder moves as a unit. Widgets and the unknown item stay fixed. All changes disappear on reset or exit.
+For a keyboard walkthrough, find Lantern and press **Return**. Press **Space**, **1**, **Return**, **End**, **Return** to put it in Travel. Press **D**, **Space**, **→**, **Return** to reorder the dock. Review with **⌘I**, then undo twice.
+
+Positions are approximate. Widgets, web clips, display-only and unknown records stay fixed. A move that would displace one or overflow a list is blocked. The editor cannot establish gaps or hidden pages. See the [device checks](docs/RESEARCH.md#s04-results) for limits.
 
 ## Test layout changes offline
 
-Run `cargo test --locked -p homefolio` to exercise the [draft model](src/lib.rs) and probe with [invented data](tests/fixtures/phone.plist). The Mac sample still uses its own staged grid.
+Run `cargo test --locked -p homefolio` to exercise the [draft model](src/lib.rs) and probe with [invented data](tests/fixtures/phone.plist). Run `cargo test --locked -p homefolio-mac` for the [editor interactions](mac/src/tests.rs) and reconnect checks.
 
 The draft tracks each placement separately, so moving Maps on page 1 leaves the other Maps icon in the dock. The preview compares the current draft with the original snapshot, including items shifted by an edit. Undoing all edits clears the preview. Inventory entries without placements stay off the pages.
 
