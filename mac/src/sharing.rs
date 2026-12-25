@@ -38,14 +38,7 @@ impl Editor {
             "escape" => self.close_panel(w, cx),
             "tab" if key.modifiers.shift => w.focus_prev(cx),
             "tab" => w.focus_next(cx),
-            "enter"
-                if key.modifiers.platform
-                    && !event.is_held
-                    && self.review.is_some()
-                    && self.pending.is_some() =>
-            {
-                self.accept_proposal(w, cx)
-            }
+            "enter" if key.modifiers.platform && !event.is_held => self.accept_proposal(w, cx),
             "[" | "left" => self.review = self.review.map(|page| page.saturating_sub(1)),
             "]" | "right" => self.review = self.review.map(|page| page + 1),
             _ => return,

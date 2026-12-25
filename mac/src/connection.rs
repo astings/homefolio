@@ -58,6 +58,7 @@ impl Editor {
         if self.connection.busy {
             return;
         }
+        self.revoke();
         self.connection.busy = true;
         self.connection.notice = "Reading over USB…";
         self.connection.session = Some(cx.spawn_in(window, async move |this, cx| {

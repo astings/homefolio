@@ -48,6 +48,12 @@ Use **Selection**, **This page** or **All pages**. All pages covers loose apps a
 
 Profiles and category choices live under `~/Library/Application Support/Homefolio/`, separated by phone and demo. Profiles contain the original layout, app inventory and saved arrangement. These private local files are unencrypted. Homefolio makes no category lookup over the network.
 
+### Propose the same moves with MCP
+
+Follow the [local client setup and six-move example](docs/MCP.md). Press **⌘K** to share the offline sample. Sharing starts off. While enabled, clients running under your Mac account can read the sample's names and positions, including later edits. They may forward that information to a model provider.
+
+Review the proposal in Homefolio. **Accept into draft** makes one undoable edit. **Dismiss** leaves the draft unchanged. **Revoke access** stops sharing and clears any pending proposal. Opening a profile, discarding the draft or starting an iPhone read also stops sharing. MCP has no access to live layouts or device actions.
+
 ## Test layout changes offline
 
 Run `cargo test --locked -p homefolio` to exercise the [draft model](src/lib.rs) and probe with [invented data](tests/fixtures/phone.plist). Run `cargo test --locked -p homefolio-mac` for the [editor interactions](mac/src/tests.rs) and reconnect checks.

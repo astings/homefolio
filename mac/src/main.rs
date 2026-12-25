@@ -1,11 +1,14 @@
 mod art;
 mod board;
+mod bridge;
 mod connection;
 mod layout;
+mod mcp;
 mod organize;
 mod organizer_panel;
 mod profiles;
 mod sample;
+mod sharing;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -36,6 +39,9 @@ struct Editor {
     confirm_reset: bool,
     profiles: Option<profiles::Profiles>,
     organizer: Option<organizer_panel::Organizer>,
+    sharing: bool,
+    share: Option<bridge::Share>,
+    pending: Option<homefolio::proposals::Pending>,
     #[cfg(test)]
     data_root: tempfile::TempDir,
 }
@@ -60,6 +66,9 @@ impl Editor {
             confirm_reset: false,
             profiles: None,
             organizer: None,
+            sharing: false,
+            share: None,
+            pending: None,
             #[cfg(test)]
             data_root: tempfile::tempdir().unwrap(),
         };
@@ -75,6 +84,7 @@ impl Editor {
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.revoke();
         self.clear(window, cx);
         self.focus.clear();
         self.sync_slots(cx);
@@ -94,6 +104,7 @@ impl Editor {
         self.review = None;
         self.profiles = None;
         self.organizer = None;
+        self.sharing = false;
         self.confirm_reset = false;
         self.status.clear();
         cx.notify();
@@ -125,6 +136,7 @@ impl Editor {
     fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.profiles = None;
         self.organizer = None;
+        self.sharing = false;
         self.jump(self.active, window, cx);
     }
 
@@ -180,6 +192,13 @@ impl Editor {
     }
 
     fn sync_slots(&mut self, cx: &mut Context<Self>) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.revision() != self.draft.revision())
+        {
+            self.pending = None;
+        }
         for (&list, ids) in self.draft.layout() {
             let handles = self.focus.entry(list).or_default();
             handles.resize_with(ids.len() + 1, || cx.focus_handle().tab_stop(true));
@@ -380,6 +399,10 @@ impl Editor {
             self.organizer_key(event, window, cx);
             return;
         }
+        if self.sharing {
+            self.sharing_key(event, window, cx);
+            return;
+        }
         if cx.has_active_drag() && matches!(k, "space" | "enter") {
             window.prevent_default();
             return;
@@ -387,6 +410,7 @@ impl Editor {
         if key.modifiers.platform {
             match k {
                 "p" | "o" => self.open_panel(k == "p", window, cx),
+                "k" => self.open_sharing(window, cx),
                 "f" => self.find(String::new(), 0, window, cx),
                 "z" => self.history(shift, window, cx),
                 "i" => self.review(window, cx),
@@ -476,7 +500,14 @@ impl Editor {
     }
 }
 
-fn main() {
+fn main() -> std::io::Result<()> {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--mcp") {
+        return mcp::serve(
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+            bridge::call,
+        );
+    }
     gpui_platform::application().run(|cx: &mut App| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(940.), px(786.)), cx);
@@ -495,4 +526,5 @@ fn main() {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+    Ok(())
 }

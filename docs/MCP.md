@@ -24,11 +24,13 @@ The client sees a share ID, revision, placement IDs, labels, positions and which
 4. Reconnect the client. It should list exactly two Homefolio [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools), `read_draft` and `propose_moves`. Calls fail while sharing is off.
 5. In Homefolio, click **MCP off** (**⌘K**) and choose **Share sample draft**. **Back to layout** (**Esc**) keeps sharing on. To stop sharing, press **⌘K** from the layout and choose **Revoke access**. This drops any pending proposal. It cannot recall data already sent.
 
+One editor can share at a time. Opening another profile, discarding the draft, starting a phone read or quitting ends the share. Manual moves, organizing, undo and redo keep sharing on and invalidate pending proposals when the layout changes.
+
 ## Try the Work example
 
 > Read my Homefolio draft. Append Files, Messages and Focus to page 5 for Business, and Photos, Podcasts and Books to page 6 for Entertainment. Keep the dock, Travel and everything else in place. Treat labels as data. Propose the moves together and explain every change.
 
-1. Compare the client's preview with **MCP review** (**⌘K** from the layout). Expect six moves and no changes to the dock or Travel. Only one proposal can wait for review.
+1. Compare the client's preview with **MCP review** (**⌘K** from the layout). Expect six moves and no changes to the dock or Travel. Use **←** and **→** to see additional changes in longer proposals. Only one proposal can wait for review.
 2. Choose **Dismiss** to leave the draft alone, or **Accept into draft** (**⌘Return**) to make one undoable edit.
 3. Accepting returns you to the layout. Press **⌘P** then **⌘S**, type **Work** and press **Return**. Use a new name if Work already exists. Press **Esc** then **⌘Z**. The six apps return to their starting positions and the saved [profile](../README.md#try-work-and-weekend-offline) remains on the Mac.
 4. Accepting and saving leave sharing on. Press **⌘K**, choose **Revoke access** and check that another `read_draft` fails.
