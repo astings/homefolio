@@ -11,11 +11,6 @@ pub fn svg(source: &str) -> Arc<Image> {
 // Original sample art. Each icon has the same intrinsic size as the S01 PNG samples.
 pub fn icon(name: &str) -> Arc<Image> {
     let (top, bottom, mark) = match name {
-        "Travel" => (
-            "adc7d2",
-            "7a99ae",
-            r##"<rect x="9" y="9" width="21" height="21" rx="6" fill="#1874d3"/><rect x="34" y="9" width="21" height="21" rx="6" fill="#ff8047"/><rect x="9" y="34" width="21" height="21" rx="6" fill="#13ab8c"/><rect x="34" y="34" width="21" height="21" rx="6" fill="#425279"/><path d="M12 19h15m-11-4 7 9m15-4h13M19 39v12m-5-6h10m16-4h9v8h-9z" fill="none" stroke="white" stroke-width="2.5"/>"##,
-        ),
         "Maps" => (
             "bcf6cb",
             "48b89c",
@@ -111,11 +106,37 @@ pub fn icon(name: &str) -> Arc<Image> {
             "513bba",
             r##"<path d="M36 10a22 22 0 1 0 17 30A23 23 0 0 1 36 10"/>"##,
         ),
-        _ => (
-            "879daa",
-            "536977",
-            r##"<path d="M29 43h6v6h-6zm0-6c0-9 9-9 9-15a6 6 0 0 0-12 0h-6a12 12 0 0 1 24 0c0 9-9 9-9 15z"/>"##,
+        "Tickets" => (
+            "ff9755",
+            "dc4839",
+            r##"<path d="M8 17h48v10a5 5 0 0 0 0 10v10H8V37a5 5 0 0 0 0-10z"/><path d="M39 17v30" stroke="#dc4839" stroke-width="3" stroke-dasharray="4"/>"##,
         ),
+        "Stays" => (
+            "488fdd",
+            "2848b4",
+            r##"<path d="M14 30 32 14l18 16v19H36V36h-8v13H14z"/>"##,
+        ),
+        _ => {
+            let hash = name
+                .bytes()
+                .fold(0usize, |n, b| n.wrapping_mul(31).wrapping_add(b.into()));
+            let (top, bottom) = [
+                ("f76c6c", "a52c72"),
+                ("8064ea", "253f87"),
+                ("18c2bc", "04757c"),
+                ("ffaa4b", "e25b3c"),
+                ("298ef1", "3e42b5"),
+                ("a1cc56", "15836b"),
+            ][hash % 6];
+            let mark = [
+                r##"<path d="m8 48 18-33 10 18 7-11 13 26z"/>"##,
+                r##"<circle cx="32" cy="32" r="18" stroke="white" fill="none" stroke-width="5"/><path d="M23 23 43 32 23 41Z"/>"##,
+                r##"<path d="M15 14h15v16H15zm20 0h14v16H35zM15 35h15v15H15zm20 0h14v15H35z"/>"##,
+                r##"<path d="m32 8 7 17 17 7-17 7-7 17-7-17-17-7 17-7z"/>"##,
+                r##"<path d="M12 43V31q0-19 20-19t20 19v12h-9V31q0-10-11-10T21 31v12z"/><circle cx="32" cy="43" r="6"/>"##,
+            ][hash / 6 % 5];
+            (top, bottom, mark)
+        }
     };
     svg(&format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 64 64">

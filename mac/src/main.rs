@@ -1,345 +1,439 @@
 mod art;
+mod board;
+mod connection;
+mod layout;
 mod sample;
 
 use gpui::{
-    App, Bounds, Context, Div, FocusHandle, FontWeight, Image, KeyDownEvent, Role, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, rgba, size,
+    App, Bounds, Context, FocusHandle, Image, KeyDownEvent, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, prelude::*, px, size,
 };
-use sample::{DOCK, Sample, Tile};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use homefolio::{Draft, Error, List, PlacementId, Position};
+use layout::{destination, locate, matches, page_number, pages, visible_pages};
+use std::{collections::BTreeMap, sync::Arc};
 
-struct Demo {
-    sample: Sample,
-    focus: Vec<FocusHandle>,
-    picked: Option<usize>,
+struct Editor {
+    draft: Draft,
+    connection: connection::Connection,
+    icons: BTreeMap<PlacementId, Arc<Image>>,
     status: String,
-    icons: HashMap<String, Arc<Image>>,
     coast: Arc<Image>,
+    focus: BTreeMap<List, Vec<FocusHandle>>,
+    active: List,
+    columns: usize,
+    selected: Vec<PlacementId>,
+    hover: Option<Position>,
+    query: Option<String>,
+    result: usize,
+    review: Option<usize>,
+    review_focus: FocusHandle,
+    confirm_reset: bool,
 }
 
-fn location(i: usize) -> String {
-    if i >= DOCK {
-        format!("Dock, position {}", i - DOCK + 1)
-    } else {
-        format!(
-            "Page {}, row {}, column {}",
-            i / 24 + 1,
-            i % 24 / 4 + 1,
-            i % 4 + 1
-        )
-    }
-}
-
-struct Drag(usize, String, Option<Arc<Image>>);
-
-fn picture(name: &str, image: Option<&Arc<Image>>) -> Div {
-    div()
-        .size(px(46.))
-        .rounded(px(11.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .map(|el| match image {
-            Some(icon) => el.child(img(icon.clone()).size_full()),
-            None => el
-                .bg(rgba(0xffffff38))
-                .child(name.chars().next().unwrap_or('?').to_string()),
-        })
-}
-
-impl Render for Drag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        picture(&self.1, self.2.as_ref()).shadow_lg()
-    }
-}
-
-impl Demo {
+impl Editor {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let sample = Sample::load();
-        let focus: Vec<_> = (0..sample.0.len())
-            .map(|_| cx.focus_handle().tab_stop(true))
-            .collect();
-        window.focus(&focus[1], cx);
-        let names: Vec<_> = sample
-            .0
-            .iter()
-            .filter_map(|t| match t {
-                Tile::Icon(name) => Some(name.clone()),
-                _ => None,
-            })
-            .collect();
-        cx.spawn(async move |this, cx| {
-            for name in names {
-                cx.background_executor()
-                    .timer(Duration::from_millis(110))
-                    .await;
-                if this
-                    .update(cx, |demo: &mut Demo, cx| {
-                        demo.icons.insert(name.clone(), art::icon(&name));
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
-        Self {
-            sample,
-            focus,
-            picked: None,
+        let mut editor = Self {
+            draft: sample::load(),
+            connection: connection::Connection::default(),
+            icons: BTreeMap::new(),
             status: String::new(),
-            icons: HashMap::new(),
             coast: art::svg(include_str!("coast.svg")),
-        }
+            focus: BTreeMap::new(),
+            active: List::Page(0),
+            columns: 1,
+            selected: Vec::new(),
+            hover: None,
+            query: None,
+            result: 0,
+            review: None,
+            review_focus: cx.focus_handle().tab_stop(true),
+            confirm_reset: false,
+        };
+        editor.start(window, cx);
+        sample::load_icons(cx);
+        editor
     }
 
-    fn place(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.picked = None;
-        if self.sample.move_icon(from, to) {
-            if let Tile::Icon(name) = &self.sample.0[to] {
-                self.status = format!("{name} moved to {}", location(to));
-            }
-            window.focus(&self.focus[to], cx);
-        } else {
-            self.status.clear();
-        }
+    fn install(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft = draft;
+        self.icons.clear();
+        self.start(window, cx);
+    }
+
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear(window, cx);
+        self.focus.clear();
+        self.sync_slots(cx);
+        let list = List::Page(0);
+        let index = self.draft.layout()[&list]
+            .iter()
+            .position(|&id| self.draft.snapshot().movable(id) && !self.is_folder(id))
+            .unwrap_or(0);
+        self.go(Position { list, index }, window, cx);
+    }
+
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_active_drag(window);
+        self.selected.clear();
+        self.hover = None;
+        self.query = None;
+        self.review = None;
+        self.confirm_reset = false;
+        self.status.clear();
         cx.notify();
     }
 
-    fn activate(&mut self, slot: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(from) = self.picked {
-            self.place(from, slot, window, cx);
-        } else if let Tile::Icon(name) = &self.sample.0[slot] {
-            self.picked = Some(slot);
-            self.status = format!("{name} selected · Choose a slot or press Esc");
-            window.focus(&self.focus[slot], cx);
+    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm_reset {
+            self.draft.reset();
+            self.start(window, cx);
+            self.status = "Edits discarded · Original layout restored on this Mac".into();
+        } else {
+            self.confirm_reset = true;
             cx.notify();
         }
     }
 
-    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = &event.keystroke;
-        if key.modifiers.platform && matches!(key.key.as_str(), "q" | "w") {
-            window.remove_window();
+    fn name(&self, id: PlacementId) -> &str {
+        layout::name(&self.draft, id)
+    }
+
+    fn is_folder(&self, id: PlacementId) -> bool {
+        self.draft.layout().contains_key(&List::Folder(id, 0))
+    }
+
+    fn item(&self, pos: Position) -> Option<PlacementId> {
+        self.draft.layout()[&pos.list].get(pos.index).copied()
+    }
+
+    fn title(&self, list: List) -> String {
+        match list {
+            List::Dock => "Dock".into(),
+            List::Page(n) => format!("Page {}", n + 1),
+            List::Folder(id, n) => format!("{} · page {}", self.name(id), n + 1),
+        }
+    }
+
+    fn location(&self, pos: Position) -> String {
+        format!("{} · #{}", self.title(pos.list), pos.index + 1)
+    }
+
+    fn visible(&self) -> Vec<PlacementId> {
+        let layout = self.draft.layout();
+        let mut ids: Vec<_> = visible_pages(&self.draft, self.active, self.columns)
+            .into_iter()
+            .chain([List::Dock])
+            .flat_map(|list| layout[&list].iter().copied())
+            .collect();
+        let thumbnails: Vec<_> = ids
+            .iter()
+            .filter_map(|&id| layout.get(&List::Folder(id, 0)))
+            .flat_map(|items| items.iter().take(9).copied())
+            .collect();
+        ids.extend(thumbnails);
+        ids
+    }
+
+    fn sync_slots(&mut self, cx: &mut Context<Self>) {
+        for (&list, ids) in self.draft.layout() {
+            let handles = self.focus.entry(list).or_default();
+            handles.resize_with(ids.len() + 1, || cx.focus_handle().tab_stop(true));
+        }
+    }
+
+    fn focused(&self, window: &Window) -> Option<Position> {
+        self.focus.iter().find_map(|(&list, handles)| {
+            handles
+                .iter()
+                .position(|h| h.is_focused(window))
+                .map(|index| Position { list, index })
+        })
+    }
+
+    fn go(&mut self, pos: Position, window: &mut Window, cx: &mut Context<Self>) {
+        if pos.list != List::Dock {
+            self.active = pos.list;
+        }
+        self.hover = None;
+        self.review = None;
+        window.focus(&self.focus[&pos.list][pos.index], cx);
+        cx.notify();
+    }
+
+    fn jump(&mut self, list: List, window: &mut Window, cx: &mut Context<Self>) {
+        if self.draft.layout().contains_key(&list) {
+            self.query = None;
+            self.go(Position { list, index: 0 }, window, cx);
+        }
+    }
+
+    fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let lists = pages(&self.draft, self.active);
+        let next = if forward {
+            page_number(self.active) + 1
+        } else {
+            page_number(self.active) + lists.len() - 1
+        };
+        self.jump(lists[next % lists.len()], window, cx);
+    }
+
+    fn explain(&self, error: Error) -> String {
+        match error {
+            Error::Overflow(list) => {
+                format!("{} is full · Move something out first", self.title(list))
+            }
+            Error::Fixed(id) => format!(
+                "{} must stay in place · Choose a different position",
+                self.name(id)
+            ),
+            Error::EmptyFolder(id) => format!("Keep at least one item in {}", self.name(id)),
+            Error::NestedFolder(_) => "Folders can only move to pages or the dock".into(),
+            other => other.to_string(),
+        }
+    }
+
+    fn select(&mut self, id: PlacementId, cx: &mut Context<Self>) {
+        self.status.clear();
+        if !self.draft.snapshot().movable(id) {
+            self.status = format!("{} has a fixed position", self.name(id));
+        } else if self.selected.contains(&id) {
+            self.selected.retain(|&item| item != id);
+        } else {
+            self.selected.push(id);
+        }
+        cx.notify();
+    }
+
+    fn activate(
+        &mut self,
+        pos: Position,
+        add: bool,
+        insert: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.query = None;
+        self.confirm_reset = false;
+        self.go(pos, window, cx);
+        if let Some(id) = self.item(pos) {
+            if add {
+                self.select(id, cx);
+                return;
+            }
+            if self.is_folder(id) && !insert {
+                self.jump(List::Folder(id, 0), window, cx);
+                return;
+            }
+            if self.selected.is_empty() || self.selected.contains(&id) {
+                self.select(id, cx);
+                return;
+            }
+        }
+        self.place(pos, window, cx);
+    }
+
+    fn place(&mut self, pos: Position, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_empty() {
             return;
         }
-        if key.modifiers.platform || key.modifiers.control || key.modifiers.alt {
-            return;
-        }
-        match key.key.as_str() {
-            "tab" if key.modifiers.shift => window.focus_prev(cx),
-            "tab" => window.focus_next(cx),
-            "escape" => {
-                cx.stop_active_drag(window);
-                self.picked = None;
-                self.status.clear();
+        let to = destination(&self.draft, &self.selected, pos);
+        let label = self.selection_label();
+        match self.draft.move_items(&self.selected, to) {
+            Ok(()) => {
+                self.clear(window, cx);
+                self.sync_slots(cx);
+                self.go(to, window, cx);
+                self.status = format!("{label} moved to {}", self.location(to));
+            }
+            Err(error) => {
+                self.status = self.explain(error);
+                self.hover = None;
                 cx.notify();
             }
-            "1" | "2" | "d" if !event.is_held && !cx.has_active_drag() => {
-                let Some(from) = self
-                    .picked
-                    .or_else(|| self.focus.iter().position(|f| f.is_focused(window)))
-                else {
-                    return;
-                };
-                if !matches!(self.sample.0[from], Tile::Icon(_)) {
+        }
+    }
+
+    fn history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.focused(window).and_then(|pos| self.item(pos));
+        self.clear(window, cx);
+        let changed = if redo {
+            self.draft.redo()
+        } else {
+            self.draft.undo()
+        };
+        self.sync_slots(cx);
+        if let Some(id) = focused {
+            self.go(locate(&self.draft, id), window, cx);
+        } else {
+            self.jump(self.active, window, cx);
+        }
+        self.status = match (changed, redo) {
+            (true, true) => "Redid move",
+            (true, false) => "Undid move",
+            (false, true) => "Nothing to redo",
+            (false, false) => "Nothing to undo",
+        }
+        .into();
+    }
+
+    fn review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query = None;
+        if self.review.is_some() {
+            self.jump(self.active, window, cx);
+        } else {
+            self.review = Some(0);
+            window.focus(&self.review_focus, cx);
+            cx.notify();
+        }
+    }
+
+    fn find(&mut self, query: String, offset: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.result = 0;
+        let found = matches(&self.draft, &query);
+        if !found.is_empty() {
+            self.result = offset.rem_euclid(found.len() as isize) as usize;
+            self.go(found[self.result], window, cx);
+        } else {
+            self.jump(self.active, window, cx);
+        }
+        self.query = Some(query);
+        cx.notify();
+    }
+
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.has_active_drag() {
+            self.clear(window, cx);
+        } else if self.query.take().is_some() || self.confirm_reset {
+            self.confirm_reset = false;
+        } else if self.review.is_some() {
+            self.review(window, cx);
+        } else if !self.selected.is_empty() {
+            self.clear(window, cx);
+        } else if let List::Folder(id, _) = self.active {
+            self.go(locate(&self.draft, id), window, cx);
+            if matches!(self.active, List::Folder(..)) {
+                self.active = List::Page(0);
+            }
+        }
+        cx.notify();
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        let k = key.key.as_str();
+        let shift = key.modifiers.shift;
+        self.hover = None;
+        if cx.has_active_drag() && matches!(k, "space" | "enter") {
+            window.prevent_default();
+            return;
+        }
+        if key.modifiers.platform {
+            match k {
+                "q" | "w" => window.remove_window(),
+                "f" => self.find(String::new(), 0, window, cx),
+                "z" => self.history(shift, window, cx),
+                "i" => self.review(window, cx),
+                "r" if !self.connection.busy() => self.read_usb(window, cx),
+                "v" if self.query.is_some() => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        self.find(text.trim().to_owned(), 0, window, cx);
+                    }
+                }
+                _ => return,
+            }
+        } else if key.modifiers.control || key.modifiers.alt {
+            return;
+        } else if k == "escape" {
+            self.cancel(window, cx);
+        } else if let Some(mut query) = self.query.clone() {
+            let mut offset = 0;
+            match k {
+                "enter" => {
+                    self.query = None;
+                    window.prevent_default();
+                    cx.notify();
                     return;
                 }
-                let dest = match key.key.as_str() {
-                    "1" => 0..24,
-                    "2" => 24..DOCK,
-                    _ => DOCK..DOCK + 4,
-                };
-                if let Some(to) = dest.into_iter().find(|&i| self.sample.0[i] == Tile::Empty) {
-                    self.place(from, to, window, cx);
-                } else {
-                    self.status = "Full · Select another icon to swap".into();
-                    cx.notify();
+                "up" => offset = self.result as isize - 1,
+                "down" | "tab" => offset = self.result as isize + 1,
+                "backspace" => {
+                    query.pop();
+                }
+                "space" => query.push(' '),
+                _ => {
+                    if let Some(s) = &key.key_char {
+                        query.push_str(s);
+                    } else {
+                        return;
+                    }
                 }
             }
-            _ => (),
-        }
-    }
-
-    fn cell(&self, i: usize, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let tile = &self.sample.0[i];
-        let caption = match tile {
-            Tile::Icon(name) => name.as_str(),
-            Tile::Empty => "Empty",
-            Tile::Unknown => "Unknown",
-            _ => unreachable!(),
-        };
-        let label = format!("{caption}, {}", location(i));
-        let cell = div()
-            .id(("cell", i))
-            .size(px(72.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(2.))
-            .rounded(px(13.))
-            .border_2()
-            .border_color(rgba(0))
-            .text_color(rgb(0xffffff))
-            .text_size(px(11.))
-            .line_height(px(14.))
-            .aria_label(label)
-            .accessibility_id(format!("slot-{i}"));
-        if matches!(tile, Tile::Unknown) {
-            return cell
-                .role(Role::Image)
-                .child(picture("?", None))
-                .child("Unknown");
-        }
-        let cell = cell
-            .track_focus(&self.focus[i])
-            .role(Role::Button)
-            .aria_description("Select a source, then a destination. Occupied icons swap.")
-            .aria_keyshortcuts("1 2 D")
-            .hover(|s| s.bg(rgba(0xffffff20)))
-            .focus(|s| s.border_color(rgb(0xb7f8e6)))
-            .when(self.picked == Some(i), |s| s.bg(rgba(0xa6ffdc55)))
-            .drag_over::<Drag>(|s, _, _, _| s.bg(rgba(0x99ffdc66)).border_color(rgb(0xffffff)))
-            .on_drop(
-                cx.listener(move |this, drag: &Drag, window, cx| this.place(drag.0, i, window, cx)),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.activate(i, window, cx)));
-        if let Tile::Icon(name) = tile {
-            let image = self.icons.get(name);
-            cell.cursor_move()
-                .child(picture(name, image))
-                .child(name.clone())
-                .on_drag(Drag(i, name.clone(), image.cloned()), |drag, _, _, cx| {
-                    cx.new(|_| Drag(drag.0, drag.1.clone(), drag.2.clone()))
-                })
+            self.find(query, offset, window, cx);
+        } else if k == "tab" {
+            if shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            cx.notify();
+        } else if k == "/" {
+            self.find(String::new(), 0, window, cx);
+        } else if let Some(page) = self.review {
+            match k {
+                "[" | "left" => self.review = Some(page.saturating_sub(1)),
+                "]" | "right" => self.review = Some(page + 1),
+                _ => return,
+            }
+            cx.notify();
+        } else if k == "d" {
+            self.jump(List::Dock, window, cx);
+        } else if let Some(n) = k.parse::<usize>().ok().filter(|n| *n > 0) {
+            self.jump(List::Page(n - 1), window, cx);
+        } else if matches!(k, "[" | "]") {
+            self.step(k == "]", window, cx);
+        } else if let Some(mut pos) = self.focused(window) {
+            let (columns, _) = self.draft.snapshot().grid(pos.list);
+            let last = layout::slots(&self.draft, pos.list).len() - 1;
+            match k {
+                "space" | "enter" if !event.is_held => {
+                    self.activate(pos, k == "space", shift, window, cx)
+                }
+                "left" | "right" | "up" | "down" | "home" | "end" => {
+                    pos.index = match k {
+                        "left" => pos.index.saturating_sub(1),
+                        "right" => pos.index + 1,
+                        "up" => pos.index.saturating_sub(columns),
+                        "down" => pos.index + columns,
+                        "home" => 0,
+                        _ => last,
+                    }
+                    .min(last);
+                    self.go(pos, window, cx);
+                }
+                _ => return,
+            }
         } else {
-            cell.cursor_pointer()
-                .child(div().size(px(5.)).rounded_full().bg(rgba(0xffffff80)))
+            return;
         }
-    }
-
-    fn page(&self, start: usize, cx: &mut Context<Self>) -> Div {
-        let title = format!("Page {}", start / 24 + 1);
-        let mut page = div()
-            .relative()
-            .w(px(336.))
-            .h(px(456.))
-            .rounded(px(26.))
-            .bg(rgb(0x193950))
-            .shadow_md()
-            .child(img(self.coast.clone()).absolute().size_full());
-        for i in start..start + 24 {
-            let content = match self.sample.0[i] {
-                Tile::Covered => continue,
-                Tile::Widget => widget(i).into_any_element(),
-                _ => self.cell(i, cx).into_any_element(),
-            };
-            page = page.child(
-                div()
-                    .absolute()
-                    .left(px(15. + 78. * (i % 4) as f32))
-                    .top(px(12. + 72. * ((i - start) / 4) as f32))
-                    .child(content),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .id(("page", start))
-                    .role(Role::Heading)
-                    .aria_label(title.clone())
-                    .pl_2()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .child(page)
-    }
-}
-
-fn widget(i: usize) -> Div {
-    let wide = i == 24;
-    let (heading, time, route) = if wide {
-        (
-            "Next connections",
-            "18 min",
-            "Central   ────●────   Harbour",
-        )
-    } else {
-        ("Departure", "8 min", "North Station")
-    };
-    div()
-        .w(px(if wide { 298. } else { 142. }))
-        .h(px(132.))
-        .m(px(5.))
-        .rounded(px(19.))
-        .bg(rgb(if wide { 0xcef2df } else { 0xffdfac }))
-        .text_color(rgb(0x173e46))
-        .flex()
-        .flex_col()
-        .justify_between()
-        .p(px(15.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(13.))
-        .child(heading)
-        .child(div().text_size(px(30.)).child(time))
-        .child(div().text_size(px(12.)).child(route))
-}
-
-impl Render for Demo {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().id("homefolio").role(Role::Application).aria_label("Homefolio sample")
-            .size_full().flex().flex_col().items_center().bg(rgb(0xf3f5f6))
-            .text_color(rgb(0x172b37)).text_size(px(14.))
-            .on_key_down(cx.listener(Self::key))
-            .child(div().w_full().h(px(58.)).px_6().flex().items_center().justify_between()
-                .bg(rgb(0xffffff)).border_b_1().border_color(rgb(0xdce3e5))
-                .child(div().flex().items_center().gap_3()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(18.)).child("Home Screen"))
-                    .child(div().text_size(px(13.)).text_color(rgb(0x536874)).child("Sample iPhone")))
-                .child(div().id("reset").role(Role::Button).aria_label("Reset sample")
-                    .focusable().tab_stop(true).cursor_pointer().px_3().py_1().rounded_md()
-                    .border_1().border_color(rgb(0xc9d3d8)).hover(|s| s.bg(rgb(0xeff4f5)))
-                    .focus(|s| s.border_color(rgb(0x087064))).child("Reset sample")
-                    .on_click(cx.listener(|this,_,window,cx| {
-                        this.sample = Sample::load();
-                        this.picked = None;
-                        this.status.clear();
-                        window.focus(&this.focus[1], cx);
-                        cx.notify();
-                    }))))
-            .child(div().flex().flex_1().items_center().gap_6().child(self.page(0,cx)).child(self.page(24,cx)))
-            .child(div().flex().items_center().gap_3().mb_3()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Dock"))
-                .child(div().flex().gap(px(6.)).p(px(6.)).rounded(px(21.)).bg(rgb(0x223f51))
-                    .children((DOCK..DOCK+4).map(|i| self.cell(i,cx)))))
-            .child(div().w_full().h(px(40.)).bg(rgb(0xffffff)).border_t_1().border_color(rgb(0xdce3e5))
-                .px_5().flex().items_center().justify_between().text_color(rgb(0x425968)).text_size(px(12.))
-                .child(if self.status.is_empty() { "Drag an icon or select two slots to swap".to_owned() } else { self.status.clone() })
-                .child("Tab   Navigate       1 / 2   Move to page       D   Dock       Esc   Cancel"))
+        window.prevent_default();
     }
 }
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(844.), px(744.)), cx);
+        let bounds = Bounds::centered(None, size(px(940.), px(786.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(756.), px(718.))),
+                window_min_size: Some(size(px(610.), px(650.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Homefolio".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| Demo::new(window, cx)),
+            |window, cx| cx.new(|cx| Editor::new(window, cx)),
         )
         .detach_and_log_err(cx);
         cx.activate(true);
