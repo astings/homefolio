@@ -2274,6 +2274,8 @@ dependencies = [
  "idevice",
  "plist",
  "ring",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
@@ -2282,10 +2284,13 @@ dependencies = [
 name = "homefolio-mac"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "gpui",
  "gpui_platform",
  "homefolio",
  "plist",
+ "ring",
+ "serde_json",
  "tempfile",
 ]
 

@@ -6,15 +6,32 @@
 | --- | --- |
 | Last completed | [S06 and S07](#2026-12-25--s05s07) · local profiles and reversible organizers |
 | Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S08 — Let an MCP client propose a layout](superpowers/plans/2026-12-25-homefolio.md#s08--let-an-mcp-client-propose-a-layout) · use the offline demo and draft only |
-| Parallel option | [S08 three-agent plan](#2026-12-25--s08-planning) · agree on the shared draft and proposal format first. No implementation started. |
+| In progress | [S08 — Let an MCP client propose a layout](superpowers/plans/2026-12-25-homefolio.md#s08--let-an-mcp-client-propose-a-layout) · offline demo only, following the [parallel plan](#2026-12-25--s08-planning) |
+| S08 · Codex proposals | `s08/proposals` · Rust draft revision, filtered view, validation, preview and fixture tests |
+| S08 · Codex server | `s08/server` · stdio MCP module, protocol tests and setup guide |
+| S08 · Codex editor | `s08/editor` · GPUI sharing and review panel and its interaction tests |
+| S08 · Codex integrator | `main` · entry points, Cargo, local socket, acceptance, packaging, client verification and handoff |
 | Follow-up | [S04 offline recheck](#2026-12-25--s04-offline-recheck) · three fixes remain on separate branches for review. |
-| Active owner | Unclaimed |
 | Open input | No write or restore authorization. The tested phone remains read-only. No remote is configured for hosted CI. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Start S08 only with three parallel agents using the S08 planning entry below. Record owners under Now, agree on the shared format and use separate branches. Integrate and test the offline Business and Entertainment example with a compatible MCP client. Keep USB and private device data out of scope. Leave S02 listening and S05 hardware verification open.
+> Coordinate S08 work with the four owners above. Keep USB and private device data out of scope. Leave S02 listening and S05 hardware verification open.
+
+**S08 agreement** — The bundled `Homefolio --mcp` forwards only `read_draft` and `propose_moves` over a private Unix socket to the running editor. A fresh share ID identifies each opt-in. The editor owns the draft and one pending review. Recheck share and revision before acceptance. All list and placement indexes are zero-based. Read returns `{share,revision,items:[{id,label,movable,position}]}`. A position is `{list,index}` with list `"dock"`, `{"page":4}` or `{"folder":[2,0]}`. Remove all sources before inserting at final positions. For example, append Files, Messages and Focus to page 5 and Photos, Podcasts and Books to page 6.
+
+```json
+{"share":"demo","revision":0,"moves":[
+  {"id":25,"to":{"list":{"page":4},"index":7}},
+  {"id":26,"to":{"list":{"page":4},"index":8}},
+  {"id":27,"to":{"list":{"page":4},"index":9}},
+  {"id":15,"to":{"list":{"page":5},"index":9}},
+  {"id":16,"to":{"list":{"page":5},"index":10}},
+  {"id":24,"to":{"list":{"page":5},"index":11}}
+]}
+```
+
+Return `{share,revision,changes:[{id,label,from,to}]}` with all six changes, starting with `{"id":25,"label":"Files","from":{"list":{"page":1},"index":8},"to":{"list":{"page":4},"index":7}}`. Tool errors carry a safe validation message. Only the Mac reviewer can accept.
 
 ## How to hand off
 
