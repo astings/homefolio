@@ -4,16 +4,16 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [S04](#2026-12-25--s04) · read-only USB editor and eight-page offline demo |
-| Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S07](#2026-12-25--s07-category-research) · category research only. |
-| Next | [S05 — Apply one change and recover](superpowers/plans/2026-12-25-homefolio.md#s05--apply-one-change-and-recover) · start with a fake phone |
-| Parallel option | [S05 simulations, S06 local profiles and S07 organizers](#2026-12-25--session-close) can use fixtures independently. |
+| Last completed | [S06 and S07](#2026-12-25--s05s07) · local profiles and reversible organizers |
+| Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Next | [S08 — Let an MCP client propose a layout](superpowers/plans/2026-12-25-homefolio.md#s08--let-an-mcp-client-propose-a-layout) · use the offline demo and draft only |
+| Follow-up | [S04 offline recheck](#2026-12-25--s04-offline-recheck) · three fixes remain on separate branches for review. |
 | Active owner | Unclaimed |
 | Open input | No write or restore authorization. The tested phone remains read-only. No remote is configured for hosted CI. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Take S05 only. Test review, durable backup, Apply and Restore against a fake phone first. Follow the product safeguards. Stop on uncertainty. Live writes and restores need explicit authorization for the test device and a reviewed change. Record unverified cases, update the log and leave the deferred S02 listening check open.
+> Read AGENTS.md and docs/LOG.md. Take S08 only. Use the offline Business and Entertainment example to test an opt-in MCP client against a selected draft. Preview and validate with the same Rust APIs as the editor. Keep the client away from USB, backups, icon files and private identifiers. Leave S02 listening and S05 hardware verification open.
 
 ## How to hand off
 
@@ -127,3 +127,27 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 **For S05** — Start with the [fake phone and preservation checks](RESEARCH.md#the-first-experiment). Prove the recovery copy is usable before sending a change. The editor's recheck and approximate grid cannot establish write safety. No test device has been authorized for writes.
 
 **For S06 and S07** — Use the [offline demo](../mac/src/sample.rs) for integration. It includes a full fourth page, a missing image on page eight, duplicate names, folders and a repeated placement. Placement IDs belong to one snapshot.
+
+### 2026-12-25 — S04 offline recheck
+
+**Codex integrator, USB, editor and connection · partial** — The requested S04 was already merged. The owner clarified the next scope as S05–S07 during verification. The three isolated S04 branches remain separate. Simulations identified missing-attachment and missing-icon errors, vertical navigation beside widgets, and stale OS information after rechecking a matching source.
+
+**Checks** — `cargo test --workspace --locked --offline` passed 28 tests. A temporary `cargo test --locked --offline -p homefolio --test s04_recheck -- --nocapture` tried every ordered pair of fixture placements at every insertion index through the end and at `usize::MAX`. All 183 changes matched the preview and passed undo and redo. All 2,978 rejections and seven no-ops left the draft intact. No hardware access.
+
+**For S04** — Review `s04/check-usb` (`c5090a7`), `s04/check-editor` (`8144c62`) and `s04/check-connection` (`088c1eb`) before bringing these fixes into a later editor pass. Their targeted offline checks passed. They were not merged or tested together.
+
+### 2026-12-25 — S05–S07
+
+**Codex integrator and three parallel agents · S05 partial, S06 and S07 complete locally · main · integration `b6a9c24`** — The owner selected the [three-way split](#2026-12-25--session-close). All checks used invented data. No phone access.
+
+- **S05 · USB agent · `s05/simulation` · `be765fa`** — The [tests](../tests/recovery.rs) rehearse the [smallest inspected layout](RESEARCH.md#s05-recovery-simulation), including separate recovery files and a reverse-draft check before sending. Only the fake receives changes. No real confirmation flow, transport or hardware verification.
+- **S06 · editor agent · `s06/profiles` · `5b4a770`** — The [picker](../mac/src/profiles.rs) saves named local profiles, displays previews, renames, duplicates and confirms opening as an undoable draft. Version 1 binds saved slots to the exact original source and phone. [Tests](../mac/src/profiles/tests.rs) cover changed inventory and grid, wrong phone, damaged files and unsaved edits.
+- **S07 · connection agent · `s07/organizers` · `13dd3be`** — The [organizers](../mac/src/organize.rs) group by category into existing destinations or sort by name and local icon color. The [GPUI panel](../mac/src/organizer_panel.rs) previews overflow and retains category corrections separately from layout undo. See [sources and limits](RESEARCH.md#s07-category-sources).
+
+**Integration** — The [draft](../src/lib.rs) validates both previews and complete replacements. Manual moves use the same path. The already locked `ring` crate derives a stable directory name without the raw device ID. `tempfile` provides private atomic profile and category saves and isolates recovery tests. Profile files contain local layout and inventory data. See the [walkthrough](../README.md#try-work-and-weekend-offline).
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (49 passed), the [locked CI commands](../README.md#check-the-workspace), `./mac/package.sh`, `codesign --verify --strict target/Homefolio.app`, `plutil -lint tests/fixtures/phone.plist tests/fixtures/recovery.plist`, relative Markdown links and anchors, `git diff --check` and `git diff --cached --check` passed. A temporary offscreen Metal harness used a private test directory at 610 × 650. One process saved Weekend and Work. A second opened Work, Weekend and Work with six, zero and six changed positions respectively. The hosted workflow remains unrun.
+
+**For S05** — Keep hardware read-only. Before any live attempt, obtain explicit authorization for a disposable test device and a reviewed change. Revisit the [physical checks](RESEARCH.md#the-first-experiment), use a Mac confirmation flow and prove recovery first. Recheck profile switching on hardware when available.
+
+**For S08** — Accept only the selected draft revision and its placement identities. Reuse `Draft::preview_layout` and `Draft::replace_layout` for the six-move example. Keep the persisted profile source and storage key private.

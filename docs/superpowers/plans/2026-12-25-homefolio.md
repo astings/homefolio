@@ -49,19 +49,25 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [ ] **Deliver reviewed Apply and Restore for a verified subset.** Requires S01 hardware evidence and S03–S04. Follow the [device safeguards](../../PRODUCT.md#applying-a-draft). Build and check recovery before attempting a live change. Start with a fake phone and an explicitly authorized test layout.
 
+**Partial** — The [fake-phone rehearsal](../../RESEARCH.md#s05-recovery-simulation) passed. There is no live write path. An authorized disposable layout, reviewed change, Mac confirmation and physical verification are still required.
+
 **Pass when** tests block stale or wrong devices, invalid drafts and failed backups, and demonstrate safe behavior after a timeout, disconnect or unexpected read-back. On the authorized test phone, move one icon, verify the whole layout visually and by rereading, then restore and check both ways again. Record exactly which configurations passed. Leave unverified cases read-only.
 
 **If evidence or authorization is missing**, leave S05 open. Continue S06–S08 with drafts and fixtures. Do not publish write support on that evidence.
 
 ## S06 — Save and switch profiles
 
-- [ ] **Deliver a local profile picker with named previews.** Builds on S03–S04. Save, rename, duplicate and reopen profiles for the selected phone. Keep a versioned local format and separate automatic recovery snapshots. Compare saved arrangements with current inventory before preparing a switch.
+- [x] **Deliver a local profile picker with named previews.** Builds on S03–S04. Save, rename, duplicate and reopen profiles for the selected phone. Keep a versioned local format and separate automatic recovery snapshots. Compare saved arrangements with current inventory before preparing a switch.
+
+**Result** — [Work and Weekend](../../../README.md#try-work-and-weekend-offline) survived a relaunch and switched as undoable drafts. [Compatibility tests](../../../mac/src/profiles/tests.rs) passed. Version 1 requires an exact source match. Hardware switching awaits S05.
 
 **Pass when** Work and Weekend survive relaunch and switching back restores the intended draft. Check new and missing apps, changed grid, wrong phone, damaged profile and unsaved edits. Selecting a profile never writes. Verify switching on hardware through S05 when available.
 
 ## S07 — Organize by category, name and color
 
-- [ ] **Deliver scoped, reversible bulk edits.** Requires S03–S04. Investigate iOS category access, assess a labeled fallback and support user corrections. Offer page or folder grouping, alphabetical sorting and local icon-color sorting. Preview overflow and preserve excluded items.
+- [x] **Deliver scoped, reversible bulk edits.** Requires S03–S04. Investigate iOS category access, assess a labeled fallback and support user corrections. Offer page or folder grouping, alphabetical sorting and local icon-color sorting. Preview overflow and preserve excluded items.
+
+**Result** — The [offline example](../../../README.md#choose-what-to-organize) passed with both page and folder destinations. [Category sources](../../RESEARCH.md#s07-category-sources) distinguish demo suggestions and local choices. Grouping uses existing destinations.
 
 **Pass when** the [Business and Entertainment example](../../PRODUCT.md#three-ways-to-prepare-another-layout) works with an ambiguous app, unavailable artwork, a full page and no network. Repeating a sort is stable. A single undo restores the input. Verify the source of each category is understandable and no identifiers leave the Mac without consent.
 

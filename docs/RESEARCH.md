@@ -1,6 +1,18 @@
 # Research notes
 
-See [S04](#s04-results) for the current editor, [S01](#s01-results) for the initial USB observations and [S02](#s02-results) for the Mac trial.
+See [S05](#s05-recovery-simulation) for the recovery rehearsal, [S07](#s07-category-sources) for categorization, [S04](#s04-results) and [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac trial.
+
+## S05 recovery simulation
+
+**2026-12-25 · Simulation only.** The [seven integration tests](../tests/recovery.rs) use a [synthetic phone](../tests/fixtures/recovery.plist) with one inspected page, two dock apps, two ordinary page apps and one inventory-only app. They accept only the two exact states before and after swapping Clock and Notes. The fake phone has an explicit inspection flag for visibility and gaps. No USB calls, live write path or Mac confirmation UI were added.
+
+| Case | Simulated result |
+| --- | --- |
+| Apply and Restore | Each consumes its own confirmed review. Each saves, syncs and reopens a separate recovery file, reconstructs the reverse draft before sending and compares the entire fresh read. The original copy, off-page app and opaque field survive. |
+| Before sending | No change, missing confirmation, wrong phone, changed review, stale layout, inventory or grid, uncertain visibility, unsupported inputs, damaged recovery copies and backup failures stop the operation. |
+| After one send | A timeout stays unknown even if the change landed. A disconnect also stays unknown. An unexpected result retains the approved and observed copies and identifies the differing field. No retry or automatic rollback. |
+
+**Hardware remains unknown.** The [preservation matrix](#the-first-experiment) still requires independent inspection, explicit authorization for a disposable test device and a reviewed change. Do not infer safety from a simulated match.
 
 ## S04 results
 
@@ -97,7 +109,7 @@ Require confirmation before using a folder name as a category. The fixture measu
 
 **Optional lookup.** Defer it. Apple's [archived software lookup example](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html) uses a numeric store ID that the [USB reader](../src/usb.rs) never requests. Bundle ID lookup remains unverified. If added, require consent before sending selected app identifiers and storefront to Apple, which also sees the source IP. Exclude device IDs, layout and the rest of the inventory. Label an exact match **App Store genre**. Keep the offline result on refusal, failure or ambiguity.
 
-**Next test.** After S03–S04, try the [Business and Entertainment example](PRODUCT.md#three-ways-to-prepare-another-layout) offline with loose apps, missing artwork and a full page. Verify source labels, zero requests, fixed dock and Travel folder, stable repeat and single-step undo.
+**2026-12-25 · Organizer simulation.** The [eight-page demo](../README.md#try-work-and-weekend-offline) labels six invented assignments **Demo suggestion**. Actual phone layouts start unclassified. Local edits use **Your choice**, keyed by the phone’s local storage key and bundle ID. No external lookup or automatic inference from folder names. Unassigned apps, including ambiguous items, stay in place. The [rules](../mac/src/organize.rs) group into existing pages or folder pages. Both paths preserved the dock and Travel, moved six apps, produced a stable repeat and reversed in one undo. The [panel checks](../mac/src/organizer_panel.rs) exercised the full fourth page and late artwork. Color ordering uses GPUI’s decoded pixels locally. Missing artwork keeps its slot. Actual App Library categories and alternate icon fidelity are still unknown.
 
 ## What to borrow
 

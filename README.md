@@ -2,7 +2,7 @@
 
 Arrange an iPhone Home Screen on your Mac. Search for apps, move them across pages, folders and the dock, then review every changed position.
 
-**USB is read-only.** Edits stay in memory on the Mac and disappear when you quit. Applying, restoring and saving profiles are future [roadmap](docs/superpowers/plans/2026-12-25-homefolio.md) sessions.
+**USB is read-only.** Save a profile to keep an arrangement on your Mac after quitting. Unsaved drafts and undo history stay in memory. Apply and Restore run only in the [fake-phone tests](tests/recovery.rs).
 
 ## Try the Mac prototype
 
@@ -30,6 +30,24 @@ For a keyboard walkthrough, find Lantern and press **Return**. Press **Space**, 
 
 Positions are approximate. Widgets, web clips, display-only and unknown records stay fixed. A move that would displace one or overflow a list is blocked. The editor cannot establish gaps or hidden pages. See the [device checks](docs/RESEARCH.md#s04-results) for limits.
 
+## Try Work and Weekend offline
+
+1. Press **⌘P** for Profiles, then **⌘S**. Type **Weekend** and press **Return** to save the original demo. Press **Esc** to go back.
+2. Press **⌘O** for Organize. The demo suggests Files, Messages and Focus for Business on page 5, plus Photos, Podcasts and Books for Entertainment on page 6. The dock, Travel and uncategorized apps stay put.
+3. Use **Previous** on Business to try page 4. The preview explains that the page is full. Use **Next** to go back, or **Use folder** to target the existing folder with the same name. Previous and Next cycle through all existing pages and folder pages.
+4. Choose **Add to draft** (**⌘Return**) to accept the preview. Check **⌘I**, then **Esc**. Save this arrangement as **Work**. Reopen the app and use **Profiles** to switch between the two drafts. Each thumbnail samples the first page and dock. Confirm **Open draft** to switch, or cancel with **Esc**. One **⌘Z** reverses a switch or bulk edit.
+
+Use **Rename** or **Duplicate** in Profiles. **⌘Backspace** clears the proposed name. Existing names are protected. Profiles require the same phone and an exact match to the original read. If the grid, inventory or layout has changed, check the picker for conflicts. Recheck the phone to refresh the source before opening the picker.
+
+### Choose what to organize
+
+Use **Selection**, **This page** or **All pages**. All pages covers loose apps and leaves the dock and folder contents alone. Select individual apps to include them, or open a folder and choose This page. A group that would shift an excluded item is blocked.
+
+- **Name** sorts alphabetically. **Color** sorts loaded icons by average hue, with neutrals last. Missing images keep their positions. Click Color again to include newly loaded art.
+- **Category** uses invented suggestions only in the demo. On a phone, start with **Uncategorized**. Click the category by an app, type a label and press **Return** to save it locally. An empty label clears the assignment. **Your choice** applies to the same bundle on that phone and survives layout undo. Choose a destination for each group before adding the changes to the draft.
+
+Profiles and category choices live under `~/Library/Application Support/Homefolio/`, separated by phone and demo. Profiles contain the original layout, app inventory and saved arrangement. These private local files are unencrypted. Homefolio makes no category lookup over the network.
+
 ## Test layout changes offline
 
 Run `cargo test --locked -p homefolio` to exercise the [draft model](src/lib.rs) and probe with [invented data](tests/fixtures/phone.plist). Run `cargo test --locked -p homefolio-mac` for the [editor interactions](mac/src/tests.rs) and reconnect checks.
@@ -37,6 +55,8 @@ Run `cargo test --locked -p homefolio` to exercise the [draft model](src/lib.rs)
 The draft tracks each placement separately, so moving Maps on page 1 leaves the other Maps icon in the dock. The preview compares the current draft with the original snapshot, including items shifted by an edit. Undoing all edits clears the preview. Inventory entries without placements stay off the pages.
 
 The [fixture tests](tests/draft.rs) use ordered lists. Moves target the final index after removal. Page capacity uses simulated widget footprints. The model cannot establish where iOS leaves gaps or whether a write would preserve the layout.
+
+Run `cargo test --locked --offline -p homefolio --test recovery` for the [synthetic Apply and Restore rehearsal](docs/RESEARCH.md#s05-recovery-simulation). Only the in-memory phone can receive a change. Temporary recovery copies are separate from profiles.
 
 ## Run the probe
 
