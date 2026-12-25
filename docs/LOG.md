@@ -7,6 +7,7 @@
 | Last completed | [S01](#2026-12-25--s01) · verified read-only USB probe |
 | Latest work | [S02](#2026-12-25--s02) · GPUI sample running, VoiceOver listening check deferred by owner |
 | Next independent work | [S03 — Make layout changes testable offline](superpowers/plans/2026-12-25-homefolio.md#s03--make-layout-changes-testable-offline) |
+| Parallel option | [S03 model and CI can start separately alongside S07 category research](#2026-12-25--session-close) |
 | Active owner | Unclaimed |
 | Open input | S02 stays partial until a listener confirms spoken destination feedback. This does not block the offline Rust model. |
 
@@ -71,3 +72,20 @@ Kept GPUI 0.3.0 after the [Mac trial](RESEARCH.md#s02-results). Built the [offli
 **For S03** — Use the original fixture, including the two Maps placements. The [sample](../mac/src/sample.rs) stages the cells of a single fixture and has no general placement rules. Keep domain logic independent of GPUI and use the workspace checks in AGENTS.md.
 
 **For S08–S10** — See [packaging implications](RESEARCH.md#packaging-implications). The local identifier and ad hoc signature are for development only.
+
+### 2026-12-25 — Session close
+
+**Codex · handoff complete · main** — S01 is complete at `e447827`. S02 is partial at `b9556a8`. The owner deferred the VoiceOver listening check. S03 is unclaimed. No parallel work has started.
+
+**For S03–S10** — Suggested split if the owner requests parallel work. The [roadmap](superpowers/plans/2026-12-25-homefolio.md) still defines completion for each slice.
+
+| When | Work that can run together |
+| --- | --- |
+| Next session | One agent owns the S03 Rust model and fixture tests. A second can implement S03 phone-free CI against the workspace. A third can research S07 category sources using invented data and record findings in RESEARCH.md. |
+| Once S03 has stable placement IDs, draft operations and a change preview | S04 can split the read-only device adapter and icon loading from the GPUI editor. Both use the same draft model. |
+| After S03 and S04 | Run S05 Apply and Restore against a fake phone, S06 local profiles and S07 organizers in parallel. S06–S08 can use fixtures while S05 hardware verification is pending. |
+| After S06 and S07 | Integrate S08 MCP with the editor. Its bundled entry point feeds the S09 signing rehearsal, which produces the candidates for S10 updates. |
+
+**Coordination** — Record each owner and file scope under **Now** before starting. Use separate branches for concurrent edits. One integrator merges shared UI, Cargo and log changes and runs the workspace checks. Keep hardware tests with one owner. S01 consent covers reads only. Any live write or restore needs an explicitly authorized test device and a reviewed change.
+
+**Checks** — Reviewed dependencies against the roadmap, checked local Markdown links and ran `git diff --check`. Documentation only. No app or device checks repeated.
