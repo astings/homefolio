@@ -60,6 +60,26 @@ The [invented plist](../tests/fixtures/phone.plist) combines three responses for
 
 **S05 recommendation** — Keep this personal layout read-only. First test recovery offline. On a separately authorized, disposable test layout, use one visible page with two ordinary installed apps, unchanged dock, known inventory and no folders, widgets, gaps, hidden pages, clips, placeholders or ambiguous items. Swap the two apps only after independently establishing what must stay off the page and validating recovery. Check all pages, the dock and Library before and after restore. If the inventory cannot be reconciled, stop before writing.
 
+## S07 category sources
+
+**2026-12-25 · Research only.** For offline grouping, save corrections on the Mac by phone and confirmed bundle ID. Label them **Your choice** and prioritize them over suggestions. Keep unresolved apps **Uncategorized** and in place. Only placements in scope may move.
+
+**Evidence.** [S01](#hardware-comparison) found zero nonempty [`LSApplicationCategoryType`](https://developer.apple.com/documentation/bundleresources/information-property-list/lsapplicationcategorytype) values across 430 inventory IDs on one phone. Apple documents this key for macOS. Developers choose [App Store categories](https://developer.apple.com/app-store/categories/), while iOS takes usage into account for [App Library groups](https://support.apple.com/guide/iphone/iph87abad19a/ios) such as Productivity & Finance. [Screen Time reports](https://developer.apple.com/documentation/deviceactivity/deviceactivityreport) require authorization and confine sensitive data to an extension. None of these sources establishes App Library grouping over USB.
+
+**Simulation.** Run `cargo run --locked --offline --bin probe`, then inspect the [invented plist](../tests/fixtures/phone.plist). Count distinct direct `bundleIdentifier` values across the dock, pages and folder pages. Six placements represent five apps because Maps occurs twice. Exclude the display-only placeholder and unplaced inventory entry.
+
+| Input | Coverage across those five apps |
+| --- | --- |
+| Inventory | One value (`example.category`), zero usable categories. The probe counts nonempty strings. |
+| **Folder hint** from the enclosing folder name | Travel suggests a label for 3/5 apps. With folders and dock fixed, the only ordinary app on a page is Maps, so coverage falls to 0/1. |
+| Assign Business to `example.trains` and Entertainment to `example.bus` | Both apps named Tickets get distinct choices. Stays retains the Travel hint. Calls and Maps have no suggestion. |
+
+Require confirmation before using a folder name as a category. The fixture measures coverage only. Agreement with visible App Library groups remains unknown.
+
+**Optional lookup.** Defer it. Apple's [archived software lookup example](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html) uses a numeric store ID that the [probe](../src/bin/probe/usb.rs) never requests. Bundle ID lookup remains unverified. If added, require consent before sending selected app identifiers and storefront to Apple, which also sees the source IP. Exclude device IDs, layout and the rest of the inventory. Label an exact match **App Store genre**. Keep the offline result on refusal, failure or ambiguity.
+
+**Next test.** After S03–S04, try the [Business and Entertainment example](PRODUCT.md#three-ways-to-prepare-another-layout) offline with loose apps, missing artwork and a full page. Verify source labels, zero requests, fixed dock and Travel folder, stable repeat and single-step undo.
+
 ## What to borrow
 
 | Reference at the reviewed revision | Useful idea | Question for Homefolio |
@@ -96,7 +116,7 @@ If a feature is invisible to the reader, absence in the response proves nothing.
 | Session | Decision | Evidence to bring back |
 | --- | --- | --- |
 | S02 | [GPUI](https://www.gpui.rs/) first, [Tauri](https://v2.tauri.app/) if needed | Record versions, build and redistribution terms, drag behavior with loading images, keyboard and VoiceOver results, app bundle and updater integration effort. Compare the same scenario if GPUI fails. |
-| S07 | Category source | Compare available device metadata with user-visible categories. Measure coverage on synthetic cases and look for a local fallback. Label any optional store lookup and document data leaving the Mac. |
+| S07 | [Category sources](#s07-category-sources) | Test the offline fallback. Compare any proposed device metadata with visible App Library groups on an authorized test phone. |
 | S08 | [MCP tools](https://modelcontextprotocol.io/specification/latest/server/tools) | Test a local client against a sample draft. Verify what it sees, how changes reach the editor and how stale requests fail. |
 | S09 | [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/) and [CI environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) | Recheck current signing requirements, supported architectures, account access and protection of release credentials on the chosen host. |
 | S02 / S10 | [Sparkle](https://sparkle-project.org/documentation/) for a native bundle or [Tauri updater](https://v2.tauri.app/plugin/updater/) | Assess feasibility when choosing the UI. Prove a signed upgrade, rejection of a modified package and recovery from an interrupted download before shipping. |
