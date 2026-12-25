@@ -114,6 +114,48 @@ fn dock_reordering_uses_the_final_index() {
 }
 
 #[test]
+fn batch_preview_is_non_destructive_and_one_undo_restores_the_selection() {
+    let mut draft = draft();
+    let maps = draft.layout()[&Page(0)][2];
+    let calls = draft.layout()[&Dock][0];
+    let selected = [maps, calls];
+    let destination = at(Page(1), 3);
+    let predicted = draft.preview_move(&selected, destination).unwrap();
+    assert!(draft.preview().is_empty());
+    assert_eq!(draft.materialize(), fixture());
+    draft.move_items(&selected, destination).unwrap();
+    assert_eq!(draft.preview(), predicted);
+    assert_eq!(&draft.layout()[&Page(1)][3..], &selected);
+    assert_eq!(draft.preview_move(&[calls], at(Dock, 1)).unwrap().len(), 1);
+    assert!(draft.undo());
+    assert_eq!(draft.materialize(), fixture());
+    assert!(draft.move_items(&[maps, maps], destination).is_err());
+    let widget = draft.layout()[&Page(0)][1];
+    assert!(draft.move_items(&[calls, widget], destination).is_err());
+    assert_eq!(draft.materialize(), fixture());
+    assert!(draft.redo());
+    assert_eq!(draft.preview(), predicted);
+}
+
+#[test]
+fn cells_use_the_same_geometry_as_validation() {
+    let draft = draft();
+    let first = draft.cells(Page(0));
+    let widget = &first[1];
+    assert_eq!(
+        (widget.row, widget.column, widget.width, widget.height),
+        (0, 1, 2, 2)
+    );
+    assert!(!draft.snapshot().movable(widget.id));
+    assert!(draft.snapshot().movable(first[2].id));
+    assert_eq!(first[2].column, 3);
+    assert_eq!(draft.cells(Page(1))[1].row, 2);
+    assert_eq!(draft.snapshot().grid(Dock), (4, 1));
+    assert_eq!(draft.snapshot().grid(Folder(first[0].id, 0)), (3, 3));
+    assert_eq!(draft.snapshot().grid(Page(0)), (4, 6));
+}
+
+#[test]
 fn preview_includes_displaced_icons_and_undo_restores_the_original() {
     let mut draft = draft();
     let maps = draft.layout()[&Page(0)][2];

@@ -1,4 +1,4 @@
-//! Offline edits to ordered icon lists. No device I/O or assumptions about hidden pages or gaps.
+//! Draft edits use ordered icon lists and make no assumptions about hidden pages or gaps.
 
 use plist::Value;
 use std::collections::BTreeMap;
@@ -19,6 +19,16 @@ pub enum List {
 }
 
 pub type Layout = BTreeMap<List, Vec<PlacementId>>;
+
+/// Approximate visual location, distinct from the index in the ordered icon list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cell {
+    pub id: PlacementId,
+    pub row: usize,
+    pub column: usize,
+    pub width: usize,
+    pub height: usize,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Position {
@@ -93,21 +103,41 @@ impl Draft {
         &self.layout
     }
 
+    pub fn cells(&self, list: List) -> Vec<Cell> {
+        let Some(ids) = self.layout.get(&list) else {
+            return Vec::new();
+        };
+        self.snapshot.pack(list, ids).expect("validated layout")
+    }
+
     /// Insert at the final index after removal. A failed or unchanged move keeps both history stacks.
     pub fn move_item(&mut self, id: PlacementId, to: Position) -> Result<(), Error> {
+        self.move_items(&[id], to)
+    }
+
+    fn proposal(&self, ids: &[PlacementId], to: Position) -> Result<Layout, Error> {
         let mut next = self.layout.clone();
-        let source = next
-            .values_mut()
-            .find(|items| items.contains(&id))
-            .ok_or(Error::Unknown(id))?;
-        source.retain(|&item| item != id);
+        for items in next.values_mut() {
+            items.retain(|item| !ids.contains(item));
+        }
         let target = next.get_mut(&to.list).ok_or(Error::InvalidList(to.list))?;
         if to.index > target.len() {
             return Err(Error::InvalidPosition(to));
         }
-        target.insert(to.index, id);
+        target.splice(to.index..to.index, ids.iter().copied());
+        self.snapshot.validate(&next)?;
+        Ok(next)
+    }
+
+    /// Preview only the difference from the current draft. No history is changed.
+    pub fn preview_move(&self, ids: &[PlacementId], to: Position) -> Result<Vec<Change>, Error> {
+        Ok(changes(&self.layout, &self.proposal(ids, to)?))
+    }
+
+    /// Insert the selection in the given order, as a single undoable change.
+    pub fn move_items(&mut self, ids: &[PlacementId], to: Position) -> Result<(), Error> {
+        let next = self.proposal(ids, to)?;
         if next != self.layout {
-            self.snapshot.validate(&next)?;
             self.undo.push(std::mem::replace(&mut self.layout, next));
             self.redo.clear();
         }
@@ -133,21 +163,29 @@ impl Draft {
 
     /// Net moves from the original, including shifts caused by other insertions or removals.
     pub fn preview(&self) -> Vec<Change> {
-        let mut changes = Vec::new();
-        for (&list, ids) in &self.layout {
-            for (index, &id) in ids.iter().enumerate() {
-                let from = self.snapshot.original_position(id);
-                let to = Position { list, index };
-                if from != to {
-                    changes.push(Change { id, from, to });
-                }
-            }
-        }
-        changes
+        changes(&self.snapshot.original, &self.layout)
     }
 
     /// Reassemble the decoded offline fixture. This does not establish write compatibility.
     pub fn materialize(&self) -> Value {
         self.snapshot.materialize(&self.layout)
     }
+}
+
+fn positions(layout: &Layout) -> impl Iterator<Item = (PlacementId, Position)> {
+    layout.iter().flat_map(|(&list, ids)| {
+        ids.iter()
+            .enumerate()
+            .map(move |(index, &id)| (id, Position { list, index }))
+    })
+}
+
+fn changes(before: &Layout, after: &Layout) -> Vec<Change> {
+    let original: BTreeMap<_, _> = positions(before).collect();
+    positions(after)
+        .filter_map(|(id, to)| {
+            let from = original[&id];
+            (from != to).then_some(Change { id, from, to })
+        })
+        .collect()
 }

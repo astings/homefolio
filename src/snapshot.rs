@@ -1,4 +1,4 @@
-use crate::{Error, Layout, List, PlacementId, Position};
+use crate::{Cell, Error, Layout, List, PlacementId, Position};
 use plist::{Dictionary, Value};
 
 /// Original decoded data and placement identities. Inventory entries never create placements.
@@ -51,8 +51,19 @@ impl Snapshot {
         &self.source
     }
 
-    pub(super) fn original_position(&self, id: PlacementId) -> Position {
-        self.items[id.0].original
+    pub fn movable(&self, id: PlacementId) -> bool {
+        self.items
+            .get(id.0)
+            .is_some_and(|item| matches!(item.kind, Kind::App | Kind::Folder))
+    }
+
+    /// Reported columns and rows, including the dock and folder limits.
+    pub fn grid(&self, list: List) -> (usize, usize) {
+        match list {
+            List::Dock => (self.limits.dock, 1),
+            List::Folder(..) => self.limits.folder,
+            List::Page(_) => (self.limits.columns, self.limits.rows),
+        }
     }
 
     /// The complete original record, including any unknown keys and original folder contents.
@@ -103,16 +114,7 @@ impl Snapshot {
                     return Err(Error::Fixed(id));
                 }
             }
-            let fits = match list {
-                List::Dock => ids.len() <= self.limits.dock,
-                List::Folder(..) => ids.len() <= self.limits.folder,
-                List::Page(_) => self
-                    .limits
-                    .page_fits(ids.iter().map(|id| self.items[id.0].kind)),
-            };
-            if !fits {
-                return Err(Error::Overflow(list));
-            }
+            self.pack(list, ids)?;
         }
         if let Some(index) = seen.iter().position(|&present| !present) {
             return Err(Error::Missing(PlacementId(index)));
@@ -234,7 +236,7 @@ fn classify(record: &Dictionary, pos: Position) -> Result<Kind, Error> {
 
 struct Limits {
     dock: usize,
-    folder: usize,
+    folder: (usize, usize),
     columns: usize,
     rows: usize,
 }
@@ -256,32 +258,46 @@ impl Limits {
         };
         Ok(Self {
             dock: size("homeScreenIconDockMaxCount")?,
-            folder: size("homeScreenIconFolderColumns")? * size("homeScreenIconFolderRows")?,
+            folder: (
+                size("homeScreenIconFolderColumns")?,
+                size("homeScreenIconFolderRows")?,
+            ),
             columns: size("homeScreenIconColumns")?,
             rows: size("homeScreenIconRows")?,
         })
     }
+}
 
-    // shortcut: first-fit packing simulates the fixture, revisit when physical cells are observable.
-    fn page_fits(&self, items: impl Iterator<Item = Kind>) -> bool {
-        let mut cells = vec![false; self.rows * self.columns];
-        for kind in items {
-            let (width, height) = match kind {
+impl Snapshot {
+    // shortcut: first-fit positions approximate ordered lists, revisit when physical cells are observable.
+    pub(super) fn pack(&self, list: List, ids: &[PlacementId]) -> Result<Vec<Cell>, Error> {
+        let (columns, rows) = self.grid(list);
+        let mut cells = vec![false; rows * columns];
+        let mut packed = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let (width, height) = match self.items[id.0].kind {
                 Kind::Widget(w, h) => (w, h),
                 _ => (1, 1),
             };
-            let rows = |start| (0..height).map(move |row| start + row * self.columns);
+            let offsets = |start| (0..height).map(move |row| start + row * columns);
             let Some(start) = (0..cells.len()).find(|&start| {
-                start % self.columns + width <= self.columns
-                    && start / self.columns + height <= self.rows
-                    && rows(start).all(|offset| !cells[offset..offset + width].contains(&true))
+                start % columns + width <= columns
+                    && start / columns + height <= rows
+                    && offsets(start).all(|offset| !cells[offset..offset + width].contains(&true))
             }) else {
-                return false;
+                return Err(Error::Overflow(list));
             };
-            for offset in rows(start) {
+            for offset in offsets(start) {
                 cells[offset..offset + width].fill(true);
             }
+            packed.push(Cell {
+                id,
+                row: start / columns,
+                column: start % columns,
+                width,
+                height,
+            });
         }
-        true
+        Ok(packed)
     }
 }
