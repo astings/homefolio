@@ -1,0 +1,17 @@
+.DS_Store
+/target/
+/dist/
+/node_modules/
+
+# Local captures and developer credentials
+/.local/
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile
+*.keychain-db
