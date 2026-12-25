@@ -1,18 +1,21 @@
 //! Draft edits use ordered icon lists and make no assumptions about hidden pages or gaps.
 
 use plist::Value;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod proposals;
 mod snapshot;
 pub mod usb;
 pub use snapshot::Snapshot;
 
 /// An occurrence in one snapshot, independent of its label, bundle or current position.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct PlacementId(usize);
 
 /// Page numbers and indexes are zero-based. Folder pages follow the folder's placement ID.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum List {
     Dock,
     Page(usize),
@@ -30,7 +33,8 @@ pub struct Cell {
     pub height: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Position {
     pub list: List,
     pub index: usize,
@@ -81,6 +85,7 @@ impl std::error::Error for Error {}
 pub struct Draft {
     snapshot: Snapshot,
     layout: Layout,
+    revision: u64,
     undo: Vec<Layout>,
     redo: Vec<Layout>,
 }
@@ -90,6 +95,7 @@ impl Draft {
         Self {
             layout: snapshot.original.clone(),
             snapshot,
+            revision: 0,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -101,6 +107,11 @@ impl Draft {
 
     pub fn layout(&self) -> &Layout {
         &self.layout
+    }
+
+    /// Advances even when undo or reset returns to a previously reviewed layout.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Cells in list order, plus one append target at the first free cell if space remains.
@@ -151,6 +162,7 @@ impl Draft {
         if next != self.layout {
             self.undo.push(std::mem::replace(&mut self.layout, next));
             self.redo.clear();
+            self.revision += 1;
         }
         Ok(())
     }
@@ -161,6 +173,7 @@ impl Draft {
         };
         self.redo
             .push(std::mem::replace(&mut self.layout, previous));
+        self.revision += 1;
         true
     }
 
@@ -169,6 +182,7 @@ impl Draft {
             return false;
         };
         self.undo.push(std::mem::replace(&mut self.layout, next));
+        self.revision += 1;
         true
     }
 
@@ -177,6 +191,7 @@ impl Draft {
         self.layout.clone_from(&self.snapshot.original);
         self.undo.clear();
         self.redo.clear();
+        self.revision += 1;
     }
 
     /// Net moves from the original, including shifts caused by other insertions or removals.

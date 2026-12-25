@@ -1,0 +1,139 @@
+//! Filtered draft access for a single editor share. Replace the share when replacing the draft.
+
+use crate::{Change, Draft, Layout, PlacementId, Position, positions};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn label(draft: &Draft, id: PlacementId) -> &str {
+    draft
+        .snapshot()
+        .record(id)
+        .and_then(|item| item.as_dictionary()?.get("displayName")?.as_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or("Unknown")
+}
+
+pub fn read(draft: &Draft, share: &str) -> Value {
+    let items: Vec<_> = positions(draft.layout())
+        .map(|(id, position)| {
+            json!({
+                "id": id, "label": label(draft, id),
+                "movable": draft.snapshot().movable(id), "position": position
+            })
+        })
+        .collect();
+    json!({"share": share, "revision": draft.revision(), "items": items})
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    share: String,
+    revision: u64,
+    moves: Vec<Move>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Move {
+    id: PlacementId,
+    to: Position,
+}
+
+fn check(draft: &Draft, current_share: &str, share: &str, revision: u64) -> Result<(), String> {
+    if share.is_empty() || share != current_share || revision != draft.revision() {
+        return Err("Stale share or draft revision. Read the draft again.".into());
+    }
+    Ok(())
+}
+
+/// Validate without changing the draft. The reviewer can drop the result to dismiss it.
+pub fn prepare(draft: &Draft, share: &str, args: Value) -> Result<Pending, String> {
+    const MALFORMED: &str =
+        "Expected a share, revision and a nonempty array of moves with id and to.";
+    let request = Request::deserialize(&args).map_err(|_| MALFORMED)?;
+    // Serde also accepts positional arrays for structs and {"dock":null} for "dock".
+    if request.moves.is_empty() || json!(request) != args {
+        return Err(MALFORMED.into());
+    }
+    check(draft, share, &request.share, request.revision)?;
+    let mut sources = BTreeSet::new();
+    let mut targets = BTreeMap::new();
+    for Move { id, to } in request.moves {
+        if !draft.snapshot().movable(id) {
+            return Err(format!("Unknown or fixed placement {}", id.0));
+        }
+        if !sources.insert(id) || targets.insert(to, id).is_some() {
+            return Err("Each placement and destination must be unique.".into());
+        }
+        if draft
+            .layout()
+            .get(&to.list)
+            .and_then(|ids| ids.get(to.index))
+            == Some(&id)
+        {
+            return Err(format!("Placement {} is already at that position.", id.0));
+        }
+    }
+    let mut next = draft.layout().clone();
+    for ids in next.values_mut() {
+        ids.retain(|id| !sources.contains(id));
+    }
+    // Insert in ascending final slot order after removing every source.
+    for (to, id) in targets {
+        let ids = next.get_mut(&to.list).ok_or("Unknown destination list.")?;
+        if to.index > ids.len() {
+            return Err("Destination index would leave a gap.".into());
+        }
+        ids.insert(to.index, id);
+    }
+    let changes = draft
+        .preview_layout(&next)
+        .map_err(|error| error.to_string())?;
+    let review = changes
+        .iter()
+        .map(|change| {
+            json!({
+                "id": change.id, "label": label(draft, change.id),
+                "from": change.from, "to": change.to
+            })
+        })
+        .collect();
+    Ok(Pending {
+        share: request.share,
+        revision: request.revision,
+        next,
+        changes,
+        review,
+    })
+}
+
+pub struct Pending {
+    share: String,
+    revision: u64,
+    next: Layout,
+    changes: Vec<Change>,
+    review: Vec<Value>,
+}
+
+impl Pending {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn preview(&self) -> Value {
+        json!({"share": self.share, "revision": self.revision, "changes": self.review})
+    }
+
+    pub fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+
+    pub fn accept(self, draft: &mut Draft, share: &str) -> Result<(), String> {
+        check(draft, share, &self.share, self.revision)?;
+        draft
+            .replace_layout(self.next)
+            .map_err(|error| error.to_string())
+    }
+}
