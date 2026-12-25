@@ -4,6 +4,7 @@ use plist::Value;
 use std::collections::BTreeMap;
 
 mod snapshot;
+pub mod usb;
 pub use snapshot::Snapshot;
 
 /// An occurrence in one snapshot, independent of its label, bundle or current position.

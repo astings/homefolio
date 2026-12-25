@@ -1,0 +1,373 @@
+//! Read-only USB access for the editor and probe. Run on a dedicated worker thread.
+use idevice::{
+    IdeviceError, IdeviceService,
+    installation_proxy::InstallationProxyClient,
+    lockdown::LockdownClient,
+    provider::{IdeviceProvider, UsbmuxdProvider},
+    springboardservices::SpringBoardServicesClient,
+    usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice},
+};
+use plist::{Dictionary, Value};
+use std::time::Duration;
+use tokio::{runtime::Runtime, time::timeout};
+
+type Result<T> = std::result::Result<T, &'static str>;
+
+const LOST: &str = "USB connection lost. Reconnect the iPhone and retry";
+const UNLOCK: &str = "Unlock the iPhone and retry";
+const TRUST: &str = "Unlock the iPhone and confirm trust in Finder, then retry";
+
+/// Compare in memory across reads. Never display or log this identifier.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceKey(String);
+
+/// Dropping the phone closes the SpringBoard session and stops all USB work.
+pub struct Phone {
+    pub key: DeviceKey,
+    pub label: String,
+    pub source: Value,
+    device_id: u32,
+    board: Option<SpringBoardServicesClient>,
+    runtime: Runtime,
+}
+
+fn wait<T>(
+    runtime: &Runtime,
+    limit: Duration,
+    request: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    runtime.block_on(async {
+        timeout(limit, request)
+            .await
+            .map_err(|_| "USB read timed out. Reconnect the iPhone and retry")?
+    })
+}
+
+fn failure(error: IdeviceError, fallback: &'static str) -> &'static str {
+    match error {
+        IdeviceError::DeviceLocked | IdeviceError::GetProhibited => UNLOCK,
+        IdeviceError::UnknownErrorType(s) if s.starts_with("PasswordProtected") => UNLOCK,
+        IdeviceError::InvalidHostID | IdeviceError::SessionInactive => TRUST,
+        IdeviceError::DeviceNotFound
+        | IdeviceError::NoEstablishedConnection
+        | IdeviceError::Socket(_) => LOST,
+        _ => fallback,
+    }
+}
+
+fn only_usb(devices: &[UsbmuxdDevice]) -> Result<&UsbmuxdDevice> {
+    let mut usb = devices
+        .iter()
+        .filter(|d| d.connection_type == Connection::Usb);
+    let device = usb.next().ok_or("Connect a trusted iPhone by USB")?;
+    if usb.next().is_some() {
+        return Err("Multiple USB devices. Leave just the intended iPhone connected");
+    }
+    if device.udid.is_empty() {
+        return Err("Cannot identify the connected iPhone");
+    }
+    Ok(device)
+}
+
+async fn selected() -> Result<UsbmuxdDevice> {
+    let mut mux = UsbmuxdAddr::default()
+        .connect(1)
+        .await
+        .map_err(|_| "Cannot access local usbmuxd")?;
+    let devices = mux
+        .get_devices()
+        .await
+        .map_err(|_| "Cannot enumerate devices")?;
+    only_usb(&devices).cloned()
+}
+
+async fn identify(provider: &UsbmuxdProvider) -> Result<String> {
+    let pairing = provider.get_pairing_file().await.map_err(|_| TRUST)?;
+    let mut client = LockdownClient::connect(provider)
+        .await
+        .map_err(|e| failure(e, "Cannot reach lockdown"))?;
+    client
+        .start_session(&pairing)
+        .await
+        .map_err(|e| failure(e, TRUST))?;
+    let mut field = async |key| {
+        client
+            .get_value(Some(key), None)
+            .await
+            .map_err(|e| failure(e, "Cannot read model or OS version"))?
+            .into_string()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() < 32
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".,".contains(&b))
+            })
+            .ok_or("Unexpected model or OS version")
+    };
+    let model = field("ProductType").await?;
+    if !model.starts_with("iPhone") {
+        return Err("Expected an iPhone");
+    }
+    let version = field("ProductVersion").await?;
+    let build = field("BuildVersion").await?;
+    Ok(format!("{model} · iOS {version} ({build})"))
+}
+
+fn source(state: Value, metrics: Dictionary, mut inventory: Vec<Value>) -> Result<Value> {
+    fn identifier(app: &Value) -> Option<&str> {
+        app.as_dictionary()?
+            .get("CFBundleIdentifier")?
+            .as_string()
+            .filter(|s| !s.is_empty())
+    }
+    if inventory.is_empty() {
+        return Err("Empty inventory response");
+    }
+    if inventory.iter().any(|app| identifier(app).is_none()) {
+        return Err("Missing inventory identifier");
+    }
+    inventory.sort_by(|a, b| identifier(a).cmp(&identifier(b)));
+    Ok(Dictionary::from_iter([
+        ("metrics", Value::Dictionary(metrics)),
+        ("iconState", state),
+        ("inventory", Value::Array(inventory)),
+    ])
+    .into())
+}
+
+async fn snapshot(provider: &UsbmuxdProvider) -> Result<(SpringBoardServicesClient, Value)> {
+    let mut board = SpringBoardServicesClient::connect(provider)
+        .await
+        .map_err(|e| failure(e, "Cannot open SpringBoard. Unlock the iPhone and retry"))?;
+    let state = board
+        .get_icon_state(Some("2"))
+        .await
+        .map_err(|e| failure(e, "Cannot read icon state. Unlock the iPhone and retry"))?;
+    let metrics = board
+        .get_homescreen_icon_metrics()
+        .await
+        .map_err(|e| failure(e, "Cannot read icon metrics"))?;
+    let mut proxy = InstallationProxyClient::connect(provider)
+        .await
+        .map_err(|e| failure(e, "Cannot open installation proxy"))?;
+    let attributes = [
+        "CFBundleIdentifier",
+        "SBAppTags",
+        "IsDemotedApp",
+        "IsPlaceholder",
+        "LSApplicationCategoryType",
+    ];
+    let options = Dictionary::from_iter([
+        ("ApplicationType", Value::from("Any")),
+        ("ShowPlaceholders", true.into()),
+        (
+            "ReturnAttributes",
+            Value::Array(attributes.map(Value::from).into()),
+        ),
+    ]);
+    let inventory = proxy
+        .browse(Some(options.into()))
+        .await
+        .map_err(|e| failure(e, "Cannot browse app inventory"))?;
+    Ok((board, source(state, metrics, inventory)?))
+}
+
+/// Read the only USB iPhone using an existing pairing. No network discovery or pairing.
+pub fn read() -> Result<Phone> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Cannot start USB reader")?;
+    let (device, label, board, source) = wait(&runtime, Duration::from_secs(12), async {
+        let device = selected().await?;
+        let provider = device.to_provider(UsbmuxdAddr::default(), "homefolio");
+        let label = identify(&provider).await?;
+        let (board, source) = snapshot(&provider).await?;
+        Ok((device, label, board, source))
+    })?;
+    Ok(Phone {
+        key: DeviceKey(device.udid),
+        label,
+        source,
+        device_id: device.device_id,
+        board: Some(board),
+        runtime,
+    })
+}
+
+impl Phone {
+    async fn current(&self) -> Result<UsbmuxdDevice> {
+        let device = selected().await?;
+        if self.key.0 != device.udid || self.device_id != device.device_id {
+            return Err(LOST);
+        }
+        Ok(device)
+    }
+
+    /// The probe compares fresh service connections on the same USB attachment.
+    pub fn reread(&mut self) -> Result<()> {
+        self.board = None;
+        let (board, source) = wait(&self.runtime, Duration::from_secs(12), async {
+            let device = self.current().await?;
+            snapshot(&device.to_provider(UsbmuxdAddr::default(), "homefolio")).await
+        })?;
+        self.source = source;
+        self.board = Some(board);
+        Ok(())
+    }
+
+    /// A reconnect, changed phone or ambiguous selection invalidates the session.
+    pub fn connected(&mut self) -> bool {
+        if self.board.is_some()
+            && wait(&self.runtime, Duration::from_secs(2), self.current()).is_err()
+        {
+            self.board = None;
+        }
+        self.board.is_some()
+    }
+
+    /// Missing artwork is optional. A timeout or transport failure ends the session.
+    pub fn icon(&mut self, identifier: &str) -> Result<Option<Vec<u8>>> {
+        // A late reply on a timed-out stream could be mistaken for the next icon.
+        let mut board = self.board.take().ok_or(LOST)?;
+        let result = wait(&self.runtime, Duration::from_millis(1500), async {
+            artwork(board.get_icon_pngdata(identifier.into()).await)
+        })?;
+        self.board = Some(board);
+        Ok(result)
+    }
+}
+
+fn artwork(reply: std::result::Result<Vec<u8>, IdeviceError>) -> Result<Option<Vec<u8>>> {
+    match reply {
+        Ok(bytes) => Ok(png_size(&bytes).map(|_| bytes)),
+        Err(IdeviceError::UnexpectedResponse(_) | IdeviceError::NotFound) => Ok(None),
+        Err(error) => Err(failure(
+            error,
+            "Cannot read icons. Unlock the iPhone and retry",
+        )),
+    }
+}
+
+/// Check PNG framing and dimensions before passing icon bytes to the Mac decoder.
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let size = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")?;
+    let w = u32::from_be_bytes(size.get(..4)?.try_into().ok()?);
+    let h = u32::from_be_bytes(size.get(4..8)?.try_into().ok()?);
+    ((1..=1024).contains(&w)
+        && (1..=1024).contains(&h)
+        && bytes.len() <= 4 * 1024 * 1024
+        && bytes.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82"))
+    .then_some((w, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    const ICON: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0:~\x9bU\
+        \0\0\0\nIDATx\x9cc\x60\0\0\0\x02\0\x01H\xaf\xa4q\0\0\0\0IEND\xaeB\x60\x82";
+
+    #[test]
+    fn no_network_and_no_guessing_between_devices() {
+        let device = |connection_type| UsbmuxdDevice {
+            device_id: 1,
+            udid: "synthetic".into(),
+            connection_type,
+        };
+        let wifi = device(Connection::Network([127, 0, 0, 1].into()));
+        let usb = device(Connection::Usb);
+        assert!(only_usb(&[]).is_err());
+        assert!(only_usb(std::slice::from_ref(&wifi)).is_err());
+        assert_eq!(
+            only_usb(&[wifi, usb.clone()]).unwrap().connection_type,
+            Connection::Usb
+        );
+        assert!(only_usb(&[usb.clone(), usb]).is_err());
+    }
+
+    #[test]
+    fn checks_png_header_before_reading_dimensions() {
+        assert_eq!(png_size(ICON), Some((1, 1)));
+        assert_eq!(png_size(&ICON[..20]), None);
+        assert_eq!(png_size(&ICON[..ICON.len() - 1]), None);
+        assert_eq!(png_size(&[0; 24]), None);
+        let mut oversized = ICON.to_vec();
+        oversized[16] = 1;
+        assert_eq!(artwork(Ok(oversized)), Ok(None));
+    }
+
+    #[test]
+    fn fake_springboard_distinguishes_missing_icon_from_disconnect() {
+        fn send<T: Send>() {}
+        send::<Phone>();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (client, mut server) = tokio::io::duplex(8192);
+        let mut phone = Phone {
+            key: DeviceKey("synthetic".into()),
+            label: "Example".into(),
+            source: Value::Array(Vec::new()),
+            device_id: 1,
+            board: Some(SpringBoardServicesClient::new(idevice::Idevice::new(
+                Box::new(client),
+                "test",
+            ))),
+            runtime,
+        };
+        for reply in [
+            Dictionary::new(),
+            Dictionary::from_iter([("pngData", Value::Data(ICON.to_vec()))]),
+        ] {
+            let mut bytes = Vec::new();
+            Value::Dictionary(reply)
+                .to_writer_binary(&mut bytes)
+                .unwrap();
+            phone.runtime.block_on(async {
+                server.write_u32(bytes.len() as u32).await.unwrap();
+                server.write_all(&bytes).await.unwrap();
+            });
+        }
+        assert_eq!(phone.icon("example.missing"), Ok(None));
+        assert_eq!(phone.icon("example.icon"), Ok(Some(ICON.to_vec())));
+        drop(server);
+        assert_eq!(phone.icon("example.lost"), Err(LOST));
+        assert!(phone.board.is_none());
+    }
+
+    #[test]
+    fn lock_and_trust_failures_never_include_device_messages() {
+        assert_eq!(artwork(Err(IdeviceError::DeviceLocked)), Err(UNLOCK));
+        assert_eq!(
+            artwork(Err(IdeviceError::UnknownErrorType(
+                "PasswordProtected (private)".into()
+            ))),
+            Err(UNLOCK)
+        );
+        assert_eq!(artwork(Err(IdeviceError::InvalidHostID)), Err(TRUST));
+    }
+
+    #[test]
+    fn sorted_inventory_is_stable_and_the_draft_accepts_the_combined_source() {
+        let fixture =
+            Value::from_reader_xml(&include_bytes!("../tests/fixtures/phone.plist")[..]).unwrap();
+        let fields = fixture.as_dictionary().unwrap();
+        let combine = |inventory| {
+            source(
+                fields["iconState"].clone(),
+                fields["metrics"].as_dictionary().unwrap().clone(),
+                inventory,
+            )
+        };
+        let mut inventory = fields["inventory"].as_array().unwrap().clone();
+        let original = combine(inventory.clone()).unwrap();
+        inventory.reverse();
+        assert_eq!(combine(inventory).unwrap(), original);
+        assert!(crate::Snapshot::parse(original).is_ok());
+        assert!(combine(Vec::new()).is_err());
+        assert!(combine(vec![Value::from("invalid")]).is_err());
+    }
+}

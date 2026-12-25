@@ -74,6 +74,21 @@ impl<'a> Counts<'a> {
 }
 
 impl Snapshot {
+    fn parse(data: Value) -> Result<Self> {
+        let mut data = data.into_dictionary().ok_or("Invalid snapshot root")?;
+        Ok(Self {
+            state: data.remove("iconState").ok_or("Missing layout")?,
+            metrics: data
+                .remove("metrics")
+                .and_then(Value::into_dictionary)
+                .ok_or("Missing metrics")?,
+            inventory: data
+                .remove("inventory")
+                .and_then(Value::into_array)
+                .ok_or("Missing inventory")?,
+        })
+    }
+
     fn report_layout(&self) -> Result<Counts<'_>> {
         let metric = |key| match self.metrics.get(key) {
             Some(Value::Integer(n)) => n.to_string(),
@@ -196,30 +211,17 @@ impl Snapshot {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     match std::env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
         [] => {
             println!("Synthetic fixture (offline)");
             let data =
                 Value::from_reader_xml(&include_bytes!("../../../tests/fixtures/phone.plist")[..])
                     .map_err(|_| "Invalid fixture")?;
-            let mut data = data.into_dictionary().ok_or("Invalid fixture root")?;
-            Snapshot {
-                state: data.remove("iconState").ok_or("Missing fixture layout")?,
-                metrics: data
-                    .remove("metrics")
-                    .and_then(Value::into_dictionary)
-                    .ok_or("Missing metrics")?,
-                inventory: data
-                    .remove("inventory")
-                    .and_then(Value::into_array)
-                    .ok_or("Missing inventory")?,
-            }
-            .report_and_sample()?;
+            Snapshot::parse(data)?.report_and_sample()?;
             Ok(())
         }
-        [arg] if arg == "--usb" => usb::probe().await,
+        [arg] if arg == "--usb" => usb::probe(),
         _ => Err("Usage: probe [--usb]"),
     }
 }
