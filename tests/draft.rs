@@ -111,6 +111,11 @@ fn dock_reordering_uses_the_final_index() {
     assert_eq!(draft.layout()[&Dock], [maps, calls]);
     draft.move_item(calls, at(Dock, 0)).unwrap();
     assert!(draft.preview().is_empty());
+    assert!(draft.undo());
+    draft.reset();
+    assert_eq!(draft.layout()[&Dock], [calls, maps]);
+    assert!(!draft.undo());
+    assert!(!draft.redo());
 }
 
 #[test]

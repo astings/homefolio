@@ -161,6 +161,13 @@ impl Draft {
         true
     }
 
+    /// Discard this draft's history while keeping the same placement identities.
+    pub fn reset(&mut self) {
+        self.layout.clone_from(&self.snapshot.original);
+        self.undo.clear();
+        self.redo.clear();
+    }
+
     /// Net moves from the original, including shifts caused by other insertions or removals.
     pub fn preview(&self) -> Vec<Change> {
         changes(&self.snapshot.original, &self.layout)
