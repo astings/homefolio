@@ -1,0 +1,247 @@
+use crate::layout::name;
+use homefolio::{Draft, Error, Layout, List, PlacementId};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy)]
+pub(super) enum Scope<'a> {
+    Selection(&'a [PlacementId]),
+    Page(List),
+    All,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Order<'a> {
+    Name,
+    Color(&'a BTreeMap<PlacementId, u32>),
+    Category(&'a BTreeMap<PlacementId, List>),
+}
+
+/// Return ordinary apps in layout order, independent of click order.
+pub(super) fn candidates(draft: &Draft, scope: Scope) -> Vec<PlacementId> {
+    let mut apps = Vec::new();
+    for (&list, items) in draft.layout() {
+        for &id in items {
+            let included = match scope {
+                Scope::Selection(ids) => ids.contains(&id),
+                Scope::Page(page) => list == page,
+                Scope::All => matches!(list, List::Page(_)),
+            };
+            if included
+                && draft.snapshot().movable(id)
+                && !draft.layout().contains_key(&List::Folder(id, 0))
+            {
+                apps.push(id);
+            }
+        }
+    }
+    apps
+}
+
+/// Unclassified apps and missing artwork reserve their slots in the relevant mode.
+pub(super) fn propose(draft: &Draft, scope: Scope, order: Order) -> Result<Layout, Error> {
+    let mut apps = candidates(draft, scope);
+    match order {
+        Order::Name => apps.sort_by_cached_key(|&id| name(draft, id).to_lowercase()),
+        Order::Color(colors) => {
+            apps.retain(|id| colors.contains_key(id));
+            apps.sort_by_key(|id| colors[id]);
+        }
+        Order::Category(targets) => apps.retain(|id| targets.contains_key(id)),
+    }
+
+    let mut layout = draft.layout().clone();
+    let included: BTreeSet<_> = apps.iter().copied().collect();
+    if let Order::Category(targets) = order {
+        let mut groups = Layout::new();
+        for id in apps {
+            let list = targets[&id];
+            if list == List::Dock || !layout.contains_key(&list) {
+                return Err(Error::InvalidList(list));
+            }
+            groups.entry(list).or_default().push(id);
+        }
+        for (&list, items) in &mut layout {
+            let mut group = groups.remove(&list).unwrap_or_default().into_iter();
+            items.clear();
+            for (index, &id) in draft.layout()[&list].iter().enumerate() {
+                if included.contains(&id) {
+                    items.extend(group.next());
+                } else {
+                    // Dense lists cannot leave a gap before an excluded item.
+                    if items.len() != index {
+                        return Err(Error::Fixed(id));
+                    }
+                    items.push(id);
+                }
+            }
+            items.extend(group);
+        }
+    } else {
+        let slots = layout
+            .values_mut()
+            .flatten()
+            .filter(|id| included.contains(*id));
+        for (slot, id) in slots.zip(apps) {
+            *slot = id;
+        }
+    }
+    draft.snapshot().validate(&layout)?;
+    Ok(layout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample;
+
+    fn named(draft: &Draft, label: &str) -> PlacementId {
+        draft
+            .layout()
+            .values()
+            .flatten()
+            .copied()
+            .find(|&id| name(draft, id) == label)
+            .unwrap()
+    }
+
+    #[test]
+    fn business_and_entertainment_use_only_chosen_slots_and_undo_together() {
+        for folders in [false, true] {
+            let mut draft = sample::load();
+            let original = draft.layout().clone();
+            let destination = |label, page| {
+                if folders {
+                    List::Folder(named(&draft, label), 0)
+                } else {
+                    List::Page(page)
+                }
+            };
+            let business = destination("Business", 4);
+            let entertainment = destination("Entertainment", 5);
+            let targets = BTreeMap::from([
+                (named(&draft, "Files"), business),
+                (named(&draft, "Messages"), business),
+                (named(&draft, "Focus"), business),
+                (named(&draft, "Photos"), entertainment),
+                (named(&draft, "Podcasts"), entertainment),
+                (named(&draft, "Books"), entertainment),
+            ]);
+            let order = Order::Category(&targets);
+            let next = propose(&draft, Scope::All, order).unwrap();
+            let changes = draft.preview_layout(&next).unwrap();
+            assert_eq!(changes.len(), targets.len());
+            for change in changes {
+                assert_eq!(change.to.list, targets[&change.id]);
+            }
+            assert_eq!(draft.layout(), &original);
+            draft.replace_layout(next).unwrap();
+            let repeated = propose(&draft, Scope::All, order).unwrap();
+            assert_eq!(&repeated, draft.layout());
+            draft.replace_layout(repeated).unwrap();
+            assert!(draft.undo());
+            assert_eq!(draft.layout(), &original);
+            assert!(!draft.undo());
+        }
+    }
+
+    #[test]
+    fn grouping_rejects_overflow_and_displacement_but_allows_a_full_page_swap() {
+        let draft = sample::load();
+        let full = List::Page(3);
+        let last = List::Page(7);
+        let lantern = named(&draft, "Lantern");
+        let group = |targets| propose(&draft, Scope::All, Order::Category(&targets));
+        assert_eq!(
+            group(BTreeMap::from([(lantern, full)])),
+            Err(Error::Overflow(full))
+        );
+        let first = draft.layout()[&full][0];
+        let next = group(BTreeMap::from([(lantern, full), (first, last)])).unwrap();
+        assert_eq!(next[&full][0], lantern);
+        assert_eq!(next[&last].last(), Some(&first));
+        assert_eq!(draft.preview_layout(&next).unwrap().len(), 2);
+
+        let orbit = named(&draft, "Orbit");
+        assert_eq!(
+            group(BTreeMap::from([(orbit, List::Page(0))])),
+            Err(Error::Fixed(named(&draft, "Stars")))
+        );
+        for invalid in [List::Dock, List::Page(99)] {
+            assert_eq!(
+                group(BTreeMap::from([(lantern, invalid)])),
+                Err(Error::InvalidList(invalid))
+            );
+        }
+        assert!(draft.preview().is_empty());
+    }
+
+    #[test]
+    fn selection_includes_explicit_dock_and_folder_apps_and_keeps_equal_names_stable() {
+        let draft = sample::load();
+        let dock_maps = draft.layout()[&List::Dock][1];
+        let page = List::Page(0);
+        let travel = draft.layout()[&page][0];
+        let widget = draft.layout()[&page][1];
+        let tickets = &draft.layout()[&List::Folder(travel, 0)];
+        let camera = named(&draft, "Camera");
+        let weather = named(&draft, "Weather");
+        let ids = [
+            tickets[1], tickets[0], weather, camera, dock_maps, travel, widget,
+        ];
+        let next = propose(&draft, Scope::Selection(&ids), Order::Name).unwrap();
+        assert_eq!(next[&List::Dock][1], camera);
+        assert_eq!(next[&page][3], dock_maps);
+        assert_eq!(next[&page][6], tickets[0]);
+        assert_eq!(next[&List::Folder(travel, 0)], [tickets[1], weather]);
+        assert_eq!(&next[&page][..3], &draft.layout()[&page][..3]);
+    }
+
+    #[test]
+    fn all_pages_name_sort_leaves_dock_folders_and_fixed_slots_alone() {
+        let mut draft = sample::load();
+        let next = propose(&draft, Scope::All, Order::Name).unwrap();
+        for (&list, items) in draft.layout() {
+            if !matches!(list, List::Page(_)) {
+                assert_eq!(&next[&list], items);
+            }
+            for (index, &id) in items.iter().enumerate() {
+                if !draft.snapshot().movable(id)
+                    || draft.layout().contains_key(&List::Folder(id, 0))
+                {
+                    assert_eq!(next[&list][index], id);
+                }
+            }
+        }
+        draft.replace_layout(next).unwrap();
+        assert!(
+            candidates(&draft, Scope::All)
+                .iter()
+                .map(|&id| name(&draft, id).to_lowercase())
+                .is_sorted()
+        );
+        assert_eq!(
+            &propose(&draft, Scope::All, Order::Name).unwrap(),
+            draft.layout()
+        );
+    }
+
+    #[test]
+    fn color_sort_stays_on_page_and_skips_missing_art() {
+        let mut draft = sample::load();
+        let page = List::Page(7);
+        let items = &draft.layout()[&page];
+        let colors = BTreeMap::from([
+            (items[0], 3),
+            (items[1], 2),
+            (items[2], 2),
+            (named(&draft, "Camera"), 5),
+        ]);
+        let mut expected = draft.layout().clone();
+        expected.get_mut(&page).unwrap()[..3].rotate_left(1);
+        let sort =
+            |draft: &Draft| propose(draft, Scope::Page(page), Order::Color(&colors)).unwrap();
+        assert_eq!(sort(&draft), expected);
+        draft.replace_layout(expected).unwrap();
+        assert_eq!(&sort(&draft), draft.layout());
+    }
+}
