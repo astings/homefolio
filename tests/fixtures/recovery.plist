@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <!-- Synthetic inspection: one visible page, no gaps. Only Clock and Notes may swap. -->
+  <key>metrics</key>
+  <dict>
+    <key>homeScreenIconColumns</key><integer>4</integer>
+    <key>homeScreenIconRows</key><integer>6</integer>
+    <key>homeScreenIconDockMaxCount</key><integer>4</integer>
+    <key>homeScreenIconFolderColumns</key><integer>3</integer>
+    <key>homeScreenIconFolderRows</key><integer>3</integer>
+  </dict>
+  <key>iconState</key>
+  <array>
+    <array>
+      <dict><key>bundleIdentifier</key><string>example.calls</string></dict>
+      <dict><key>bundleIdentifier</key><string>example.maps</string></dict>
+    </array>
+    <array>
+      <dict><key>bundleIdentifier</key><string>example.clock</string><key>opaque</key><data>AQID</data></dict>
+      <dict><key>bundleIdentifier</key><string>example.notes</string></dict>
+    </array>
+  </array>
+  <key>inventory</key>
+  <array>
+    <dict><key>CFBundleIdentifier</key><string>example.calls</string></dict>
+    <dict><key>CFBundleIdentifier</key><string>example.maps</string></dict>
+    <dict><key>CFBundleIdentifier</key><string>example.clock</string></dict>
+    <dict><key>CFBundleIdentifier</key><string>example.notes</string></dict>
+    <dict><key>CFBundleIdentifier</key><string>example.unplaced</string></dict>
+  </array>
+</dict>
+</plist>
