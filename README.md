@@ -50,7 +50,7 @@ Profiles and category choices live under `~/Library/Application Support/Homefoli
 
 ### Propose the same moves with MCP
 
-Click **MCP server** (**⌘K**) and choose **Test server** to check the bundled server without sharing a draft. Follow the [local client setup and six-move example](docs/MCP.md) to try it with the offline sample.
+Click **MCP server** (**⌘K**) and choose **Test server** to check the bundled server without sharing a draft. If a phone layout is open, choose **Open offline sample** to keep your edits in the original window. Choose **Share sample draft** in the sample window and follow the [local client setup and six-move example](docs/MCP.md).
 
 Sharing starts off. While enabled, clients running under your Mac account can read the sample's names and positions, including later edits. They may forward that information to a model provider.
 

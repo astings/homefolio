@@ -88,9 +88,17 @@ impl Editor {
         if self.connection.busy() || self.connection.live() {
             return body
                 .child(heading.child("Your iPhone layout stays private"))
-                .child("MCP sharing is available only in the offline sample. Save any edits before reopening Homefolio to try the sample.")
-                .child("You can test the server here without sharing anything.")
-                .child(row().child(test));
+                .child("Only the offline sample can be shared. Open it in a separate window, then choose Share sample draft. Your current draft stays open.")
+                .child("Test server checks the connection without sharing a draft.")
+                .child(row().gap_2().child(
+                    accent(button("open-sample", "Open offline sample")).on_click(
+                        cx.listener(|_, event: &ClickEvent, _, cx| {
+                            if event.click_count() <= 1 {
+                                open_editor(cx, true);
+                            }
+                        }),
+                    ),
+                ).child(test));
         }
         let Some(share) = &self.share else {
             return body

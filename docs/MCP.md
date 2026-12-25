@@ -8,6 +8,8 @@ The client sees a share ID, revision, placement IDs, labels, positions and which
 
 From the layout, click **MCP server** (**⌘K**) and choose **Test server**. A passing test means the bundled executable started and listed both tools. The test exits without reading a draft. This works with a phone layout open too.
 
+If you see **Your iPhone layout stays private**, click **Open offline sample**. Homefolio opens a separate window with the sample's MCP panel. Choose **Share sample draft** there. Closing that window stops the share and leaves your phone draft open.
+
 Your client launches its own server process on demand. If you run `Homefolio --mcp` in Terminal, it prints a readiness message and waits for protocol input. Press **Control-C** to exit.
 
 ## Connect a local client

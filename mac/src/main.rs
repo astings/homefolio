@@ -503,6 +503,31 @@ impl Editor {
     }
 }
 
+fn open_editor(cx: &mut App, show_sharing: bool) {
+    let bounds = Bounds::centered(None, size(px(940.), px(786.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(610.), px(650.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Homefolio".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        move |window, cx| {
+            cx.new(|cx| {
+                let mut editor = Editor::new(window, cx);
+                if show_sharing {
+                    editor.open_sharing(window, cx);
+                }
+                editor
+            })
+        },
+    )
+    .detach_and_log_err(cx);
+}
+
 fn main() -> std::io::Result<()> {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--mcp") {
         use std::io::IsTerminal;
@@ -518,21 +543,13 @@ fn main() -> std::io::Result<()> {
         );
     }
     gpui_platform::application().run(|cx: &mut App| {
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(940.), px(786.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(610.), px(650.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Homefolio".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| Editor::new(window, cx)),
-        )
-        .detach_and_log_err(cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        open_editor(cx, false);
         cx.activate(true);
     });
     Ok(())

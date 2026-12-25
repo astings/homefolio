@@ -4,7 +4,7 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [S08 startup feedback](#2026-12-25--s08-startup-feedback) · [Test server](MCP.md#check-the-server) and see client activity |
+| Last completed | [S08 sample access](#2026-12-25--s08-sample-access) · [Open the offline sample](MCP.md#check-the-server) without replacing a phone draft |
 | Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
 | Next | [S09 — Automate signing and notarization](superpowers/plans/2026-12-25-homefolio.md#s09--automate-signing-and-notarization) · confirm bundle identity, release destination, supported targets and signing access |
 | Follow-up | [S04 offline recheck](#2026-12-25--s04-offline-recheck) · three fixes remain on separate branches for review. |
@@ -191,3 +191,11 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 **Checks** — Reproduced the missing button, unchanged activity label and silent Terminal startup. Ran `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (64 passed with local socket access) and `cargo build --locked --offline -p homefolio-mac`. Staged an ad hoc signed bundle and replaced just the executable to preserve the open editor. `codesign --verify --strict target/Homefolio.app` passed. A temporary `cargo test --locked --offline -p homefolio-mac packaged_status_check -- --nocapture` used the built app path in place of the test runner and clicked Test server at 610 × 650. Both tools appeared with no draft access. A pseudo-terminal received the startup message on stderr. Piped JSON-RPC got clean stdout and no stderr. Opened the updated build with `open -n target/Homefolio.app`. Markdown links and Git whitespace checks passed. No phone or model provider was used.
 
 **For S09** — Include [Test server](MCP.md#check-the-server) in the installed app check before testing with a separate client.
+
+### 2026-12-25 — S08 sample access
+
+**Codex · complete locally · main** — The owner could run Test server but could not find Share sample draft. The phone view only offered the test. [Open offline sample](MCP.md#check-the-server) now opens a separate [editor window](../mac/src/main.rs) on the sample's sharing panel. Sharing still requires explicit opt-in. Closing the sample leaves the original editor running.
+
+**Checks** — The [GPUI regression test](../mac/src/connection.rs) reproduced the missing action during a simulated read at 610 × 650. After the fix, the sample started unshared, could be shared separately and closed without losing the source window’s two changed positions. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (64 passed with local socket access), `cargo build --locked --offline -p homefolio-mac`, relative Markdown links and Git whitespace checks passed. Staged and verified the ad hoc bundle, replaced only the executable and ran `codesign --verify --strict target/Homefolio.app`. No phone access. Codex discovered both tools. Test server alone leaves sharing off.
+
+**For S09** — In the installed app, check that closing the sample revokes its share and leaves the other window's edits intact.

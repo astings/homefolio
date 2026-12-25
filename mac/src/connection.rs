@@ -195,10 +195,12 @@ mod tests {
 
     #[cfg(debug_assertions)]
     #[test]
-    fn mcp_status_is_visible_during_a_read_without_offering_to_share() {
+    fn mcp_opens_a_separate_unshared_sample_during_a_phone_read() {
         let mut app = gpui::TestAppContext::single();
         let (editor, cx) = app.add_window_view(Editor::new);
+        let original = cx.windows()[0];
         cx.simulate_resize(gpui::size(gpui::px(610.), gpui::px(650.)));
+        cx.simulate_keystrokes("d space right enter");
         editor.update(cx, |e, cx| {
             e.connection.busy = true;
             cx.notify();
@@ -209,8 +211,29 @@ mod tests {
         cx.update(|w, app| w.draw(app).clear(app));
         assert!(cx.debug_bounds("test-server").is_some());
         assert!(cx.debug_bounds("share-start").is_none());
+        let open = cx.debug_bounds("open-sample").expect("Open offline sample");
+        cx.simulate_click(open.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 2);
+        let other = cx.windows().into_iter().find(|w| *w != original).unwrap();
+        let mut sample = gpui::VisualTestContext::from_window(other, cx);
+        sample.update(|w, app| w.draw(app).clear(app));
+        let start = sample
+            .debug_bounds("share-start")
+            .expect("Share sample draft");
+        assert!(sample.debug_bounds("share-revoke").is_none());
+        sample.simulate_click(start.center(), Default::default());
+        sample.update(|w, app| w.draw(app).clear(app));
+        assert!(sample.debug_bounds("share-revoke").is_some());
+        editor.read_with(cx, |e, _| assert!(e.share.is_none()));
+        sample.simulate_keystrokes("cmd-w");
+        cx.run_until_parked();
+        assert_eq!(cx.windows(), [original]);
         cx.simulate_keystrokes("escape cmd-k");
-        editor.read_with(cx, |e, _| assert!(e.sharing && e.share.is_none()));
+        editor.read_with(cx, |e, _| {
+            assert!(e.sharing && e.share.is_none() && e.connection.busy());
+            assert_eq!(e.draft.preview().len(), 2);
+        });
     }
 
     fn sample() -> Draft {
