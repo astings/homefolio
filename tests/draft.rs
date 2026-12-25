@@ -1,0 +1,321 @@
+use homefolio::{
+    Change, Draft, Error,
+    List::{self, Dock, Folder, Page},
+    Position, Snapshot,
+};
+use plist::{Dictionary, Value};
+
+fn fixture() -> Value {
+    Value::from_reader_xml(&include_bytes!("fixtures/phone.plist")[..]).unwrap()
+}
+
+fn state(phone: &mut Value) -> &mut Vec<Value> {
+    phone.as_dictionary_mut().unwrap()["iconState"]
+        .as_array_mut()
+        .unwrap()
+}
+
+fn metrics(phone: &mut Value) -> &mut Dictionary {
+    phone.as_dictionary_mut().unwrap()["metrics"]
+        .as_dictionary_mut()
+        .unwrap()
+}
+
+fn draft() -> Draft {
+    Draft::new(Snapshot::parse(fixture()).unwrap())
+}
+
+fn at(list: List, index: usize) -> Position {
+    Position { list, index }
+}
+
+#[test]
+fn round_trip_preserves_unknown_fields_and_separate_placements() {
+    let mut phone = fixture();
+    phone
+        .as_dictionary_mut()
+        .unwrap()
+        .insert("extra".into(), true.into());
+    state(&mut phone)[0].as_array_mut().unwrap()[0]
+        .as_dictionary_mut()
+        .unwrap()
+        .insert("unknownMetadata".into(), Value::Data(vec![1, 2, 3]));
+    let first = state(&mut phone)[1].as_array_mut().unwrap();
+    let mut widget = first[1].clone();
+    widget.as_dictionary_mut().unwrap()["userSelectedElementIdentifier"] = "other-journey".into();
+    first.push(widget);
+    let mut draft = Draft::new(Snapshot::parse(phone.clone()).unwrap());
+    assert_eq!(draft.materialize(), phone);
+    assert!(draft.preview().is_empty());
+
+    let first = &draft.layout()[&Page(0)];
+    let (maps, other_maps) = (first[2], draft.layout()[&Dock][1]);
+    let (widget, other_widget) = (first[1], first[3]);
+    assert_ne!(maps, other_maps);
+    assert_eq!(
+        draft.snapshot().record(maps),
+        draft.snapshot().record(other_maps)
+    );
+    assert_ne!(widget, other_widget);
+    let tickets = &draft.layout()[&Folder(first[0], 0)];
+    assert_ne!(tickets[0], tickets[1]);
+    let record = |id| {
+        draft
+            .snapshot()
+            .record(id)
+            .unwrap()
+            .as_dictionary()
+            .unwrap()
+    };
+    assert_eq!(
+        record(tickets[0])["displayName"],
+        record(tickets[1])["displayName"]
+    );
+    assert_eq!(
+        record(widget)["containerBundleIdentifier"],
+        record(other_widget)["containerBundleIdentifier"]
+    );
+
+    let calls = draft.layout()[&Dock][0];
+    draft.move_item(calls, at(Page(0), 4)).unwrap();
+    assert_eq!(draft.snapshot().source(), &phone);
+    let inventory = phone.as_dictionary().unwrap()["inventory"]
+        .as_array()
+        .unwrap();
+    let absent = Value::from("example.unplaced");
+    assert!(
+        inventory
+            .iter()
+            .any(|app| app.as_dictionary().unwrap()["CFBundleIdentifier"] == absent)
+    );
+    for &id in draft.layout().values().flatten() {
+        let item = draft
+            .snapshot()
+            .record(id)
+            .unwrap()
+            .as_dictionary()
+            .unwrap();
+        assert_ne!(item.get("bundleIdentifier"), Some(&absent));
+    }
+    let moved = state(&mut phone)[0].as_array_mut().unwrap().remove(0);
+    state(&mut phone)[1].as_array_mut().unwrap().push(moved);
+    assert_eq!(draft.materialize(), phone);
+}
+
+#[test]
+fn dock_reordering_uses_the_final_index() {
+    let mut draft = draft();
+    let calls = draft.layout()[&Dock][0];
+    let maps = draft.layout()[&Dock][1];
+    draft.move_item(calls, at(Dock, 1)).unwrap();
+    assert_eq!(draft.layout()[&Dock], [maps, calls]);
+    draft.move_item(calls, at(Dock, 0)).unwrap();
+    assert!(draft.preview().is_empty());
+}
+
+#[test]
+fn preview_includes_displaced_icons_and_undo_restores_the_original() {
+    let mut draft = draft();
+    let maps = draft.layout()[&Page(0)][2];
+    let folder = draft.layout()[&Page(0)][0];
+    let travel = Folder(folder, 0);
+    let bus = draft.layout()[&travel][1];
+    let before = draft.layout().clone();
+    assert!(!draft.undo());
+    draft.move_item(maps, at(travel, 1)).unwrap();
+    let changes = draft.preview();
+    assert_eq!(changes.len(), 2);
+    assert!(changes.contains(&Change {
+        id: maps,
+        from: at(Page(0), 2),
+        to: at(travel, 1)
+    }));
+    assert!(changes.contains(&Change {
+        id: bus,
+        from: at(travel, 1),
+        to: at(travel, 2)
+    }));
+    let mut expected = fixture();
+    let item = state(&mut expected)[1].as_array_mut().unwrap().remove(2);
+    let folder = state(&mut expected)[1].as_array_mut().unwrap()[0]
+        .as_dictionary_mut()
+        .unwrap();
+    folder["iconLists"].as_array_mut().unwrap()[0]
+        .as_array_mut()
+        .unwrap()
+        .insert(1, item);
+    assert_eq!(draft.materialize(), expected);
+    draft.move_item(bus, at(Dock, 1)).unwrap();
+    let after = draft.layout().clone();
+    assert!(draft.undo());
+    assert_eq!(draft.preview(), changes);
+    assert!(draft.undo());
+    assert_eq!(draft.layout(), &before);
+    assert_eq!(draft.materialize(), fixture());
+    assert!(draft.preview().is_empty());
+    assert!(draft.redo());
+    assert!(draft.redo());
+    assert!(!draft.redo());
+    assert_eq!(draft.layout(), &after);
+}
+
+#[test]
+fn rejected_and_no_op_moves_preserve_redo_but_new_edits_replace_it() {
+    let mut draft = draft();
+    let first = &draft.layout()[&Page(0)];
+    let (folder, widget, maps) = (first[0], first[1], first[2]);
+    let placeholder = draft.layout()[&Folder(folder, 1)][1];
+    let opaque = draft.layout()[&Page(1)][2];
+    let clip = draft.layout()[&Page(1)][1];
+    draft.move_item(maps, at(Page(1), 3)).unwrap();
+    assert!(draft.undo());
+    for id in [widget, placeholder, opaque, clip] {
+        assert!(draft.move_item(id, at(Dock, 0)).is_err());
+    }
+    for position in [
+        at(Page(0), 0),
+        at(Page(1), 2),
+        at(Folder(folder, 1), 1),
+        at(Page(3), 0),
+        at(Folder(maps, 0), 0),
+        at(Dock, usize::MAX),
+    ] {
+        assert!(draft.move_item(maps, position).is_err());
+    }
+    assert!(draft.move_item(folder, at(Folder(folder, 0), 0)).is_err());
+    draft.move_item(maps, at(Page(0), 2)).unwrap();
+    assert_eq!(draft.materialize(), fixture());
+    assert!(!draft.undo());
+    assert!(draft.redo());
+    assert!(draft.undo());
+    draft.move_item(maps, at(Dock, 2)).unwrap();
+    assert!(!draft.redo());
+}
+
+#[test]
+fn a_proposal_must_contain_each_original_placement_exactly_once() {
+    let draft = draft();
+    let mut proposal = draft.layout().clone();
+    let maps = proposal.get_mut(&Page(0)).unwrap().pop().unwrap();
+    assert_eq!(
+        draft.snapshot().validate(&proposal),
+        Err(Error::Missing(maps))
+    );
+    let dock_maps = proposal[&Dock][1];
+    proposal.get_mut(&Page(0)).unwrap().push(dock_maps);
+    assert_eq!(
+        draft.snapshot().validate(&proposal),
+        Err(Error::Duplicate(dock_maps))
+    );
+    proposal.get_mut(&Page(0)).unwrap()[2] = maps;
+    proposal.insert(Page(2), vec![]);
+    assert!(draft.snapshot().validate(&proposal).is_err());
+}
+
+#[test]
+fn capacities_use_dock_limit_folder_grid_and_widget_footprint() {
+    let mut phone = fixture();
+    let limits = metrics(&mut phone);
+    limits["homeScreenIconDockMaxCount"] = 2.into();
+    limits["homeScreenIconFolderColumns"] = 1.into();
+    limits["homeScreenIconFolderRows"] = 2.into();
+    limits["homeScreenIconRows"] = 3.into();
+    let dock = state(&mut phone)[0].as_array().unwrap().clone();
+    state(&mut phone)[2].as_array_mut().unwrap().extend(dock);
+    let mut draft = Draft::new(Snapshot::parse(phone.clone()).unwrap());
+    let maps = draft.layout()[&Page(0)][2];
+    let folder = draft.layout()[&Page(0)][0];
+    for destination in [at(Dock, 2), at(Folder(folder, 0), 2), at(Page(1), 5)] {
+        assert_eq!(
+            draft.move_item(maps, destination),
+            Err(Error::Overflow(destination.list))
+        );
+        assert_eq!(draft.materialize(), phone);
+    }
+}
+
+#[test]
+fn folder_moves_with_its_pages_and_rejects_nesting() {
+    let mut phone = fixture();
+    state(&mut phone)[1].as_array_mut().unwrap().rotate_left(1);
+    let mut draft = Draft::new(Snapshot::parse(phone.clone()).unwrap());
+    let folder = draft.layout()[&Page(0)][2];
+    assert_eq!(
+        draft.move_item(folder, at(Folder(folder, 0), 0)),
+        Err(Error::NestedFolder(folder))
+    );
+    draft.move_item(folder, at(Dock, 1)).unwrap();
+    let item = state(&mut phone)[1].as_array_mut().unwrap().pop().unwrap();
+    state(&mut phone)[0].as_array_mut().unwrap().insert(1, item);
+    assert_eq!(draft.materialize(), phone);
+}
+
+#[test]
+fn removing_the_last_child_cannot_leave_an_empty_folder() {
+    let mut phone = fixture();
+    let folder = &mut state(&mut phone)[1].as_array_mut().unwrap()[0];
+    let pages = folder.as_dictionary_mut().unwrap()["iconLists"]
+        .as_array_mut()
+        .unwrap();
+    pages.truncate(1);
+    pages[0].as_array_mut().unwrap().truncate(1);
+    let mut draft = Draft::new(Snapshot::parse(phone.clone()).unwrap());
+    let folder = draft.layout()[&Page(0)][0];
+    let last = draft.layout()[&Folder(folder, 0)][0];
+    assert_eq!(
+        draft.move_item(last, at(Dock, 1)),
+        Err(Error::EmptyFolder(folder))
+    );
+    assert_eq!(draft.materialize(), phone);
+}
+
+#[test]
+fn unrecognized_icon_lists_cannot_be_moved_as_apps() {
+    let mut phone = fixture();
+    let children = state(&mut phone)[0].clone();
+    let app = &mut state(&mut phone)[1].as_array_mut().unwrap()[2];
+    app.as_dictionary_mut()
+        .unwrap()
+        .insert("iconLists".into(), Value::Array(vec![children]));
+    let mut draft = Draft::new(Snapshot::parse(phone.clone()).unwrap());
+    let opaque = draft.layout()[&Page(0)][2];
+    assert_eq!(
+        draft.move_item(opaque, at(Dock, 1)),
+        Err(Error::Fixed(opaque))
+    );
+    assert_eq!(draft.materialize(), phone);
+}
+
+#[test]
+fn rejects_unrepresentable_snapshots() {
+    let mut phone = fixture();
+    metrics(&mut phone)["homeScreenIconColumns"] = 3.into();
+    assert!(matches!(
+        Snapshot::parse(phone),
+        Err(Error::Overflow(Page(1)))
+    ));
+    let mut phone = fixture();
+    state(&mut phone)[1].as_array_mut().unwrap()[0]
+        .as_dictionary_mut()
+        .unwrap()
+        .insert("gridSize".into(), "small".into());
+    assert!(Snapshot::parse(phone).is_err());
+    let mut phone = fixture();
+    state(&mut phone)[1].as_array_mut().unwrap()[1]
+        .as_dictionary_mut()
+        .unwrap()["gridSize"] = "unknown".into();
+    assert!(Snapshot::parse(phone).is_err());
+    let mut phone = fixture();
+    let folder = &mut state(&mut phone)[1].as_array_mut().unwrap()[0];
+    let child = folder.clone();
+    folder.as_dictionary_mut().unwrap()["iconLists"]
+        .as_array_mut()
+        .unwrap()[0]
+        .as_array_mut()
+        .unwrap()
+        .push(child);
+    assert!(Snapshot::parse(phone).is_err());
+    let mut phone = fixture();
+    metrics(&mut phone)["homeScreenIconRows"] = 0.into();
+    assert!(Snapshot::parse(phone).is_err());
+}
