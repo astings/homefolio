@@ -12,6 +12,8 @@ mod sharing;
 mod storage;
 #[cfg(test)]
 mod tests;
+#[cfg(any(feature = "updates", test))]
+mod updates;
 
 use gpui::{
     App, Bounds, Context, FocusHandle, Image, KeyDownEvent, TitlebarOptions, Window, WindowBounds,
@@ -102,6 +104,8 @@ fn install_commands(cx: &mut App) {
         gpui::Menu::new("View").items(menu("View")),
         gpui::Menu::new("Page").items(menu("Page")),
     ]);
+    #[cfg(all(feature = "updates", not(test)))]
+    updates::start(cx);
 }
 
 struct Editor {

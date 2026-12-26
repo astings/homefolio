@@ -2284,6 +2284,7 @@ dependencies = [
 name = "homefolio-mac"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "gpui",
  "gpui_platform",
  "homefolio",
