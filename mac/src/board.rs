@@ -2198,10 +2198,18 @@ impl Render for Editor {
                 .when(fits, |strip| strip.justify_center())
                 .overflow_x_scroll()
                 .track_scroll(&self.scroll)
-                // ponytail: zooms around the active page, not the pinch centre. Anchor on
-                // event.position if that feels wrong.
+                // Keep the point under the fingers in place: pages scale with zoom past the
+                // strip's 40 pt padding, so scale that distance and scroll by the difference.
+                // ponytail: horizontal only, and off by the gap's 14 pt floor at small zoom.
                 .on_pinch(cx.listener(|this, event: &gpui::PinchEvent, _, cx| {
-                    this.set_zoom(this.zoom * (1. + event.delta), cx);
+                    let before = this.zoom;
+                    this.zoom = (before * (1. + event.delta)).clamp(ZOOM_MIN, 1.);
+                    let mut offset = this.scroll.offset();
+                    let local = f32::from(event.position.x - this.scroll.bounds().left());
+                    let content = local - f32::from(offset.x) - 40.;
+                    offset.x = px((local - 40. - content * this.zoom / before).min(0.));
+                    this.scroll.set_offset(offset);
+                    cx.notify();
                 }))
                 .on_drag_move(
                     cx.listener(|this, event: &DragMoveEvent<PlacementId>, _, cx| {
