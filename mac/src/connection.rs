@@ -101,9 +101,9 @@ async fn read_and_watch(
             if replace_draft(&editor.draft, &source, same_phone)? {
                 let snapshot = Snapshot::parse(source)
                     .map_err(|_| "Unsupported layout. The current draft was kept.")?;
-                editor.connection.device = Some((phone.key.clone(), phone.label.clone()));
                 editor.install(Draft::new(snapshot), window, cx);
             }
+            editor.connection.device = Some((phone.key.clone(), phone.label.clone()));
             editor.connection.busy = false;
             editor.connection.notice = "USB · Loading icons";
             cx.notify();

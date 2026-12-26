@@ -5,7 +5,7 @@ use idevice::{
     lockdown::LockdownClient,
     provider::{IdeviceProvider, UsbmuxdProvider},
     springboardservices::SpringBoardServicesClient,
-    usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice},
+    usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice, errors::UsbmuxdError},
 };
 use plist::{Dictionary, Value};
 use std::time::Duration;
@@ -60,6 +60,7 @@ fn failure(error: IdeviceError, fallback: &'static str) -> &'static str {
         IdeviceError::UnknownErrorType(s) if s.starts_with("PasswordProtected") => UNLOCK,
         IdeviceError::InvalidHostID | IdeviceError::SessionInactive => TRUST,
         IdeviceError::DeviceNotFound
+        | IdeviceError::Usbmuxd(UsbmuxdError::BadDevice)
         | IdeviceError::NoEstablishedConnection
         | IdeviceError::Socket(_) => LOST,
         _ => fallback,
@@ -253,6 +254,12 @@ fn artwork(reply: std::result::Result<Vec<u8>, IdeviceError>) -> Result<Option<V
     match reply {
         Ok(bytes) => Ok(png_size(&bytes).map(|_| bytes)),
         Err(IdeviceError::UnexpectedResponse(_) | IdeviceError::NotFound) => Ok(None),
+        // idevice 0.1.68 returns the raw NotFound code with an optional error description.
+        Err(IdeviceError::UnknownErrorType(s))
+            if s == "NotFound" || s.starts_with("NotFound (") =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(failure(
             error,
             "Cannot read icons. Unlock the iPhone and retry",
@@ -308,6 +315,12 @@ mod tests {
     }
 
     #[test]
+    fn missing_usb_attachment_reports_disconnect() {
+        let error = UsbmuxdError::BadDevice.into();
+        assert_eq!(failure(error, "Cannot reach lockdown"), LOST);
+    }
+
+    #[test]
     fn checks_png_header_before_reading_dimensions() {
         assert_eq!(png_size(ICON), Some((1, 1)));
         assert_eq!(png_size(&ICON[..20]), None);
@@ -340,6 +353,8 @@ mod tests {
         };
         for reply in [
             Dictionary::new(),
+            Dictionary::from_iter([("Error", "NotFound")]),
+            Dictionary::from_iter([("Error", "NotFound"), ("ErrorDescription", "private")]),
             Dictionary::from_iter([("pngData", Value::Data(ICON.to_vec()))]),
         ] {
             let mut bytes = Vec::new();
@@ -352,6 +367,8 @@ mod tests {
             });
         }
         assert_eq!(phone.icon("example.missing"), Ok(None));
+        assert_eq!(phone.icon("example.absent"), Ok(None));
+        assert_eq!(phone.icon("example.described"), Ok(None));
         assert_eq!(phone.icon("example.icon"), Ok(Some(ICON.to_vec())));
         drop(server);
         assert_eq!(phone.icon("example.lost"), Err(LOST));

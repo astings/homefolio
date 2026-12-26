@@ -476,8 +476,8 @@ impl Editor {
         } else if matches!(k, "[" | "]") {
             self.step(k == "]", window, cx);
         } else if let Some(mut pos) = self.focused(window) {
-            let (columns, _) = self.draft.snapshot().grid(pos.list);
-            let last = self.draft.slots(pos.list).len() - 1;
+            let slots = self.draft.slots(pos.list);
+            let last = slots.len() - 1;
             match k {
                 "space" | "enter" if !event.is_held => {
                     self.activate(pos, k == "space", shift, window, cx)
@@ -486,8 +486,7 @@ impl Editor {
                     pos.index = match k {
                         "left" => pos.index.saturating_sub(1),
                         "right" => pos.index + 1,
-                        "up" => pos.index.saturating_sub(columns),
-                        "down" => pos.index + columns,
+                        "up" | "down" => layout::vertical_neighbor(&slots, pos.index, k == "down"),
                         "home" => 0,
                         _ => last,
                     }

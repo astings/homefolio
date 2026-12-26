@@ -112,3 +112,14 @@ fn dragging_across_a_resize_can_cancel_or_drop_into_a_folder() {
         );
     });
 }
+
+#[test]
+fn vertical_arrows_follow_the_column_beside_a_widget() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    cx.simulate_keystrokes("down space");
+    editor.read_with(cx, |e, _| assert_eq!(e.name(e.selected[0]), "Music"));
+    cx.simulate_keystrokes("up space");
+    editor.read_with(cx, |e, _| assert_eq!(e.name(e.selected[1]), "Maps"));
+}

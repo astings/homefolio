@@ -1,4 +1,4 @@
-use homefolio::{Draft, List, PlacementId, Position};
+use homefolio::{Cell, Draft, List, PlacementId, Position};
 use plist::Value;
 
 // A folder owns its pages even when its placement moves to the dock.
@@ -69,6 +69,22 @@ pub fn destination(draft: &Draft, selected: &[PlacementId], mut pos: Position) -
         .count();
     pos.index = pos.index.min(end);
     pos
+}
+
+pub fn vertical_neighbor(slots: &[Cell], index: usize, down: bool) -> usize {
+    let from = &slots[index];
+    let row = if down {
+        from.row + from.height
+    } else {
+        from.row.saturating_sub(1)
+    };
+    slots
+        .iter()
+        .position(|cell| {
+            (cell.row..cell.row + cell.height).contains(&row)
+                && (cell.column..cell.column + cell.width).contains(&from.column)
+        })
+        .unwrap_or(index)
 }
 
 pub fn pages(draft: &Draft, active: List) -> Vec<List> {
