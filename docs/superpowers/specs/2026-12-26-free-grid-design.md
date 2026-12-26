@@ -21,8 +21,8 @@ Approved by the owner on 2026-12-26. This follows [UI1](../../LOG.md#2026-12-26-
 
 The draft today keeps every list as an ordered `Vec<PlacementId>` and derives cells by first-fit packing. That cannot express a gap.
 
-- Each item on a `List::Page` stores its top-left cell (row, column). The dock, folder pages, the App Library and the shelf stay ordered lists.
-- For pages, `Position.index` means the cell number `row * columns + column` of the top-left cell. For the other lists it stays the list index. This keeps `Position`, `Change`, proposals and saved data in one shape.
+- A page list holds items and gap entries (`PlacementId::GAP`). Packing the list first-fit, with each gap taking one cell, gives every item its top-left cell. A stored page list is always padded, so every free cell has a gap entry. Any arrangement without overlaps has exactly one such list. The dock, folder pages, the App Library and the shelf stay ordered lists without gaps.
+- `Position.index` stays an index into the list, gaps included. On a page without widgets it equals the cell number. This keeps `Layout`, `Position`, `Change`, proposals and saved data in one shape, and every gap is already a drop target. (Revised while planning. The first draft used the cell number as the index, which would have changed every caller.)
 - A phone read and the fixture still supply ordered lists. The first layout is packed first-fit, as today. After that an item's cell changes only through an edit that names it or displaces it.
 - Validation rejects overlapping footprints, footprints outside the reported grid, widgets off pages or the shelf, and protected records that left their cell. The existing identity, folder and App Library rules are unchanged.
 - `materialize` writes page items in row-major order of their top-left cells. Gaps are not written. The review sheet says so: gaps exist in the editor only, and whether iOS keeps them over USB is untested ([research](../../RESEARCH.md#the-first-experiment)).
