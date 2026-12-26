@@ -5,16 +5,16 @@
 | State | Details |
 | --- | --- |
 | Last completed | [UI1](#2026-12-26--ui1-phase-3-menus-sheets-search-field-and-motion) · canvas redesign, shelf, App Library, menus and sheets merged into main. Simulated only. [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [UI2](#2026-12-26--ui2-free-placement-pages-and-the-phone-wallpaper) · code complete on `ui/free-grid`, simulated only, not merged. Awaits the owner's review. [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Partial | [UI2](#2026-12-26--ui2-free-placement-pages-and-the-phone-wallpaper), [ICON1](#2026-12-26--icon1-app-icon-in-the-bundle) and [UI3](#2026-12-26--ui3-folders) · on `ui/free-grid`, not merged. Simulated only, apart from the owner's own reads and use of the UI2 build. UI3 (folders) was never run in a real window. [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
 | Next | [S09](RELEASE.md#check-the-downloaded-candidate) · check the [hosted run](https://github.com/astings/homefolio/actions/runs/51989910987) before any retry, then test the verified draft download on a clean Apple silicon Mac running macOS 26. |
 | Active owner | Unclaimed |
-| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2: the owner looked at it in a real window and did a read-only USB read on 2026-12-26; [round 2](#2026-12-26--ui2-owner-round-2) and [round 3](#2026-12-26--ui2-owner-round-3) fixes await their next look and a merge decision. |
+| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2: the owner looked at it in a real window and did a read-only USB read on 2026-12-26, then tried the UI2 build with their phone and said "This is pretty good". Whether the clock is hidden on their Lock Screen ([round 3](#2026-12-26--ui2-owner-round-3)) was not reported. ICON1: no look at the icon in the Dock and Finder is recorded yet. UI3: the owner can try folders in a real window. A merge of `ui/free-grid` awaits the owner's decision. |
 
 **Starter prompt for the next session**
 
 > Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the last unchecked draft release step. Preserve both local ZIPs and checksums. Leave the release unpublished. Verify the installed download, authorized USB read, separate sample and Work example before checking off S09.
 >
-> UI2 (free placement, pages and the phone wallpaper) awaits the owner's review on `ui/free-grid` in `.claude/worktrees/ui-grid`. Do not merge it without the owner's request.
+> UI2 (free placement, pages and the phone wallpaper), ICON1 (app icon) and UI3 (folders) are on `ui/free-grid` in `.claude/worktrees/ui-grid`. UI3 awaits the owner's first try in a real window. Do not merge the branch without the owner's request.
 
 ## How to hand off
 
@@ -342,3 +342,19 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Decision or blocker** — The owner needs to look at the Dock and Finder. A shrunken icon on a grey plate, cropping or a double border means macOS treats the file as non-conforming, and the Icon Composer route needs the owner's decision. The untracked copy of `mac/icon/` in the main checkout will block a merge of this branch until it is removed there.
 
 **For S10** — `s10/updates` rewrites the same part of `package.sh`. The icon copy sits right after the executable is installed and outside any conditional. Keep it there when the two are merged.
+
+### 2026-12-26 — UI3 folders
+
+**Claude · complete, simulated only · `ui/free-grid` in `.claude/worktrees/ui-grid` · not merged** — The owner tried the UI2 build in a real window with their own phone, said "This is pretty good", and asked for more graceful folder handling. From five propositions the owner chose four: the open folder as a panel that leaves the pages and the rest of the screen visible, create, rename and dissolve, clearer folder tiles, and an organizer that can create folders. A folders tab in the side panel was not chosen. The owner has not asked for a merge. See the [design](superpowers/specs/2026-12-26-free-grid-design.md#6-folders).
+
+**Result** — The [model](../src/lib.rs) creates, renames and dissolves folders, each as one undo step, and drops a folder when its last app leaves (`308bbe7`). The [editor](../mac/src/folder.rs) opens a folder as a floating panel beside its tile with the pages left usable, creates folders from a selection, **⌥⌘N** or an Option-drop, renames in the panel title, ungroups from the right-click menu, draws a count badge and a hover preview, opens the panel for a search match in a folder, and lists folder edits in the review (`2669de0`). Profiles are format version 3 and keep created, renamed and removed folders (`7ff2af1`). The [organizer](../mac/src/organize.rs) gained **New folders** in the category grouping: each category with at least two apps in scope becomes a folder at its first app's place, built through `Draft::create_folders` in one undo step (`0e9690c`). See the [controls](../README.md#try-the-mac-prototype).
+
+**Decisions** — A plain drop of an app on an app still swaps, and an Option-drop creates a folder. An emptied folder disappears. Ungrouping sends the apps to the next empty cells, then to the shelf. A drop on a closed folder appends to its last page.
+
+**Process** — Three implementer subagents in sequence (model, editor, organizer and documents), with no separate review. The editor part wrote its tests after the code. It found and fixed a bug where a drag released over the folder panel was cancelled.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace` (Mac crate 71 passed, model folder tests 12 passed) and `git diff --check` passed. Offscreen renders from a temporary harness covered the panel, the hover preview, the badge, a drag into the panel, a new folder being named and the review. The harness was removed. Everything in UI3 is simulated: tests and offscreen renders only. No phone was accessed for UI3. Not run: a real window, a real drag into or out of the panel, the hover preview and spring-loading with real timing, the panel opening to the left near the window edge, and the packaged app with these changes.
+
+**Decision or blocker** — The owner can try folders in a real window and decide on a merge. The open items from [UI2 round 3](#2026-12-26--ui2-owner-round-3) and [ICON1](#2026-12-26--icon1-app-icon-in-the-bundle) stand. S09 is unaffected.
+
+**For S05** — Created, renamed and removed folders are data the editor invents. `materialize` writes a created folder as a new record with only `displayName`, `listType` = `folder` and `iconLists`, a renamed one with a new `displayName`, and leaves out a removed one. Nothing is known about how iOS treats any of them over USB. Include a created, a renamed and a removed folder in the first physical comparison, and block Apply for them until that comparison passes.
