@@ -34,6 +34,10 @@ archive=Homefolio-0.1.0-7.1-arm64.zip
     for field in SURequireSignedFeed SURequireFeedBundleIdentifier SUVerifyUpdateBeforeExtraction; do
         plutil -insert "$field" -bool YES "$plist"
     done
+    for field in SUAllowsPackageUpdates SUEnableAutomaticChecks SUAllowsAutomaticUpdates; do
+        plutil -insert "$field" -bool NO "$plist"
+    done
+    plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$plist"
     ditto -c -k --keepParent Homefolio.app "$work/dist/$archive"
 )
 (cd dist && shasum -a 256 "$archive" > SHA256SUMS)

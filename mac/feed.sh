@@ -115,7 +115,9 @@ unzip -p "$archive" Homefolio.app/Contents/Info.plist | plutil -convert json -o 
         .CFBundleVersion == $build and .LSMinimumSystemVersion == "26.0" and
         .SUPublicEDKey == env.UPDATE_PUBLIC_KEY and .SUFeedURL == env.UPDATE_FEED_URL and
         .SURequireSignedFeed == true and .SURequireFeedBundleIdentifier == true and
-        .SUVerifyUpdateBeforeExtraction == true' >/dev/null || fail "Bundle update settings mismatch"
+        .SUVerifyUpdateBeforeExtraction == true and .SUSignedFeedFailureExpirationInterval == 0 and
+        .SUAllowsPackageUpdates == false and .SUEnableAutomaticChecks == false and
+        .SUAllowsAutomaticUpdates == false' >/dev/null || fail "Bundle update settings mismatch"
 
 if [[ $# == 0 ]]; then
     cp SHA256SUMS "$work/"

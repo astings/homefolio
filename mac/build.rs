@@ -14,7 +14,6 @@ fn main() {
             .flag(format!("-F{}", frameworks.display()))
             .compile("homefolio_updates");
         println!("cargo:rustc-link-search=framework={}", frameworks.display());
-        println!("cargo:rustc-link-lib=framework=Sparkle");
         println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
     }
 }

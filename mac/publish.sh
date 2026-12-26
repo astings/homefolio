@@ -27,7 +27,7 @@ done
 ./mac/feed.sh --verify "$work"
 ditto -x -k "$work/$archive" "$work/unpacked"
 app=$work/unpacked/Homefolio.app
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 xcrun stapler validate "$app"
 syspolicy_check distribution "$app"
 spctl --assess --type execute "$app"

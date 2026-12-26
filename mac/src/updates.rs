@@ -1,7 +1,7 @@
 use crate::Editor;
 use gpui::App;
 
-fn can_restart(cx: &App) -> bool {
+pub(super) fn can_restart(cx: &App) -> bool {
     let windows = cx.windows();
     !windows.is_empty()
         && !cx.has_active_drag()
@@ -26,6 +26,7 @@ pub(super) fn start(cx: &App) {
     thread_local! {
         static APP: std::cell::OnceCell<gpui::AsyncApp> = const { std::cell::OnceCell::new() };
     }
+    #[link(name = "Sparkle", kind = "framework")]
     unsafe extern "C" {
         fn homefolio_start_updates(can_restart: extern "C" fn() -> bool);
     }
