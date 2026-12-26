@@ -5,8 +5,11 @@ use plist::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+// Pages show after every icon is answered, or this long after the layout arrived.
+const LOADING: Duration = Duration::from_secs(8);
 
 #[derive(Default)]
 pub(super) struct Connection {
@@ -15,6 +18,8 @@ pub(super) struct Connection {
     busy: bool,
     // Dropping the previous task cancels delivery of late artwork and connection events.
     session: Option<Task<()>>,
+    // A new layout arrived at this time and this many of its icon requests are answered.
+    pub loading: Option<(Instant, usize, usize)>,
 }
 
 impl Connection {
@@ -58,13 +63,23 @@ impl Editor {
         if self.connection.busy {
             return;
         }
+        // A different layout replaces the draft and its history, so ask first.
+        if self.draft.has_history() && !self.confirm_read {
+            self.confirm_read = true;
+            cx.notify();
+            return;
+        }
+        self.confirm_read = false;
+        self.connection.loading = None;
+        let confirmed = self.draft.revision();
         self.revoke();
         self.connection.busy = true;
         self.connection.notice = "Reading over USB…";
         self.connection.session = Some(cx.spawn_in(window, async move |this, cx| {
-            if let Err(message) = read_and_watch(&this, cx).await {
+            if let Err(message) = read_and_watch(&this, confirmed, cx).await {
                 let _ = this.update(cx, |editor, cx| {
                     editor.connection.busy = false;
+                    editor.connection.loading = None;
                     editor.connection.notice = message;
                     cx.notify();
                 });
@@ -72,13 +87,43 @@ impl Editor {
         }));
         cx.notify();
     }
+
+    // Icons answered and requested while the loading indicator replaces the pages.
+    pub(super) fn loading(&self, cx: &gpui::App) -> Option<(usize, usize)> {
+        let (start, done, total) = self.connection.loading?;
+        let now = cx.background_executor().now();
+        (done < total && now.duration_since(start) < LOADING).then_some((done, total))
+    }
+
+    // What the confirmation says. Shown only when the draft has edits or undo history.
+    pub(super) fn read_warning(&self) -> String {
+        let (verb, again) = if self.connection.live() {
+            ("Recheck", "recheck")
+        } else {
+            ("Read", "read")
+        };
+        let lost = match self.draft.preview().len() {
+            0 => "The undo history of this draft will be replaced".into(),
+            1 => "1 unsaved change in this draft will be replaced".into(),
+            n => format!("{n} unsaved changes in this draft will be replaced"),
+        };
+        format!("{verb} the iPhone? {lost}. Press Return to {again}, Esc to keep editing.",)
+    }
 }
 
-fn replace_draft(draft: &Draft, source: &Value, same_phone: bool) -> Result<bool, &'static str> {
+// Whether a read replaces the draft. The same layout from the same phone keeps the draft and
+// its history. Anything else replaces it, but only if the draft is as it was when the read
+// was confirmed: edits made during the read are kept.
+fn replace_draft(
+    draft: &Draft,
+    source: &Value,
+    same_phone: bool,
+    confirmed: u64,
+) -> Result<bool, &'static str> {
     if same_phone && draft.snapshot().source() == source {
         Ok(false)
-    } else if !draft.preview().is_empty() {
-        Err("Different source. Draft kept. Discard edits before reading it again.")
+    } else if draft.revision() != confirmed && draft.has_history() {
+        Err("Draft edited during the read. Draft kept. Recheck to replace it.")
     } else {
         Ok(true)
     }
@@ -86,6 +131,7 @@ fn replace_draft(draft: &Draft, source: &Value, same_phone: bool) -> Result<bool
 
 async fn read_and_watch(
     this: &WeakEntity<Editor>,
+    confirmed: u64,
     cx: &mut AsyncWindowContext,
 ) -> Result<(), &'static str> {
     let executor = cx.background_executor().clone();
@@ -98,7 +144,7 @@ async fn read_and_watch(
                 .device
                 .as_ref()
                 .is_some_and(|(key, _)| *key == phone.key);
-            let snapshot = match replace_draft(&editor.draft, &source, same_phone)? {
+            let snapshot = match replace_draft(&editor.draft, &source, same_phone, confirmed)? {
                 true => Some(
                     Snapshot::parse_named(source, &phone.names)
                         .map_err(|_| "Unsupported layout. The current draft was kept.")?,
@@ -107,13 +153,19 @@ async fn read_and_watch(
             };
             // Set first: installing loads the wallpaper saved for this phone.
             editor.connection.device = Some((phone.key.clone(), phone.label.clone()));
+            let requests = snapshot.is_some();
             if let Some(snapshot) = snapshot {
                 editor.install(Draft::new(snapshot), window, cx);
             }
             editor.connection.busy = false;
             editor.connection.notice = "USB · Loading icons";
+            let pending = artwork(&editor.draft);
+            if requests {
+                let now = cx.background_executor().now();
+                editor.connection.loading = Some((now, 0, pending.len()));
+            }
             cx.notify();
-            Ok::<_, &'static str>(artwork(&editor.draft))
+            Ok::<_, &'static str>(pending)
         })
         .map_err(|_| "Window closed")??;
 
@@ -129,8 +181,8 @@ async fn read_and_watch(
     let wallpaper = wallpaper?;
     this.update(cx, |editor, cx| {
         match wallpaper {
-            Some(png) => editor.save_phone_wallpaper(png),
-            None => editor.status = "The iPhone did not provide its wallpaper".into(),
+            Some(png) => editor.save_phone_wallpaper(png, cx),
+            None => editor.status = "The iPhone did not provide its wallpaper colours".into(),
         }
         cx.notify();
     })
@@ -155,7 +207,15 @@ async fn read_and_watch(
                 Ok::<_, &'static str>((phone, updates))
             })
             .await?;
-        this.update(cx, |editor, cx| {
+        this.update_in(cx, |editor, window, cx| {
+            let shown = editor.loading(cx).is_some();
+            if let Some((_, done, _)) = &mut editor.connection.loading {
+                *done += updates.len();
+            }
+            // The pages appear: give the keyboard its page back.
+            if shown && editor.loading(cx).is_none() {
+                editor.jump(editor.active, window, cx);
+            }
             for (ids, image) in updates {
                 for id in ids {
                     if let Some(icon) = &image {
@@ -171,6 +231,7 @@ async fn read_and_watch(
     }
     this.update(cx, |editor, cx| {
         editor.connection.notice = "USB · Read only";
+        editor.connection.loading = None;
         cx.notify();
     })
     .map_err(|_| "Window closed")?;
@@ -269,25 +330,31 @@ mod tests {
     }
 
     #[test]
-    fn matching_reconnect_retains_edits_and_other_sources_cannot_replace_them() {
+    fn a_read_keeps_the_same_layout_and_replaces_another_only_as_confirmed() {
         let mut draft = sample();
         let source = draft.snapshot().source().clone();
+        let fresh = draft.revision();
+        // Nothing to lose: any layout replaces the draft.
+        assert_eq!(replace_draft(&draft, &source, false, fresh), Ok(true));
         let calls = draft.layout()[&List::Dock][0];
-        draft
-            .move_item(
-                calls,
-                Position {
-                    list: List::Dock,
-                    index: 1,
-                },
-            )
-            .unwrap();
-        assert_eq!(replace_draft(&draft, &source, true), Ok(false));
-        assert!(replace_draft(&draft, &source, false).is_err());
+        let dock = |index| Position {
+            list: List::Dock,
+            index,
+        };
+        draft.move_item(calls, dock(1)).unwrap();
+        let confirmed = draft.revision();
+        // The same layout from the same phone keeps the draft and its history.
+        assert_eq!(replace_draft(&draft, &source, true, fresh), Ok(false));
+        // Another layout or phone replaces the edits the owner confirmed losing.
         let changed = draft.materialize();
-        assert!(replace_draft(&draft, &changed, true).is_err());
+        assert_eq!(replace_draft(&draft, &changed, true, confirmed), Ok(true));
+        assert_eq!(replace_draft(&draft, &source, false, confirmed), Ok(true));
+        // An edit made during the read was not confirmed, so the draft stays.
+        draft.move_item(calls, dock(0)).unwrap();
+        assert!(replace_draft(&draft, &changed, true, confirmed).is_err());
+        // Undone edits still leave a redo history to protect.
         assert!(draft.undo());
-        assert_eq!(replace_draft(&draft, &changed, true), Ok(true));
+        assert!(replace_draft(&draft, &changed, true, fresh).is_err());
     }
 
     #[test]

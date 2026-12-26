@@ -154,6 +154,8 @@ struct Editor {
     review_scroll: gpui::ScrollHandle,
     review_focus: FocusHandle,
     confirm_reset: bool,
+    // Reading the iPhone could replace edits or undo history. Return reads, Esc keeps editing.
+    confirm_read: bool,
     profiles: Option<profiles::Profiles>,
     organizer: Option<organizer_panel::Organizer>,
     sharing: bool,
@@ -202,6 +204,7 @@ impl Editor {
             review_scroll: gpui::ScrollHandle::new(),
             review_focus: cx.focus_handle().tab_stop(true),
             confirm_reset: false,
+            confirm_read: false,
             profiles: None,
             organizer: None,
             sharing: false,
@@ -226,7 +229,7 @@ impl Editor {
         self.revoke();
         self.clear(window, cx);
         self.focus.clear();
-        self.load_wallpaper();
+        self.load_wallpaper(cx);
         self.sync_slots(cx);
         // A new layout appears in place.
         self.slides.clear();
@@ -255,6 +258,7 @@ impl Editor {
         self.organizer = None;
         self.sharing = false;
         self.confirm_reset = false;
+        self.confirm_read = false;
         self.status.clear();
         cx.notify();
     }
@@ -518,6 +522,7 @@ impl Editor {
     ) {
         self.query = None;
         self.confirm_reset = false;
+        self.confirm_read = false;
         self.go(pos, window, cx);
         if let Some(id) = self.item(pos) {
             if add {
@@ -762,8 +767,12 @@ impl Editor {
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if cx.has_active_drag() {
             self.clear(window, cx);
-        } else if self.query.take().is_some() || self.confirm_reset {
+        } else if self.loading(cx).is_some() {
+            self.connection.loading = None;
+            self.jump(self.active, window, cx);
+        } else if self.query.take().is_some() || self.confirm_reset || self.confirm_read {
             self.confirm_reset = false;
+            self.confirm_read = false;
         } else if self.review {
             self.review(window, cx);
         } else if !self.selected.is_empty() {
@@ -802,6 +811,15 @@ impl Editor {
         }
         if self.sharing {
             self.sharing_key(event, window, cx);
+            return;
+        }
+        if self.confirm_read && !matches!(k, "enter" | "escape") {
+            self.confirm_read = false;
+            cx.notify();
+        }
+        if self.confirm_read && k == "enter" {
+            self.read_usb(window, cx);
+            window.prevent_default();
             return;
         }
         if cx.has_active_drag() && matches!(k, "space" | "enter") {

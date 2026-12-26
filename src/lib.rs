@@ -492,6 +492,11 @@ impl Draft {
         Ok(())
     }
 
+    /// Something to undo or redo. Replacing the draft would lose it.
+    pub fn has_history(&self) -> bool {
+        !self.undo.is_empty() || !self.redo.is_empty()
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(previous) = self.undo.pop() else {
             return false;

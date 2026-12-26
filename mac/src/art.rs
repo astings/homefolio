@@ -1,4 +1,4 @@
-use gpui::{Image, ImageFormat};
+use gpui::{Image, ImageFormat, SvgRenderer};
 use std::sync::Arc;
 
 // A picture chosen by the user, recognized by its leading bytes instead of its file name.
@@ -7,6 +7,7 @@ pub fn photo(bytes: Vec<u8>) -> Option<Arc<Image>> {
         [0x89, b'P', b'N', b'G', ..] => ImageFormat::Png,
         [0xff, 0xd8, 0xff, ..] => ImageFormat::Jpeg,
         [b'G', b'I', b'F', b'8', ..] => ImageFormat::Gif,
+        [b'B', b'M', ..] => ImageFormat::Bmp,
         [
             b'R',
             b'I',
@@ -25,6 +26,109 @@ pub fn photo(bytes: Vec<u8>) -> Option<Arc<Image>> {
         _ => return None,
     };
     Some(Arc::new(Image::from_bytes(format, bytes)))
+}
+
+// Only the colours and light of a picture: no shape or text survives. The phone's wallpaper
+// preview has its icons and labels drawn in.
+// ponytail: decodes and blurs on the main thread at each load; cache the result if a large preview stalls the window.
+pub fn backdrop(picture: &Image, renderer: SvgRenderer) -> Option<Arc<Image>> {
+    let data = picture.to_image_data(renderer).ok()?;
+    let size = data.size(0);
+    let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+    let (pixels, width, height) = soften(data.as_bytes(0)?, width, height)?;
+    Some(Arc::new(Image::from_bytes(
+        ImageFormat::Bmp,
+        bmp(&pixels, width, height),
+    )))
+}
+
+const SMALL: usize = 14;
+const SCALE: usize = 24;
+
+// Shrink 4-byte pixels to SMALL columns by averaging, blur that, then stretch it SCALE
+// times with bilinear interpolation.
+pub fn soften(pixels: &[u8], width: usize, height: usize) -> Option<(Vec<u8>, usize, usize)> {
+    if width == 0 || height == 0 || pixels.len() < width * height * 4 {
+        return None;
+    }
+    let (w, h) = (SMALL, (height * SMALL / width).clamp(1, 64));
+    let mut small = vec![0f32; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let (x0, x1) = (x * width / w, ((x + 1) * width / w).max(x * width / w + 1));
+            let (y0, y1) = (
+                y * height / h,
+                ((y + 1) * height / h).max(y * height / h + 1),
+            );
+            let count = ((x1 - x0) * (y1 - y0)) as f32;
+            for c in 0..4 {
+                let sum: f32 = (y0..y1)
+                    .flat_map(|sy| (x0..x1).map(move |sx| (sy * width + sx) * 4 + c))
+                    .map(|i| f32::from(pixels[i]))
+                    .sum();
+                small[(y * w + x) * 4 + c] = sum / count;
+            }
+        }
+    }
+    let at = |image: &[f32], x: isize, y: isize, c: usize| {
+        let (x, y) = (x.clamp(0, w as isize - 1), y.clamp(0, h as isize - 1));
+        image[(y as usize * w + x as usize) * 4 + c]
+    };
+    // Two box passes, so rows of icons leave no bands.
+    let blur = |image: &[f32]| -> Vec<f32> {
+        (0..w * h * 4)
+            .map(|i| {
+                let (x, y, c) = ((i / 4 % w) as isize, (i / 4 / w) as isize, i % 4);
+                let near = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)));
+                near.map(|(dx, dy)| at(image, x + dx, y + dy, c))
+                    .sum::<f32>()
+                    / 9.
+            })
+            .collect()
+    };
+    let blurred = blur(&blur(&small));
+    let (big_w, big_h) = (w * SCALE, h * SCALE);
+    let mut out = vec![0u8; big_w * big_h * 4];
+    for y in 0..big_h {
+        let fy = (y as f32 + 0.5) / SCALE as f32 - 0.5;
+        let (y0, ty) = (fy.floor() as isize, fy - fy.floor());
+        for x in 0..big_w {
+            let fx = (x as f32 + 0.5) / SCALE as f32 - 0.5;
+            let (x0, tx) = (fx.floor() as isize, fx - fx.floor());
+            for c in 0..4 {
+                let top = at(&blurred, x0, y0, c) * (1. - tx) + at(&blurred, x0 + 1, y0, c) * tx;
+                let low =
+                    at(&blurred, x0, y0 + 1, c) * (1. - tx) + at(&blurred, x0 + 1, y0 + 1, c) * tx;
+                out[(y * big_w + x) * 4 + c] = (top * (1. - ty) + low * ty).round() as u8;
+            }
+        }
+    }
+    Some((out, big_w, big_h))
+}
+
+// An uncompressed 24-bit BMP of BGRA pixels, alpha dropped. GPUI decodes BMP without another crate.
+pub fn bmp(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let row = (width * 3).div_ceil(4) * 4;
+    let size = 54 + row * height;
+    let mut out = Vec::with_capacity(size);
+    let u32le = |n: usize| (n as u32).to_le_bytes();
+    out.extend(b"BM");
+    out.extend(u32le(size));
+    out.extend([0; 4]);
+    out.extend(u32le(54));
+    out.extend(u32le(40));
+    out.extend(u32le(width));
+    out.extend(u32le(height));
+    out.extend([1, 0, 24, 0]);
+    out.extend([0; 24]);
+    // Bottom row first.
+    for y in (0..height).rev() {
+        for x in 0..width {
+            out.extend(&pixels[(y * width + x) * 4..][..3]);
+        }
+        out.resize(out.len() + row - width * 3, 0);
+    }
+    out
 }
 
 pub fn svg(source: &str) -> Arc<Image> {

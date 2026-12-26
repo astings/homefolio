@@ -342,6 +342,9 @@ impl Editor {
         if self.confirm_reset {
             return "Discard every edit and clear undo history? Press Esc to keep editing.".into();
         }
+        if self.confirm_read {
+            return self.read_warning();
+        }
         if let Some(query) = &self.query {
             if query.is_empty() {
                 return "Type an app or folder name · ↑ ↓ cycle matches · Return to focus".into();
@@ -1171,24 +1174,25 @@ impl Editor {
             .when(show_label, |tool| tool.child(label))
     }
 
-    pub(super) fn load_wallpaper(&mut self) {
-        // The picture chosen on the Mac wins over the one the phone provided.
+    pub(super) fn load_wallpaper(&mut self, cx: &App) {
+        // The picture chosen on the Mac wins, shown sharp. The phone's preview has its icons
+        // drawn in, so only its colours show.
         let dir = self.data_dir();
-        self.wallpaper = ["wallpaper", "phone-wallpaper"]
-            .into_iter()
-            .find_map(|name| art::photo(std::fs::read(dir.join(name)).ok()?))
+        let read = |name| art::photo(std::fs::read(dir.join(name)).ok()?);
+        self.wallpaper = read("wallpaper")
+            .or_else(|| art::backdrop(&*read("phone-wallpaper")?, cx.svg_renderer()))
             .unwrap_or_else(|| art::svg(include_str!("coast.svg")));
     }
 
     // Keep the phone's preview for later reads. It shows unless a Mac picture was chosen.
-    pub(super) fn save_phone_wallpaper(&mut self, bytes: Vec<u8>) {
+    pub(super) fn save_phone_wallpaper(&mut self, bytes: Vec<u8>, cx: &App) {
         let dir = self.data_dir();
         let _ = std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&dir)
             .and_then(|()| std::fs::write(dir.join("phone-wallpaper"), bytes));
-        self.load_wallpaper();
+        self.load_wallpaper(cx);
     }
 
     // The picture stays on this Mac, in the selected phone's private folder. It is never sent to the phone.
@@ -1470,10 +1474,11 @@ impl Editor {
                 if self.data_dir().join("phone-wallpaper").is_file() {
                     entries.push((
                         "popup-phone-wallpaper",
-                        "Use iPhone wallpaper".into(),
+                        "Use iPhone colours".into(),
                         Box::new(|this, _, cx| {
                             let _ = std::fs::remove_file(this.data_dir().join("wallpaper"));
-                            this.load_wallpaper();
+                            this.load_wallpaper(cx);
+                            this.status = "Showing the iPhone wallpaper's colours".into();
                             cx.notify();
                         }),
                     ));
@@ -2099,7 +2104,58 @@ impl Render for Editor {
                 }),
             )
             .child(self.toolbar(&changes, t, width, cx));
-        {
+        if let Some((done, total)) = self.loading(cx) {
+            // One indicator while a new layout's icons arrive, instead of pages filling in.
+            // The focused tile is not drawn. Keep keys such as Esc reaching the editor.
+            if !self.review_focus.contains_focused(window, cx) {
+                window.focus(&self.review_focus, cx);
+            }
+            app = app.child(
+                div()
+                    .id("loading")
+                    .debug_selector(|| "loading".into())
+                    .role(Role::Status)
+                    .aria_label(format!("Reading iPhone, {done} of {total} icons"))
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .size(px(12.))
+                            .rounded_full()
+                            .bg(rgb(ACCENT))
+                            .with_animation(
+                                "reading",
+                                gpui::Animation::new(std::time::Duration::from_millis(900))
+                                    .repeat()
+                                    .with_easing(gpui::pulsating_between(0.25, 1.)),
+                                |dot, t| dot.opacity(t),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Reading iPhone…"),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(t.muted))
+                            .child(format!("{done} of {total} icons")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(t.muted))
+                            .child("Esc shows the pages now"),
+                    ),
+            );
+        } else {
             // Pages, not folder pages, end with a tile that adds one.
             let adds = matches!(self.active, List::Page(_));
             let fits = (lists.len() + usize::from(adds)) as f32 * self.span - gap + 80. <= room;

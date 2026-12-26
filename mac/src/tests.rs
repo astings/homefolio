@@ -124,6 +124,48 @@ fn vertical_arrows_follow_the_column_beside_a_widget() {
     editor.read_with(cx, |e, _| assert_eq!(e.name(e.selected[1]), "Maps"));
 }
 
+// An invented picture: black on the left half, white on the right, as a BMP.
+fn sharp_edge() -> Vec<u8> {
+    let (width, height) = (120, 240);
+    let pixels: Vec<u8> = (0..width * height)
+        .flat_map(|i| {
+            let v = if i % width < width / 2 { 0 } else { 255 };
+            [v, v, v, 255]
+        })
+        .collect();
+    art::bmp(&pixels, width, height)
+}
+
+#[test]
+fn the_phone_wallpaper_shows_blurred_so_no_edge_survives() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    editor.update(cx, |e, cx| {
+        e.save_phone_wallpaper(sharp_edge(), cx);
+        let shown = e.wallpaper.to_image_data(cx.svg_renderer()).unwrap();
+        let size = shown.size(0);
+        let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+        assert!(width >= 200, "stretched back up: {width}");
+        let pixels = shown.as_bytes(0).unwrap();
+        let value = |x: usize, y: usize| i32::from(pixels[(y * width + x) * 4]);
+        let mut steepest = 0;
+        for y in 0..height {
+            for x in 1..width {
+                steepest = steepest.max((value(x, y) - value(x - 1, y)).abs());
+            }
+        }
+        assert!(steepest <= 16, "neighbouring pixels differ by {steepest}");
+        // Both sides still show: the colours survive.
+        assert!(value(0, height / 2) < 40 && value(width - 1, height / 2) > 215);
+        // A picture chosen on the Mac stays sharp.
+        let dir = e.data_dir();
+        std::fs::write(dir.join("wallpaper"), sharp_edge()).unwrap();
+        e.load_wallpaper(cx);
+        let mac = e.wallpaper.to_image_data(cx.svg_renderer()).unwrap();
+        assert_eq!(mac.size(0).width.0, 120);
+    });
+}
+
 #[test]
 fn wallpaper_is_checked_by_content_saved_per_phone_and_zoom_stays_in_range() {
     let mut app = TestAppContext::single();
@@ -140,7 +182,7 @@ fn wallpaper_is_checked_by_content_saved_per_phone_and_zoom_stays_in_range() {
         assert_eq!(e.status, "Wallpaper updated on this Mac");
         let chosen = e.wallpaper.id();
         assert_ne!(chosen, bundled);
-        e.load_wallpaper();
+        e.load_wallpaper(cx);
         assert_eq!(e.wallpaper.id(), chosen);
         e.set_zoom(9., cx);
         assert_eq!(e.zoom, 1.);
@@ -150,7 +192,7 @@ fn wallpaper_is_checked_by_content_saved_per_phone_and_zoom_stays_in_range() {
 }
 
 #[test]
-fn the_mac_picture_beats_the_phones_until_use_iphone_wallpaper_removes_it() {
+fn the_mac_picture_beats_the_phones_until_use_iphone_colours_removes_it() {
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
     editor.update_in(cx, |e, window, cx| {
@@ -163,7 +205,7 @@ fn the_mac_picture_beats_the_phones_until_use_iphone_wallpaper_removes_it() {
         let bundled = e.wallpaper.id();
         assert_eq!(ids(e), ["popup-choose-wallpaper"]);
         // A phone read saves its preview. With no Mac picture it shows.
-        e.save_phone_wallpaper(b"\x89PNG\r\n\x1a\nphone".to_vec());
+        e.save_phone_wallpaper(sharp_edge(), cx);
         let phone = e.wallpaper.id();
         assert_ne!(phone, bundled);
         assert_eq!(ids(e), ["popup-choose-wallpaper", "popup-phone-wallpaper"]);
@@ -171,12 +213,12 @@ fn the_mac_picture_beats_the_phones_until_use_iphone_wallpaper_removes_it() {
         assert!(dir.join("phone-wallpaper").is_file() && !dir.join("wallpaper").exists());
         // A picture chosen on the Mac wins and survives a later read.
         std::fs::write(dir.join("wallpaper"), b"\x89PNG\r\n\x1a\nmac").unwrap();
-        e.load_wallpaper();
+        e.load_wallpaper(cx);
         let mac = e.wallpaper.id();
         assert!(mac != phone && mac != bundled);
-        e.save_phone_wallpaper(b"\x89PNG\r\n\x1a\nphone".to_vec());
+        e.save_phone_wallpaper(sharp_edge(), cx);
         assert_eq!(e.wallpaper.id(), mac);
-        // Use iPhone wallpaper deletes only the Mac picture.
+        // Use iPhone colours deletes only the Mac picture.
         let entries = e.popup_entries(board::Popup::Wallpaper);
         (entries
             .iter()
@@ -837,9 +879,7 @@ fn the_wallpaper_control_opens_the_picker_when_it_has_one_choice() {
     cx.simulate_click(control, Default::default());
     assert!(cx.did_prompt_for_paths());
     assert!(editor.read_with(cx, |e, _| e.popup.is_none()));
-    editor.update(cx, |e, _| {
-        e.save_phone_wallpaper(b"\x89PNG\r\n\x1a\nphone".to_vec())
-    });
+    editor.update(cx, |e, cx| e.save_phone_wallpaper(sharp_edge(), cx));
     draw(cx);
     cx.simulate_click(control, Default::default());
     assert!(editor.read_with(cx, |e, _| e.popup.is_some()));
@@ -1008,4 +1048,82 @@ fn the_caption_button_opens_the_page_menu_and_command_delete_deletes_the_page() 
     });
     cx.simulate_keystrokes("cmd-z");
     editor.read_with(cx, |e, _| assert_eq!(e.draft.page_count(), count));
+}
+
+#[test]
+fn reading_the_iphone_over_edits_asks_first_and_esc_keeps_editing() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    cx.simulate_keystrokes("d space right enter");
+    editor.read_with(cx, |e, _| assert_eq!(e.draft.preview().len(), 2));
+    // No USB read starts: the draft has edits, so the prompt shows instead.
+    cx.simulate_keystrokes("cmd-r");
+    let status = editor.update(cx, |e, cx| {
+        assert!(e.confirm_read && !e.connection.busy());
+        e.feedback(&mut board::Board::default(), cx.has_active_drag())
+    });
+    assert_eq!(
+        status,
+        "Read the iPhone? 2 unsaved changes in this draft will be replaced. \
+         Press Return to read, Esc to keep editing."
+    );
+    cx.simulate_keystrokes("escape");
+    editor.read_with(cx, |e, _| {
+        assert!(!e.confirm_read && !e.connection.busy());
+        assert_eq!(e.draft.preview().len(), 2);
+    });
+    // Undone edits leave history, which a read would also replace.
+    cx.simulate_keystrokes("cmd-z cmd-z cmd-r");
+    let status = editor.update(cx, |e, cx| {
+        assert!(e.confirm_read && !e.connection.busy());
+        e.feedback(&mut board::Board::default(), cx.has_active_drag())
+    });
+    assert!(status.contains("The undo history of this draft will be replaced"));
+    // Any other key also keeps editing.
+    cx.simulate_keystrokes("right");
+    editor.read_with(cx, |e, _| assert!(!e.confirm_read && !e.connection.busy()));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_read_shows_one_loading_indicator_until_icons_arrive_or_eight_seconds_pass() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    assert!(cx.debug_bounds("Page(0)-0").is_some());
+    assert!(cx.debug_bounds("loading").is_none());
+    // A fake read: a new layout arrived and none of its 7 icon requests are answered yet.
+    let start = |cx: &mut VisualTestContext| {
+        editor.update(cx, |e, cx| {
+            let now = cx.background_executor().now();
+            e.connection.loading = Some((now, 0, 7));
+            cx.notify();
+        });
+        draw(cx);
+    };
+    start(cx);
+    assert!(cx.debug_bounds("loading").is_some());
+    assert!(cx.debug_bounds("Page(0)-0").is_none());
+    assert!(cx.debug_bounds("read").is_some(), "the toolbar stays");
+    editor.update(cx, |e, cx| {
+        e.connection.loading.as_mut().unwrap().1 = 7;
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("loading").is_none());
+    assert!(cx.debug_bounds("Page(0)-0").is_some());
+    // Late icons do not hold the pages back past the cap.
+    start(cx);
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_secs(8));
+    editor.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    assert!(cx.debug_bounds("Page(0)-0").is_some());
+    // Esc shows the pages at once.
+    start(cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("Page(0)-0").is_some());
 }
