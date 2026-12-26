@@ -4,15 +4,15 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [S09](#2026-12-26--s09) · private rehearsal prepared. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09](RELEASE.md#one-time-setup) · confirm team access and a protected private copy before the first signed run. Test the download on a clean Mac. |
+| Last completed | [UI1](#2026-12-26--ui1-phase-3-menus-sheets-search-field-and-motion) · canvas redesign, shelf, App Library, menus and sheets merged into main. Simulated only. [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
+| Partial | [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · check the [hosted run](https://github.com/astings/homefolio/actions/runs/51989910987) before any retry, then test the verified draft download on a clean Apple silicon Mac running macOS 26. |
 | Active owner | Unclaimed |
-| Open input | Owner chose public source and private candidates. No private copy or credentials configured. No device write or restore authorization. |
+| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the private setup check with the owner. Leave signing disabled in the public repo. Confirm the protected environment before dispatching. Check the installed download, authorized USB read, separate sample and Work example. Record the evidence before checking off S09.
+> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the last unchecked draft release step. Preserve both local ZIPs and checksums. Leave the release unpublished. Verify the installed download, authorized USB read, separate sample and Work example before checking off S09.
 
 ## How to hand off
 
@@ -219,6 +219,48 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 
 **For S09** — The [S08 installation checks](#2026-12-25--s08-sample-access) remain open. The owner requested preparation only for the private copy. Confirm the Apple team and account role, arrange the protected environment with the owner, then follow the [download checklist](RELEASE.md#check-the-downloaded-candidate). S10 still needs a verified signed candidate.
 
+### 2026-12-26 — S09 local signing
+
+**Codex · partial · main** — Following [S09](#2026-12-26--s09), the owner authorized creation of a private staging copy at `39c3238`. Its Mac CI passed. The `macos-rehearsal` environment allows only the main branch. GitHub returned 403 when enabling branch protection. Confirmed main remained unprotected, disabled signing in the private copy and confirmed public signing stayed disabled. No secrets uploaded. The owner chose [local signing and notarization](RELEASE.md#sign-and-notarize-on-this-mac) and deferred private CI.
+
+**Local checks** — Ran `MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --locked --offline --release -p homefolio-mac`, `./mac/package.sh --candidate 1.1`, `./mac/sign.sh --local`, `codesign --verify --strict target/candidate/Homefolio.app` and `./mac/check-mcp.sh target/candidate/Homefolio.app`. The owner approved the Keychain prompt. Verified Developer ID Application, timestamp, hardened runtime and both MCP tools. The signed executable was built from `39c3238`. No exported certificate or password was needed.
+
+**Simulation** — The Terminal script uses Apple's native Keychain prompt and requires confirmation before submission. An Expect harness with invented responses checked the new profile and existing profile paths, cancellation, acceptance and checksum. The CI simulation also covered missing credentials, a mismatched team, rejection, warning, duplicate submission and policy failure. Bash syntax, workflow assertions, relative links and Git whitespace checks passed.
+
+**For S09** — The [Terminal helper](../mac/notarize.command) was opened for the owner. The signed app passed its local checks. Apple acceptance and staging remain unverified. Check for an existing submission before running the helper. Keep private CI disabled until branch protection is available. The [clean Mac check](RELEASE.md#check-the-downloaded-candidate) and authorized phone read are still outstanding.
+
+### 2026-12-26 — S09 local notarization
+
+**Codex · partial · main** — The owner completed the [local signing follow-up](#2026-12-26--s09-local-signing). Apple's result and log both reported **Accepted** with zero issues. The submission ID and submitted archive digest matched the log. The private output in `dist/` contains `Homefolio-0.1.0-1.1-arm64.zip`, `SHA256SUMS` and `NOTES.md` for `39c3238`. No new submission or publication.
+
+**Checks** — On the development Mac running macOS 27.2.1, ran `shasum -a 256 -c SHA256SUMS` in `dist/` and extracted the final ZIP into a fresh temporary directory with `ditto -x -k`. Verified arm64, macOS 26.0 minimum, bundle ID, version, executable match, Developer ID Application signature, timestamp and hardened runtime. On that copy, `codesign --verify --strict`, `xcrun stapler validate`, `syspolicy_check distribution`, `spctl --assess --type execute --verbose=4` and `./mac/check-mcp.sh` all passed. Gatekeeper reported Notarized Developer ID. The server returned the expected version and both tools. No phone access.
+
+**For S09** — Keep the existing ZIP intact and follow the [clean Mac checklist](RELEASE.md#check-the-downloaded-candidate) using a private download. Installed USB and MCP verification and a protected private CI rehearsal remain open.
+
+### 2026-12-26 — S09 private CI
+
+**Codex · partial · main** — The owner opened the [build 1.1 ZIP](#2026-12-26--s09-local-notarization) and confirmed the app worked. The clean Mac, installed MCP and authorized USB checks are still open. GitHub returned 403 for private branch protection. The private repo has one writer, its owner. Public signing remains disabled.
+
+**Build** — At `b9240e1`, [manual CI](../.github/workflows/ci.yml) on private main runs workspace checks, builds the release executable and tests the packaged MCP server without Apple credentials. The [local helper](../mac/finish-ci.sh) checks the source commit and artifact digest before signing in an isolated checkout. The first local build number `1.1` is reserved.
+
+**Simulation** — With a temporary Git repository, synthetic artifact and stubbed GitHub CLI, a wrong source, branch, trigger, workflow, commit, run result or digest stopped the helper. A valid run reached the simulated Apple step once. Repeating the same attempt stopped before signing. Bash syntax, workflow assertions, relative links and Git whitespace checks passed.
+
+**Real run** — Private run `51988096491` passed formatting, Clippy, workspace tests, development and release packaging and MCP. Verified the artifact's SHA-256, arm64 architecture and minimum macOS 26.0. Ran `./mac/finish-ci.sh 51988096491` on the Mac. Apple accepted build **4.1** with zero issues. The submission ID and submitted archive digest matched the log. The local Keychain held the credentials throughout. No signed ZIP was uploaded to GitHub.
+
+**Verification** — Independently extracted the final ZIP with `ditto -x -k` and checked the executable against the signed app, version, bundle ID, Developer ID signature, hardened runtime and timestamp. Ran `codesign --verify --strict`, `xcrun stapler validate`, `syspolicy_check distribution`, `spctl --assess --type execute --verbose=4` and `./mac/check-mcp.sh`. All passed on the development Mac. Preserved the ZIP, notes and checksum outside Cargo's target directory in `dist/ci-51988096491-1/`. Ran `shasum -a 256 -c SHA256SUMS` there and in the original `dist/`. Both passed.
+
+**For S09** — Use the [download checklist](RELEASE.md#check-the-downloaded-candidate) with build 4.1. No phone was accessed. The [private CI and Keychain path](RELEASE.md#optional-private-build-with-local-signing) is verified. Hosted signing remained disabled in both repositories during this run. No signing secrets were uploaded.
+
+### 2026-12-26 — S09 GitHub draft release
+
+**Codex · partial · main** — The owner chose one public repository with manual signing and an unpublished draft. This supersedes the earlier requirement to keep public signing disabled. Private staging remains unchanged. The owner is the only writer. Configured the `macos-signing` environment for the main branch only and enabled [Mac draft release](../.github/workflows/rehearsal.yml) at `fb0e01d`. See the [operator guide](RELEASE.md).
+
+**Simulation** — The [Terminal helper](../mac/setup-signing.command) was exercised with a synthetic certificate, hidden inputs and a stub GitHub CLI. Checked cancellation, all five secret destinations and rejection of missing branch restrictions. The system Bash continued past a failed standalone conditional under `set -e`, so signing guards now exit explicitly. Tested the [draft helper](../mac/draft.sh) with fake release responses. A different actor, ref, event, repository, commit, damaged download or published release stopped the affected operation. The simulated success removed the temporary file and verified all three final assets.
+
+**Hosted checks** — Confirmed the five expected secret names in the main-only environment and zero repository secrets. Dispatched [run 51989910987](https://github.com/astings/homefolio/actions/runs/51989910987) against `fb0e01d`. Both this build and ordinary CI were queued for Mac runners at handoff. Bash syntax, workflow assertions, missing-credential failure, Markdown links and Git whitespace checks passed.
+
+**For S09** — Main is available for UI1. Monitor the existing run at its original commit. Verify the three downloaded draft assets and anonymous access restrictions before the clean Mac checks. Keep the draft unpublished. No device access.
+
 ### 2026-12-26 — UI1 Phase 1 canvas
 
 **Claude · committed as `4891954` · `ui/phase1-canvas` in `.claude/worktrees/ui-phase1`** — The owner asked for a design review, chose the continuous strip from three [prototypes](https://claude.ai/artifact/FpxaMKHNApg7BvwnpxCWQG) and asked for a zoom slider, the dock in every page and bare screens. The [board](../mac/src/board.rs) now draws every page as an iPhone-shaped screen in one horizontally scrolling strip, with page dots and zoom in a footer, a single toolbar in the title bar, shared colour tokens and a floating status message. The status bar, second navigation bar and page-group paging are gone. **Discard all…** moved into the review. A [local wallpaper](../README.md#try-the-mac-prototype) can be chosen or dropped. No model, USB, MCP or packaging change.
@@ -247,4 +289,4 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 
 **Limits** — Icons slide after an edit lands. They do not yet make room while a drag hovers. The search field is key-driven with the caret fixed at the end and no input method editor. An edit made during a slide starts the next slide from the resting cell. The menu bar has no Hide, Services or Window menu. Menu items are not disabled when a command cannot run.
 
-**For S09** — The packaged app now has a menu bar. Recheck Quit, Close Window and the shortcuts in the signed bundle. The owner asked for a merge into main after Phase 3, and main was merged into this branch first.
+**For S09** — The packaged app now has a menu bar. Recheck Quit, Close Window and the shortcuts in the signed bundle. The owner asked for a merge into main after Phase 3. Codex handed over main, and main was merged into this branch before the fast-forward. The packaged build, signing and the draft release were not rerun with the UI1 changes.

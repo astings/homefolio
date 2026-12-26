@@ -21,7 +21,7 @@ if [[ -e dist || -e $work ]]; then
 fi
 
 if [[ $# == 1 && $1 == --ci ]]; then
-    [[ $team == "${APPLE_TEAM_ID:?}" ]]
+    [[ $team == "${APPLE_TEAM_ID:?}" ]] || exit 1
     auth=(--apple-id "${APPLE_ID:?}" --password "${APPLE_PASSWORD:?}" --team-id "$team")
 elif [[ $# == 1 && $1 == --keychain ]]; then
     auth=(--keychain-profile Homefolio)
@@ -49,12 +49,12 @@ mkdir -m 700 "$work"
 ditto -c -k --keepParent "$app" "$work/submit.zip"
 xcrun notarytool submit "$work/submit.zip" "${auth[@]}" --output-format json > "$work/submission.json"
 id=$(plutil -extract id raw "$work/submission.json")
-echo "Notary submission $id"
+echo "Notary submission recorded"
 xcrun notarytool wait "$id" "${auth[@]}" --timeout 45m --output-format json > "$work/result.json"
-xcrun notarytool log "$id" "${auth[@]}" "$work/log.json"
+xcrun notarytool log "$id" "${auth[@]}" "$work/log.json" >/dev/null
 if [[ $(plutil -extract status raw "$work/result.json") != Accepted ]] ||
     ! jq -e '.status == "Accepted" and (.issues | length == 0)' "$work/log.json" >/dev/null; then
-    echo "Review the Apple notary log for $id before proceeding" >&2
+    echo "Review the Apple notary log before proceeding" >&2
     exit 1
 fi
 xcrun stapler staple "$app"
