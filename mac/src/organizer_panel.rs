@@ -27,6 +27,8 @@ pub(super) struct Organizer {
     area: Area,
     choices: Option<Dictionary>,
     destinations: BTreeMap<String, List>,
+    // Category groups go to new folders instead of the chosen pages.
+    new_folders: bool,
     editing: Option<(PlacementId, String)>,
     message: String,
     colors: BTreeMap<PlacementId, u32>,
@@ -92,6 +94,7 @@ impl Editor {
             },
             choices: load_choices(&self.data_dir().join("categories.plist")),
             destinations: BTreeMap::new(),
+            new_folders: false,
             editing: None,
             message: String::new(),
             colors: BTreeMap::new(),
@@ -283,6 +286,34 @@ impl Editor {
         cx.notify();
     }
 
+    fn set_new_folders(&mut self, on: bool, cx: &mut Context<Self>) {
+        let panel = self.organizer.as_mut().unwrap();
+        panel.new_folders = on;
+        panel.message.clear();
+        cx.notify();
+    }
+
+    /// Groups for `Draft::create_folders`, checked on a copy of the draft.
+    fn new_folders(&self) -> Result<Vec<(Vec<PlacementId>, String)>, String> {
+        if self.organizer.as_ref().unwrap().choices.is_none() {
+            return Err("Cannot read saved categories. Your file was kept.".into());
+        }
+        let scope = self.scope();
+        let categories = organize::candidates(&self.draft, scope)
+            .into_iter()
+            .map(|id| (id, self.category(id).0))
+            .filter(|(_, category)| !category.is_empty())
+            .collect();
+        let groups = organize::folder_groups(&self.draft, scope, &categories);
+        if groups.is_empty() {
+            return Err("No category has two apps here. Nothing to group.".into());
+        }
+        // ponytail: clones the whole draft on every render; keep the result if drafts get large.
+        let mut copy = self.draft.clone();
+        copy.create_folders(&groups).map_err(|e| self.explain(e))?;
+        Ok(groups)
+    }
+
     fn organized(&self) -> Result<Layout, String> {
         let panel = self.organizer.as_ref().unwrap();
         let scope = self.scope();
@@ -324,6 +355,25 @@ impl Editor {
 
     fn commit_organization(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.organizer.as_ref().unwrap().editing.is_some() {
+            return;
+        }
+        let panel = self.organizer.as_ref().unwrap();
+        if panel.mode == Mode::Category && panel.new_folders {
+            let Ok(groups) = self.new_folders() else {
+                return;
+            };
+            if let Err(error) = self.draft.create_folders(&groups) {
+                self.organizer.as_mut().unwrap().message = self.explain(error);
+                cx.notify();
+                return;
+            }
+            self.clear(w, cx);
+            self.sync_slots(cx);
+            self.jump(self.active, w, cx);
+            self.status = match groups.len() {
+                1 => "1 new folder · ⌘I to review · ⌘Z to undo".into(),
+                n => format!("{n} new folders · ⌘I to review · ⌘Z to undo"),
+            };
             return;
         }
         let Ok(next) = self.organized() else { return };
@@ -383,11 +433,27 @@ impl Editor {
             );
         }
 
-        let preview = self.organized().and_then(|next| {
-            self.draft
-                .preview_layout(&next)
-                .map_err(|e| self.explain(e))
-        });
+        let new_folders = category_mode && panel.new_folders;
+        let groups = if new_folders {
+            self.new_folders()
+        } else {
+            Ok(Vec::new())
+        };
+        // Apps that would go into a new folder, by its name.
+        let folder_of: BTreeMap<_, _> = groups
+            .iter()
+            .flatten()
+            .flat_map(|(ids, name)| ids.iter().map(move |&id| (id, name.as_str())))
+            .collect();
+        let preview = if new_folders {
+            groups.clone().map(|_| Vec::new())
+        } else {
+            self.organized().and_then(|next| {
+                self.draft
+                    .preview_layout(&next)
+                    .map_err(|e| self.explain(e))
+            })
+        };
         let changes: BTreeMap<_, _> = preview
             .as_deref()
             .unwrap_or_default()
@@ -412,6 +478,18 @@ impl Editor {
                 )
             }
             Mode::Category => {
+                let mut choice = row().w_full().h(px(42.)).gap_1().child("Destination");
+                for (on, label) in [(false, "Chosen pages"), (true, "New folders")] {
+                    choice = choice.child(
+                        button(format!("destination-{label}"), label)
+                            .when(new_folders == on, accent)
+                            .aria_selected(new_folders == on)
+                            .on_click(
+                                cx.listener(move |editor, _, _, cx| editor.set_new_folders(on, cx)),
+                            ),
+                    );
+                }
+                list = list.child(choice);
                 let mut groups = BTreeMap::new();
                 for &id in &apps {
                     let (category, _) = self.category(id);
@@ -421,6 +499,13 @@ impl Editor {
                 }
                 for (i, (category, count)) in groups.into_iter().enumerate() {
                     let to = self.target_list(category);
+                    let destination = match (new_folders, count) {
+                        (true, 1) => "Stays where it is".into(),
+                        (true, n) => format!("New folder with {n} apps"),
+                        (false, _) => {
+                            to.map_or_else(|| "Choose a destination".into(), |l| self.title(l))
+                        }
+                    };
                     let mut group = row()
                         .w_full()
                         .h(px(42.))
@@ -433,9 +518,17 @@ impl Editor {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(format!("{category} · {count}")),
                         )
-                        .child(div().min_w_0().max_w(px(210.)).truncate().child(
-                            to.map_or_else(|| "Choose a destination".into(), |l| self.title(l)),
-                        ));
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w(px(210.))
+                                .truncate()
+                                .child(destination),
+                        );
+                    if new_folders {
+                        list = list.child(group);
+                        continue;
+                    }
                     let mut matching = self.draft.layout().keys().copied().filter(
                         |list| matches!(*list, List::Folder(id, 0) if self.name(id) == category),
                     );
@@ -465,7 +558,11 @@ impl Editor {
                     list = list.child(group);
                 }
                 apps.sort_by_key(|&id| self.category(id).0.is_empty());
-                "Choose a page or folder for each group. Click an app’s category to correct it locally.".into()
+                if new_folders {
+                    "Each category with two or more apps becomes a new folder at its first app’s place. Other apps stay where they are.".into()
+                } else {
+                    "Choose a page or folder for each group. Click an app’s category to correct it locally.".into()
+                }
             }
         };
         let summary = if !panel.message.is_empty() {
@@ -477,6 +574,13 @@ impl Editor {
             )
         } else if let Err(message) = &preview {
             message.clone()
+        } else if new_folders {
+            let made = groups.as_ref().map_or(0, Vec::len);
+            format!(
+                "{made} new folder{} · {} apps move into them · One undo",
+                if made == 1 { "" } else { "s" },
+                folder_of.len()
+            )
         } else {
             format!(
                 "{} apps · {} changed positions · One undo",
@@ -486,7 +590,12 @@ impl Editor {
         };
         for (i, id) in apps.into_iter().enumerate() {
             let name = self.name(id);
-            let route = if let Some(change) = changes.get(&id) {
+            let route = if let Some(folder) = folder_of.get(&id) {
+                format!(
+                    "{} → New folder {folder}",
+                    self.location(locate(&self.draft, id))
+                )
+            } else if let Some(change) = changes.get(&id) {
                 format!(
                     "{} → {}",
                     self.location(change.from),
@@ -576,13 +685,18 @@ impl Editor {
                     .flex_none()
                     .min_h(px(46.))
                     .child(div().flex_1().min_w_0().child(summary))
-                    .when(!changes.is_empty() && panel.editing.is_none(), |el| {
-                        el.child(
-                            accent(button("organize-commit", "Add to draft  ⌘↩")).on_click(
-                                cx.listener(|editor, _, w, cx| editor.commit_organization(w, cx)),
-                            ),
-                        )
-                    }),
+                    .when(
+                        (!changes.is_empty() || !folder_of.is_empty()) && panel.editing.is_none(),
+                        |el| {
+                            el.child(
+                                accent(button("organize-commit", "Add to draft  ⌘↩")).on_click(
+                                    cx.listener(|editor, _, w, cx| {
+                                        editor.commit_organization(w, cx)
+                                    }),
+                                ),
+                            )
+                        },
+                    ),
             )
     }
 }
@@ -690,6 +804,44 @@ mod tests {
                 e.category(e.draft.layout()[&List::Page(0)][9]).1,
                 "Your choice"
             );
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn new_folders_preview_counts_then_commit_as_one_undo() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        let original = editor.read_with(cx, |e, _| e.draft.layout().clone());
+        cx.simulate_keystrokes("cmd-o");
+        cx.run_until_parked();
+        cx.update(|w, app| w.draw(app).clear(app));
+        let bounds = cx.debug_bounds("destination-New folders").unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        editor.read_with(cx, |e, _| {
+            let groups = e.new_folders().unwrap();
+            let summary: Vec<_> = groups
+                .iter()
+                .map(|(ids, n)| (n.as_str(), ids.len()))
+                .collect();
+            assert_eq!(summary, [("Business", 3), ("Entertainment", 3)]);
+            assert!(e.draft.folder_edits().is_empty());
+        });
+        cx.simulate_keystrokes("cmd-enter");
+        editor.read_with(cx, |e, _| {
+            assert!(e.organizer.is_none());
+            assert_eq!(
+                e.folder_lines(),
+                [
+                    "New folder Business with 3 apps",
+                    "New folder Entertainment with 3 apps"
+                ]
+            );
+        });
+        cx.simulate_keystrokes("cmd-z");
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.draft.layout(), &original);
+            assert!(e.draft.folder_edits().is_empty());
         });
     }
 

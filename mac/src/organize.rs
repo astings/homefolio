@@ -1,4 +1,4 @@
-use crate::layout::name;
+use crate::layout::{locate, name};
 use homefolio::{Draft, Error, Layout, List, PlacementId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +36,32 @@ pub(super) fn candidates(draft: &Draft, scope: Scope) -> Vec<PlacementId> {
         }
     }
     apps
+}
+
+/// Each category with at least two apps in scope becomes a group named after it, in layout
+/// order. The model puts the folder at the first app's place, which cannot be in a folder or
+/// the App Library, so such apps go last.
+pub(super) fn folder_groups(
+    draft: &Draft,
+    scope: Scope,
+    categories: &BTreeMap<PlacementId, &str>,
+) -> Vec<(Vec<PlacementId>, String)> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for id in candidates(draft, scope) {
+        if let Some(&category) = categories.get(&id) {
+            groups.entry(category).or_default().push(id);
+        }
+    }
+    groups
+        .into_iter()
+        .filter(|(_, ids)| ids.len() > 1)
+        .map(|(category, mut ids)| {
+            ids.sort_by_key(|&id| {
+                matches!(locate(draft, id).list, List::Folder(..) | List::Library)
+            });
+            (ids, category.to_owned())
+        })
+        .collect()
 }
 
 /// Unclassified apps and missing artwork reserve their slots in the relevant mode.
@@ -310,6 +336,58 @@ mod tests {
             }
             assert!(!draft.preview_layout(&next).unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn categories_become_new_folders_at_their_first_app_and_undo_together() {
+        let mut draft = sample::load();
+        let original = draft.layout().clone();
+        let fixed: Vec<_> = original
+            .iter()
+            .flat_map(|(&list, ids)| ids.iter().enumerate().map(move |(i, &id)| (list, i, id)))
+            .filter(|&(list, _, id)| {
+                !id.is_gap() && !draft.snapshot().movable(id)
+                    || !matches!(list, List::Page(_))
+                    || draft.layout().contains_key(&List::Folder(id, 0))
+            })
+            .collect();
+        let categories: BTreeMap<_, _> = [
+            ("Files", "Business"),
+            ("Messages", "Business"),
+            ("Focus", "Business"),
+            ("Photos", "Entertainment"),
+            ("Podcasts", "Entertainment"),
+            ("Books", "Entertainment"),
+            ("Camera", "Photo"),
+        ]
+        .map(|(app, category)| (named(&draft, app), category))
+        .into();
+        let groups = folder_groups(&draft, Scope::All, &categories);
+        let ids = |names: &[&str]| names.iter().map(|n| named(&draft, n)).collect::<Vec<_>>();
+        assert_eq!(
+            groups,
+            [
+                (ids(&["Files", "Messages", "Focus"]), "Business".to_owned()),
+                (
+                    ids(&["Photos", "Podcasts", "Books"]),
+                    "Entertainment".to_owned()
+                ),
+            ]
+        );
+        let photos = locate(&draft, named(&draft, "Photos"));
+        let camera = locate(&draft, named(&draft, "Camera"));
+        let made = draft.create_folders(&groups).unwrap();
+        assert_eq!(draft.folder_edits().len(), 2);
+        assert_eq!(draft.layout()[&photos.list][photos.index], made[1]);
+        assert_eq!(draft.layout()[&List::Folder(made[0], 0)], groups[0].0);
+        assert_eq!(draft.layout()[&List::Folder(made[1], 0)], groups[1].0);
+        assert_eq!(locate(&draft, named(&draft, "Camera")), camera);
+        for (list, index, id) in fixed {
+            assert_eq!(draft.layout()[&list][index], id, "{}", name(&draft, id));
+        }
+        assert!(draft.undo());
+        assert_eq!(draft.layout(), &original);
+        assert!(draft.folder_edits().is_empty());
     }
 
     #[test]
