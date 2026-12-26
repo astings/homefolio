@@ -96,7 +96,7 @@ cargo test --workspace --locked
 ./mac/check-mcp.sh target/Homefolio.app
 ```
 
-The bundle check uses `jq` to verify the MCP version and both tools without sharing a draft. The [private Mac rehearsal](docs/RELEASE.md) covers Developer ID signing, notarization and clean installation. The public repository only builds the development app.
+The bundle check uses `jq` to verify the MCP version and both tools without sharing a draft. Regular CI builds the development app. The owner can manually [build a Mac draft release](docs/RELEASE.md) for Developer ID signing, Apple notarization and clean installation checks.
 
 ## Project documents
 

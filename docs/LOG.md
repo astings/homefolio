@@ -5,14 +5,14 @@
 | State | Details |
 | --- | --- |
 | Last completed | [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [S09](#2026-12-26--s09-private-ci) · private CI built 4.1. Apple accepted it after signing on the Mac. Gatekeeper and MCP passed locally. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · test the private download of build 4.1 on a clean Apple silicon Mac running macOS 26. |
+| Partial | [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · check the [hosted run](https://github.com/astings/homefolio/actions/runs/51989910987) before any retry, then test the verified draft download on a clean Apple silicon Mac running macOS 26. |
 | Active owner | Unclaimed |
-| Open input | Private branch protection unavailable on the current GitHub plan. Both signing workflows disabled. No GitHub signing credentials configured. No device write or restore authorization. |
+| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 with the accepted 4.1 ZIP in dist/ci-51988096491-1/. Preserve both ZIPs and checksums. No new submission is needed. Keep hosted signing disabled pending protection or an explicit change from the owner. Verify the installed download, authorized USB read, separate sample and Work example before checking off S09.
+> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the last unchecked draft release step. Preserve both local ZIPs and checksums. Leave the release unpublished. Verify the installed download, authorized USB read, separate sample and Work example before checking off S09.
 
 ## How to hand off
 
@@ -249,4 +249,14 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 
 **Verification** — Independently extracted the final ZIP with `ditto -x -k` and checked the executable against the signed app, version, bundle ID, Developer ID signature, hardened runtime and timestamp. Ran `codesign --verify --strict`, `xcrun stapler validate`, `syspolicy_check distribution`, `spctl --assess --type execute --verbose=4` and `./mac/check-mcp.sh`. All passed on the development Mac. Preserved the ZIP, notes and checksum outside Cargo's target directory in `dist/ci-51988096491-1/`. Ran `shasum -a 256 -c SHA256SUMS` there and in the original `dist/`. Both passed.
 
-**For S09** — Use the [download checklist](RELEASE.md#check-the-downloaded-candidate) with build 4.1. No phone was accessed. The [private CI and Keychain path](RELEASE.md#build-in-private-ci-and-notarize-on-the-mac) is verified. Hosted signing remains disabled in both repositories. No signing secrets were uploaded.
+**For S09** — Use the [download checklist](RELEASE.md#check-the-downloaded-candidate) with build 4.1. No phone was accessed. The [private CI and Keychain path](RELEASE.md#optional-private-build-with-local-signing) is verified. Hosted signing remained disabled in both repositories during this run. No signing secrets were uploaded.
+
+### 2026-12-26 — S09 GitHub draft release
+
+**Codex · partial · main** — The owner chose one public repository with manual signing and an unpublished draft. This supersedes the earlier requirement to keep public signing disabled. Private staging remains unchanged. The owner is the only writer. Configured the `macos-signing` environment for the main branch only and enabled [Mac draft release](../.github/workflows/rehearsal.yml) at `fb0e01d`. See the [operator guide](RELEASE.md).
+
+**Simulation** — The [Terminal helper](../mac/setup-signing.command) was exercised with a synthetic certificate, hidden inputs and a stub GitHub CLI. Checked cancellation, all five secret destinations and rejection of missing branch restrictions. The system Bash continued past a failed standalone conditional under `set -e`, so signing guards now exit explicitly. Tested the [draft helper](../mac/draft.sh) with fake release responses. A different actor, ref, event, repository, commit, damaged download or published release stopped the affected operation. The simulated success removed the temporary file and verified all three final assets.
+
+**Hosted checks** — Confirmed the five expected secret names in the main-only environment and zero repository secrets. Dispatched [run 51989910987](https://github.com/astings/homefolio/actions/runs/51989910987) against `fb0e01d`. Both this build and ordinary CI were queued for Mac runners at handoff. Bash syntax, workflow assertions, missing-credential failure, Markdown links and Git whitespace checks passed.
+
+**For S09** — Main is available for UI1. Monitor the existing run at its original commit. Verify the three downloaded draft assets and anonymous access restrictions before the clean Mac checks. Keep the draft unpublished. No device access.
