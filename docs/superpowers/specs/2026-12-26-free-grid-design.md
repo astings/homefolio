@@ -15,7 +15,8 @@ Approved by the owner on 2026-12-26. This follows [UI1](../../LOG.md#2026-12-26-
 | Question | Decision |
 | --- | --- |
 | A widget is dropped on cells holding apps | The apps move into the cells the widget left, then into the nearest empty cells on that page. Nothing else moves. |
-| Is there a mode that pushes icons along, as before? | No. Locked placement is the only rule. A page command, **Close gaps on this page**, repacks one page on request. |
+| Is there a mode that pushes icons along, as before? | No. Locked placement is the only rule. A page command, **Close gaps on this page**, repacks one page on request. Revised on 2026-12-26 after the owner tried the editor: see the next row. |
+| Dropping between two apps (owner round 2, 2026-12-26) | Inserts. The left or right quarter of an app or folder inserts before or after it, and the items from there shift one cell forward up to the first empty cell. The middle still swaps. Widgets keep the widget rule. |
 
 ## 1. Page grid
 
@@ -37,20 +38,23 @@ One Rust function decides the result of a move. Drag, keyboard, the right-click 
 | Target | Result |
 | --- | --- |
 | Empty cell on a page | The item lands there. Nothing else moves. |
-| An app or folder, anywhere | The two swap places, including across pages and with the dock. |
+| The middle of an app or folder, anywhere | The two swap places, including across pages and with the dock. |
+| The left or right quarter of an app or folder on a page | Insert before or after it. The mover leaves its cell first, takes that cell, and the items from there on shift one cell forward in reading order until the first empty cell absorbs the shift. Cells of widgets and protected records are skipped and never move. Items before the insertion point never move. No empty cell after it on that page refuses the drop. One undo step. |
 | A widget dropped on any page cells | The widget lands. Each displaced app or folder goes to a cell the widget left if one is free, otherwise to the nearest empty cell on that page in row-major distance. |
 | An app dropped on a widget | Refused. Widgets are moved, not swapped under. |
 | A folder, after the existing hover delay | The app goes into the folder, as today. |
-| An ordered list (dock, folder page, App Library, shelf) | Insert at the index, as today. A swap applies when the drop is on an item. |
+| An ordered list (dock, folder page, App Library, shelf) | Insert at the index, as today. On the dock and folder pages, the middle of an item swaps and its left or right quarter inserts before or after it, with the capacity checked. |
 | No room, a protected record in the way, or a full dock | The preview shows the refusal and the drop does nothing. |
 
 A multi-selection dropped on a page fills the target cell and then the following empty cells in row-major order. It is refused if the page lacks room.
 
-Keyboard: arrow keys with **⌘** move the selection one cell in that direction under the same rules, so **⌘↓** moves a widget one row down. Moving past the page edge goes to the neighbouring page, as today.
+The insert rule is `Draft::proposed_insert` (preview) and `Draft::insert_items` (commit) in the root crate. `before` names the entry the mover lands in front of; "after X" passes the entry that follows X. While a drag is over an app, the board shows a vertical bar at that edge, the landing outlines of the mover and every shifted item, and "Insert NAME before OTHER · shifts N" or "Swap NAME with OTHER".
+
+Keyboard: arrow keys with **⌘** move the selection one cell in that direction under the same rules, so **⌘↓** moves a widget one row down. Moving past the page edge goes to the neighbouring page, as today. **Return** on a focused item swaps, and **⌥Return** inserts before it.
 
 ## 3. Widgets
 
-- **Drag preview.** While a widget is dragged over a page, an outline of its full footprint (2×2, 4×2 or 4×4) snaps to the grid, clamped to the page. Apps it would displace show where they will go. A refused position draws the outline in the refusal style with a symbol, so it does not depend on colour.
+- **Drag preview.** The card itself follows the pointer at its size on screen, semi-transparent, at the offset where it was grabbed. Its top-left cell, not the cell under the pointer, decides where it lands. While a widget is dragged over a page, an outline of its full footprint (2×2, 4×2 or 4×4) snaps to the grid, clamped to the page. Apps it would displace show where they will go. A refused position draws the outline in the refusal style with a symbol, so it does not depend on colour.
 - **Appearance.** A rounded card tinted from the owning app's icon colour (the organizer already computes it), with that app's icon, its name and the size name. A stack draws as layered cards with a count. The phone does not provide widget pictures over USB, so the card never claims to show live content.
 - **Shelf.** Widgets on the shelf keep their proportions and no longer draw as one cell.
 - The "Fixed position" caption goes away for widgets. Protected records keep it.
@@ -58,7 +62,7 @@ Keyboard: arrow keys with **⌘** move the selection one cell in that direction 
 ## 4. Wallpaper from the iPhone
 
 - After each successful read, ask SpringBoard for the Home Screen wallpaper preview (`getWallpaperPreviewImage`, already in the locked `idevice` crate). It is a read. No new dependency.
-- Show it behind the pages. A picture chosen on the Mac takes priority. The footer's Wallpaper control gains **Use iPhone wallpaper** and **Choose picture…**.
+- The image SpringBoard returns is a Home Screen preview with the icons and labels drawn in. It is never shown sharp: the editor shrinks it to 14 pixels wide, blurs it and stretches it back, so only its colours and light remain. A picture chosen on the Mac takes priority and is shown sharp. The footer's Wallpaper control gains **Use iPhone colours** and **Choose picture…**.
 - Cache the image in the app's per-phone data directory, beside the icon cache and outside the repository. The offline sample has no phone wallpaper.
 - If the phone refuses or returns no image, keep the current background and report it once in the status message. A failure never blocks the layout read.
 - Tested first against a fake reply. A hardware read needs the owner's go-ahead in that session.
@@ -66,7 +70,7 @@ Keyboard: arrow keys with **⌘** move the selection one cell in that direction 
 ## 5. Pages
 
 - **Add.** A "+" tile after the last page, and **Add page before** and **Add page after** in the caption menu. A new page is empty.
-- **Delete.** In the caption menu. An empty page is removed. A page with items sends them to the shelf in the same undo step. A page holding a protected record cannot be deleted, and the menu says why.
+- **Delete.** In the caption menu, which opens from right-click or the **…** button always shown on each caption, and with **⌘Delete** on the active page when nothing is selected. An empty page is removed. A page with items sends them to the shelf in the same undo step. A page holding a protected record cannot be deleted, and the menu says why: "This page holds an item Homefolio cannot move".
 - **Move.** Dragging a caption stays, and now shows an insertion bar between pages. **⌥⌘←** and **⌥⌘→** stay.
 - The model stops requiring the original set of page keys. Pages are numbered by order. At least one page always remains.
 - `materialize` writes the pages that exist. Empty pages are written as empty lists. What iOS does with an empty page is untested and the review says so.

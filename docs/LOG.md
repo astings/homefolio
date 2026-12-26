@@ -8,7 +8,7 @@
 | Partial | [UI2](#2026-12-26--ui2-free-placement-pages-and-the-phone-wallpaper) · code complete on `ui/free-grid`, simulated only, not merged. Awaits the owner's review. [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
 | Next | [S09](RELEASE.md#check-the-downloaded-candidate) · check the [hosted run](https://github.com/astings/homefolio/actions/runs/51989910987) before any retry, then test the verified draft download on a clean Apple silicon Mac running macOS 26. |
 | Active owner | Unclaimed |
-| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2 needs authorization for a read-only USB check of the phone wallpaper, a look at the app in a real window and a merge decision. |
+| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2: the owner looked at it in a real window and did a read-only USB read on 2026-12-26; [round 2](#2026-12-26--ui2-owner-round-2) fixes await their second look and a merge decision. |
 
 **Starter prompt for the next session**
 
@@ -308,3 +308,15 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Decision or blocker** — Tidy item T2 is not done: folding the widget name fallback into `layout::name` needs a `Cow` return type across about 40 call sites. The owner can resolve three things: authorize a read-only USB check of the wallpaper, look at the app in a real window, and decide on a merge. Nothing else depends on them. S09 is unaffected and its next action stands.
 
 **For S05** — Gaps and empty pages are editor-only. `materialize` writes page items in reading order without gaps and writes an empty page as an empty list. None of this has been tried on a device. Treat the layout the editor shows as a draft that may differ from what iOS keeps, and include empty cells and an empty page in the first physical comparison.
+
+### 2026-12-26 — UI2 owner round 2
+
+**Claude · complete, simulated only · `ui/free-grid` · not merged** — The owner ran the branch in a real window, read their own iPhone over USB (read only, their choice) and reported six problems: ghost icons in the phone wallpaper, no way to insert between apps, a tiny drag preview off the cursor for widgets, a recheck that could replace work without warning, icons appearing one by one, and a hard-to-find **Delete page**.
+
+**Result** — Dropping on the left or right quarter of an app or folder now inserts before or after it and shifts the following items up to the first empty cell, skipping widgets and protected records (`Draft::proposed_insert` and `Draft::insert_items` in the [model](../src/lib.rs)); the middle still swaps, and **⌥Return** inserts. This revises the earlier "locked only" decision in the [design](superpowers/specs/2026-12-26-free-grid-design.md#2-drop-rules). The drag preview is the tile itself at its size on screen, kept at the grab offset, and a widget lands by its card's top-left cell. Each page caption has a **…** menu button, **⌘Delete** deletes the active page, and a page that cannot be deleted says why. Reading or rechecking over edits or undo history asks first. A new layout shows one loading indicator until its icons arrive or 8 seconds pass. The phone's wallpaper preview shows only as a heavy blur of its colours, behind **Use iPhone colours**.
+
+**Hardware observation (owner, not an agent test)** — On 2026-12-26, iPhone17,1 with iOS 27.2.1: a read-only USB read worked in the real window and the wallpaper request returned an image that is a Home Screen preview with the icons drawn in. Recorded in [research](RESEARCH.md#simulated-checks-and-limits). No agent accessed a phone in this round.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace` and `git diff --check` passed. A temporary offscreen render harness checked the insert bar, the widget drag card, the page menu, the blurred wallpaper (from an invented picture), the loading state and the read prompt; it was removed. Not run: a real window, a real read, the packaged app.
+
+**Next** — The owner tries the branch again in a real window and decides on a merge. S09 is unaffected.
