@@ -240,6 +240,9 @@ impl Render for Chip {
 }
 
 const PANEL: f32 = 68.;
+// Shown in the review while a page has an empty cell. Gaps are not written to the phone.
+const EMPTY_CELLS: &str = "Empty cells and empty pages exist in this editor only. \
+    Whether iOS keeps them over USB is untested.";
 const SLIDE: std::time::Duration = std::time::Duration::from_millis(260);
 
 fn panel_width() -> f32 {
@@ -1098,6 +1101,33 @@ impl Editor {
                     "Close gaps on this page".into(),
                     Box::new(move |this, w, cx| this.close_gaps(n, w, cx)),
                 ));
+                entries.push((
+                    "popup-add-before",
+                    "Add page before".into(),
+                    Box::new(move |this, w, cx| this.add_page(n, w, cx)),
+                ));
+                entries.push((
+                    "popup-add-after",
+                    "Add page after".into(),
+                    Box::new(move |this, w, cx| this.add_page(n + 1, w, cx)),
+                ));
+                let snapshot = self.draft.snapshot();
+                let protected = self.draft.layout()[&List::Page(n)]
+                    .iter()
+                    .any(|&id| !id.is_gap() && !snapshot.movable(id));
+                if protected {
+                    entries.push((
+                        "popup-delete-protected",
+                        "Delete page · Holds a protected item".into(),
+                        Box::new(|_, _, _| {}),
+                    ));
+                } else {
+                    entries.push((
+                        "popup-delete",
+                        "Delete page".into(),
+                        Box::new(move |this, w, cx| this.delete_page(n, w, cx)),
+                    ));
+                }
             }
             Popup::Item(pos) => {
                 let Some(id) = self.item(pos) else {
@@ -1410,6 +1440,10 @@ impl Editor {
     ) -> Div {
         self.review = true;
         let discard = self.confirm_reset;
+        // An empty page is all gaps, so any gap on a page covers both.
+        let empty = after
+            .iter()
+            .any(|(list, ids)| matches!(list, List::Page(_)) && ids.iter().any(|id| id.is_gap()));
         let scope = changed_lists(changes)
             .into_iter()
             .map(|list| self.title(list))
@@ -1510,6 +1544,14 @@ impl Editor {
                     }),
             )
             .child(div().flex_none().truncate().child(scope))
+            .when(empty, |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .debug_selector(|| "empty-cells".into())
+                        .child(EMPTY_CELLS),
+                )
+            })
             .child(list)
     }
 }
@@ -1531,7 +1573,7 @@ impl Render for Editor {
         // Zoom 1 fits one screen and its caption between the toolbar and the footer.
         let fit = (height - TOOLBAR - FOOTER - 78.) / screen_factor(rows);
         let pitch = (fit.min(88.) * self.zoom).max(8.);
-        let screen = screen_size(pitch, cols, rows, dock).0;
+        let (screen, screen_h) = screen_size(pitch, cols, rows, dock);
         let gap = (pitch * 0.6).max(14.);
         self.span = screen + gap;
         let shelf_open = self.shelf_open();
@@ -1627,7 +1669,11 @@ impl Render for Editor {
             )
             .child(self.toolbar(&changes, t, width, cx));
         {
-            let fits = lists.len() as f32 * self.span - gap + 80. <= room;
+            // Pages, not folder pages, end with a tile that adds one.
+            let adds = matches!(self.active, List::Page(_));
+            let fits = (lists.len() + usize::from(adds)) as f32 * self.span - gap + 80. <= room;
+            let total = lists.len();
+            let page_drop = self.page_drop;
             let strip = row()
                 .id("strip")
                 .flex_1()
@@ -1645,6 +1691,14 @@ impl Render for Editor {
                 )
                 .on_drag_move(cx.listener(|this, event: &DragMoveEvent<PageDrag>, _, cx| {
                     this.edge_scroll(event.event.position, event.bounds, cx);
+                }))
+                // The drop lands where the insertion bar is, between pages.
+                .on_drop(cx.listener(|this, drag: &PageDrag, w, cx| {
+                    if let Some(at) = this.page_drop.take() {
+                        let to = if at > drag.0 { at - 1 } else { at };
+                        this.move_page(drag.0, to, w, cx);
+                    }
+                    cx.notify();
                 }))
                 .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
                     if let Some(path) = files.paths().first() {
@@ -1666,18 +1720,54 @@ impl Render for Editor {
                         .flex_col()
                         .items_center()
                         .gap(px(10.))
-                        // Drop a dragged page caption on another page to take its place.
+                        // A dragged caption over this page lands before it, or after it right
+                        // of its middle. A 3-point bar in the gap shows where.
                         .when(page, |column| {
                             column
-                                .drag_over::<PageDrag>(|style, _, _, _| style.opacity(0.55))
-                                .on_drop(cx.listener(move |this, drag: &PageDrag, w, cx| {
-                                    this.move_page(drag.0, n, w, cx);
+                                .relative()
+                                .on_drag_move(cx.listener(
+                                    move |this, event: &DragMoveEvent<PageDrag>, _, cx| {
+                                        let (at, bounds) = (event.event.position, event.bounds);
+                                        if !bounds.contains(&at) {
+                                            return;
+                                        }
+                                        let after = at.x > bounds.center().x;
+                                        let index = Some(n + usize::from(after));
+                                        if this.page_drop != index {
+                                            this.page_drop = index;
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                                .children([n, n + 1].into_iter().filter_map(|index| {
+                                    let shown =
+                                        page_drop == Some(index) && (index == n || index == total);
+                                    shown.then(|| {
+                                        let side = -gap / 2. - 1.5;
+                                        div()
+                                            .id(("page-drop", index))
+                                            .debug_selector(|| "page-drop".into())
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .w(px(3.))
+                                            .rounded_full()
+                                            .bg(rgb(ACCENT))
+                                            .map(|bar| {
+                                                if index == n {
+                                                    bar.left(px(side))
+                                                } else {
+                                                    bar.right(px(side))
+                                                }
+                                            })
+                                    })
                                 }))
                         })
                         .child(self.screen(list, pitch, &board, cx))
                         .child(
                             row()
                                 .id(("caption", n))
+                                .debug_selector(move || format!("caption-{n}"))
                                 .when(page, |caption| {
                                     caption
                                         .on_mouse_down(
@@ -1726,7 +1816,40 @@ impl Render for Editor {
                                     },
                                 ),
                         )
-                }));
+                }))
+                .when(adds, |strip| {
+                    strip.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                control("add-page", "Add page")
+                                    .w(px(screen))
+                                    .h(px(screen_h))
+                                    .justify_center()
+                                    .rounded(px(pitch * 0.4))
+                                    .border_2()
+                                    .border_dashed()
+                                    .border_color(rgba(LINE))
+                                    .text_color(rgb(t.muted))
+                                    .text_size(px(pitch * 0.5))
+                                    .hover(|s| s.bg(rgba(FILL_HOVER)))
+                                    .child("+")
+                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                        this.add_page(total, w, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(t.muted))
+                                    .child("Add page"),
+                            ),
+                    )
+                });
             app = app.child(
                 div()
                     .flex()
@@ -1803,6 +1926,8 @@ impl Render for Editor {
                         cx.notify();
                     }));
                 for (id, label, run) in entries {
+                    // Entries that only explain why nothing can be done look disabled.
+                    let inert = matches!(id, "popup-fixed" | "popup-delete-protected");
                     card = card.child(
                         control(id, label.clone())
                             .flex_none()
@@ -1810,7 +1935,10 @@ impl Render for Editor {
                             .px(px(8.))
                             .justify_start()
                             .rounded(px(5.))
-                            .hover(|s| s.bg(rgb(ACCENT)).text_color(rgb(WHITE)))
+                            .when(inert, |el| el.text_color(rgb(t.muted)).cursor_default())
+                            .when(!inert, |el| {
+                                el.hover(|s| s.bg(rgb(ACCENT)).text_color(rgb(WHITE)))
+                            })
                             .child(div().truncate().child(label))
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 this.popup = None;

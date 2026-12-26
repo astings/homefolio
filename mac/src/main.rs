@@ -135,6 +135,8 @@ struct Editor {
     selected: Vec<PlacementId>,
     hover: Option<Position>,
     popup: Option<(gpui::Point<gpui::Pixels>, board::Popup)>,
+    // Where a dragged page caption would land, as an insertion index between pages.
+    page_drop: Option<usize>,
     query: Option<String>,
     result: usize,
     review: bool,
@@ -178,6 +180,7 @@ impl Editor {
             selected: Vec::new(),
             hover: None,
             popup: None,
+            page_drop: None,
             query: None,
             result: 0,
             review: false,
@@ -227,6 +230,7 @@ impl Editor {
         self.selected.clear();
         self.hover = None;
         self.popup = None;
+        self.page_drop = None;
         self.query = None;
         self.review = false;
         self.profiles = None;
@@ -363,6 +367,12 @@ impl Editor {
             .is_some_and(|p| p.revision() != self.draft.revision())
         {
             self.pending = None;
+        }
+        // Pages come and go. Forget handles of lists that no longer exist.
+        let layout = self.draft.layout();
+        self.focus.retain(|list, _| layout.contains_key(list));
+        if !layout.contains_key(&self.active) {
+            self.active = List::Page(self.draft.page_count() - 1);
         }
         let mut cells = BTreeMap::new();
         for (&list, ids) in self.draft.layout() {
@@ -586,6 +596,49 @@ impl Editor {
                 self.sync_slots(cx);
                 self.jump(List::Page(to), window, cx);
                 self.status = format!("Page {} is now page {}", from + 1, to + 1);
+            }
+            Err(error) => {
+                self.status = self.explain(error);
+                cx.notify();
+            }
+        }
+    }
+
+    // Insert an empty page at `at` and focus it.
+    fn add_page(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        match self.draft.add_page(at) {
+            Ok(()) => {
+                self.clear(window, cx);
+                self.sync_slots(cx);
+                self.jump(List::Page(at), window, cx);
+                self.status = format!("Added page {}", at + 1);
+            }
+            Err(error) => {
+                self.status = self.explain(error);
+                cx.notify();
+            }
+        }
+    }
+
+    // Delete a page, sending its items to the shelf. Focus the page now at that index.
+    fn delete_page(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let shelf = self.draft.shelf().len();
+        match self.draft.delete_page(page) {
+            Ok(()) => {
+                self.clear(window, cx);
+                self.sync_slots(cx);
+                let at = page.min(self.draft.page_count() - 1);
+                self.jump(List::Page(at), window, cx);
+                let moved = self.draft.shelf().len() - shelf;
+                self.status = match moved {
+                    0 => format!("Deleted page {}", page + 1),
+                    1 => format!("Deleted page {} · 1 item moved to the shelf", page + 1),
+                    n => format!("Deleted page {} · {n} items moved to the shelf", page + 1),
+                };
+            }
+            Err(Error::InvalidList(_)) => {
+                self.status = "Keep at least one page".into();
+                cx.notify();
             }
             Err(error) => {
                 self.status = self.explain(error);

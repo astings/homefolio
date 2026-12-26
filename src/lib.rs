@@ -364,12 +364,7 @@ impl Draft {
 
     /// Move a whole page to another position. The pages in between shift by one.
     pub fn move_page(&mut self, from: usize, to: usize) -> Result<(), Error> {
-        let mut pages: Vec<_> = self
-            .layout
-            .iter()
-            .filter(|(list, _)| matches!(list, List::Page(_)))
-            .map(|(_, ids)| ids.clone())
-            .collect();
+        let mut pages = self.pages();
         for page in [from, to] {
             if page >= pages.len() {
                 return Err(Error::InvalidList(List::Page(page)));
@@ -377,11 +372,63 @@ impl Draft {
         }
         let moved = pages.remove(from);
         pages.insert(to, moved);
-        let mut next = self.layout.clone();
-        for (page, ids) in pages.into_iter().enumerate() {
-            next.insert(List::Page(page), ids);
+        self.replace_layout(self.with_pages(pages))
+    }
+
+    /// Insert an empty page so that it becomes `Page(at)`. `at` may equal the page count.
+    pub fn add_page(&mut self, at: usize) -> Result<(), Error> {
+        let mut pages = self.pages();
+        if at > pages.len() {
+            return Err(Error::InvalidList(List::Page(at)));
         }
+        pages.insert(at, Vec::new());
+        self.replace_layout(self.with_pages(pages))
+    }
+
+    /// Remove a page. Its items go to the end of the shelf in reading order, in the same edit.
+    /// `Err(Fixed(id))` if it holds a protected record, `Err(InvalidList)` for the last page.
+    pub fn delete_page(&mut self, page: usize) -> Result<(), Error> {
+        let mut pages = self.pages();
+        if page >= pages.len() || pages.len() == 1 {
+            return Err(Error::InvalidList(List::Page(page)));
+        }
+        let items: Vec<_> = pages
+            .remove(page)
+            .into_iter()
+            .filter(|id| !id.is_gap())
+            .collect();
+        if let Some(&id) = items.iter().find(|&&id| !self.snapshot.movable(id)) {
+            return Err(Error::Fixed(id));
+        }
+        let mut next = self.with_pages(pages);
+        next.get_mut(&List::Shelf).expect("shelf").extend(items);
         self.replace_layout(next)
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.pages().len()
+    }
+
+    // Page lists in order.
+    fn pages(&self) -> Vec<Vec<PlacementId>> {
+        self.layout
+            .iter()
+            .filter(|(list, _)| matches!(list, List::Page(_)))
+            .map(|(_, ids)| ids.clone())
+            .collect()
+    }
+
+    // The current layout with these pages, numbered from 0.
+    fn with_pages(&self, pages: Vec<Vec<PlacementId>>) -> Layout {
+        let mut next = self.layout.clone();
+        next.retain(|list, _| !matches!(list, List::Page(_)));
+        next.extend(
+            pages
+                .into_iter()
+                .enumerate()
+                .map(|(page, ids)| (List::Page(page), ids)),
+        );
+        next
     }
 
     /// Items parked on the shelf. `materialize` leaves them out, so place them before treating

@@ -158,14 +158,26 @@ impl Snapshot {
 
     /// Verify a complete proposal against this snapshot before committing any changes.
     pub fn validate(&self, layout: &Layout) -> Result<(), Error> {
+        // Pages are numbered from 0 without holes, and at least one remains. Every other list
+        // keeps the original keys.
+        let pages = layout
+            .keys()
+            .filter(|list| matches!(list, List::Page(_)))
+            .count();
+        if let Some(page) = (0..pages.max(1))
+            .map(List::Page)
+            .find(|list| !layout.contains_key(list))
+        {
+            return Err(Error::InvalidList(page));
+        }
         for &list in self.original.keys() {
-            if !layout.contains_key(&list) {
+            if !matches!(list, List::Page(_)) && !layout.contains_key(&list) {
                 return Err(Error::InvalidList(list));
             }
         }
         let mut seen = vec![false; self.items.len()];
         for (&list, ids) in layout {
-            if !self.original.contains_key(&list) {
+            if !matches!(list, List::Page(_)) && !self.original.contains_key(&list) {
                 return Err(Error::InvalidList(list));
             }
             for (index, &id) in ids.iter().enumerate() {
@@ -267,9 +279,16 @@ impl Snapshot {
         let lists = result.as_dictionary_mut().unwrap()["iconState"]
             .as_array_mut()
             .unwrap();
-        for (index, list) in lists.iter_mut().enumerate() {
-            *list = self.render_list(layout, top_level(index));
-        }
+        // The dock, then one list per page in the layout. An empty page is an empty list.
+        *lists = std::iter::once(List::Dock)
+            .chain(
+                layout
+                    .keys()
+                    .copied()
+                    .filter(|l| matches!(l, List::Page(_))),
+            )
+            .map(|list| self.render_list(layout, list))
+            .collect();
         result
     }
 

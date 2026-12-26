@@ -1,6 +1,6 @@
 use homefolio::{
     Cell, Draft, Error, Layout,
-    List::{self, Dock, Folder, Library, Page},
+    List::{self, Dock, Folder, Library, Page, Shelf},
     PlacementId, Position, Snapshot,
 };
 use plist::Value;
@@ -322,4 +322,110 @@ fn several_apps_fill_the_target_and_following_free_cells() {
     assert_eq!(place(&draft, unplaced), (Page(0), 1, 3));
     assert!(draft.undo() && draft.undo());
     assert_eq!(draft.layout(), &before);
+}
+
+#[test]
+fn adding_a_page_shifts_later_pages_and_undoes() {
+    let mut draft = draft();
+    let before = draft.layout().clone();
+    let empty = draft.layout().clone();
+    assert_eq!(draft.page_count(), 2);
+    for at in [0, 1, 2] {
+        draft.add_page(at).unwrap();
+        assert_eq!(draft.page_count(), 3);
+        let page = &draft.layout()[&Page(at)];
+        assert!(page.iter().all(|id| id.is_gap()), "page {at} is empty");
+        for old in 0..2 {
+            let new = if old < at { old } else { old + 1 };
+            assert_eq!(draft.layout()[&Page(new)], before[&Page(old)]);
+        }
+        // Items on later pages report their new page number.
+        assert_eq!(draft.preview().is_empty(), at == 2);
+        assert!(draft.undo());
+        assert_eq!(draft.layout(), &empty);
+        assert!(draft.redo());
+        assert!(draft.undo());
+    }
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    assert_eq!(draft.add_page(3), Err(Error::InvalidList(Page(3))));
+    unchanged(&draft, &layout, revision);
+}
+
+#[test]
+fn deleting_a_page_sends_its_items_to_the_shelf_in_one_step() {
+    let mut draft = draft();
+    let before = draft.layout().clone();
+    // An empty page disappears.
+    draft.add_page(1).unwrap();
+    draft.delete_page(1).unwrap();
+    assert_eq!(draft.layout(), &before);
+    assert_eq!(draft.materialize(), fixture());
+    // A page with items: folder, small widget and Maps, in reading order.
+    let items: Vec<_> = before[&Page(0)]
+        .iter()
+        .copied()
+        .filter(|id| !id.is_gap())
+        .collect();
+    assert_eq!(items.len(), 3);
+    draft.delete_page(0).unwrap();
+    assert_eq!(draft.shelf(), items);
+    assert_eq!(draft.page_count(), 1);
+    assert_eq!(draft.layout()[&Page(0)], before[&Page(1)]);
+    let shelved: Vec<_> = draft
+        .preview()
+        .into_iter()
+        .filter(|c| c.to.list == Shelf)
+        .collect();
+    assert_eq!(shelved.len(), 3);
+    assert!(draft.undo());
+    assert_eq!(draft.layout(), &before);
+    assert!(draft.redo());
+    // The last page is refused, and so is a page that does not exist.
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    assert_eq!(draft.delete_page(0), Err(Error::InvalidList(Page(0))));
+    assert_eq!(draft.delete_page(4), Err(Error::InvalidList(Page(4))));
+    unchanged(&draft, &layout, revision);
+}
+
+#[test]
+fn a_page_holding_a_protected_record_cannot_be_deleted() {
+    let mut draft = draft();
+    let protected = *draft.layout()[&Page(1)]
+        .iter()
+        .find(|id| !id.is_gap() && !draft.snapshot().movable(**id))
+        .unwrap();
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    assert_eq!(draft.delete_page(1), Err(Error::Fixed(protected)));
+    unchanged(&draft, &layout, revision);
+    // Pages may still move and be added around it. The records keep their cells.
+    draft.add_page(0).unwrap();
+    draft.move_page(2, 0).unwrap();
+    assert_eq!(draft.layout()[&Page(0)], layout[&Page(1)]);
+    assert_eq!(draft.delete_page(0), Err(Error::Fixed(protected)));
+    draft.delete_page(1).unwrap();
+    assert_eq!(draft.page_count(), 2);
+    assert!(draft.shelf().is_empty());
+}
+
+#[test]
+fn materialize_writes_the_pages_that_exist() {
+    let mut draft = draft();
+    draft.add_page(2).unwrap();
+    let value = draft.materialize();
+    let lists = value.as_dictionary().unwrap()["iconState"]
+        .as_array()
+        .unwrap();
+    assert_eq!(lists.len(), 4, "dock and three pages");
+    assert_eq!(lists[3], Value::Array(Vec::new()));
+    // A layout with a hole in the page keys is refused.
+    let mut holes = draft.layout().clone();
+    let last = holes.remove(&Page(2)).unwrap();
+    holes.insert(Page(3), last);
+    assert_eq!(
+        draft.preview_layout(&holes),
+        Err(Error::InvalidList(Page(2)))
+    );
+    let mut none = draft.layout().clone();
+    none.retain(|list, _| !matches!(list, Page(_)));
+    assert!(draft.preview_layout(&none).is_err());
 }

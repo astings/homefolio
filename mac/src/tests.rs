@@ -241,7 +241,16 @@ fn right_click_parks_an_icon_neighbours_slide_and_panels_open_as_sheets() {
         assert!(e.slides.is_empty());
         let menu = e.popup_entries(board::Popup::Page(0));
         let ids: Vec<_> = menu.iter().map(|entry| entry.0).collect();
-        assert_eq!(ids, ["popup-right", "popup-close-gaps"]);
+        assert_eq!(
+            ids,
+            [
+                "popup-right",
+                "popup-close-gaps",
+                "popup-add-before",
+                "popup-add-after",
+                "popup-delete"
+            ]
+        );
         // Closing the gap moves the icons after it up one cell, animated from where they were.
         (menu[1].2)(e, window, cx);
         assert!(!e.draft.layout()[&List::Page(0)][index].is_gap());
@@ -344,4 +353,135 @@ fn command_down_nudges_the_selected_widget_one_row_and_keeps_focus_on_it() {
         assert_eq!(cell_of(e, widget).row, row + 1);
         assert_eq!(e.status, "Select one item on a page to nudge it");
     });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_plus_tile_adds_a_page_and_the_caption_menu_adds_and_deletes_pages() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1200.), px(786.)));
+    draw(cx);
+    // At the smallest zoom every page and the "+" tile fit in the strip.
+    let count = editor.update(cx, |e, cx| {
+        e.set_zoom(0., cx);
+        e.draft.page_count()
+    });
+    draw(cx);
+    let add = cx.debug_bounds("add-page").unwrap();
+    cx.simulate_click(add.center(), Default::default());
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        let added = List::Page(count);
+        assert_eq!(e.draft.page_count(), count + 1);
+        assert!(e.draft.layout()[&added].iter().all(|id| id.is_gap()));
+        assert_eq!(e.active, added);
+        assert_eq!(
+            e.focused(window),
+            Some(Position {
+                list: added,
+                index: 0
+            })
+        );
+
+        // The second page holds protected records. Its delete entry does nothing.
+        let menu = e.popup_entries(board::Popup::Page(1));
+        let (_, label, run) = menu
+            .iter()
+            .find(|entry| entry.0 == "popup-delete-protected")
+            .unwrap();
+        assert!(label.ends_with("Holds a protected item"));
+        let revision = e.draft.revision();
+        run(e, window, cx);
+        assert_eq!(e.draft.revision(), revision);
+
+        // Deleting the last page focuses the page before it.
+        let menu = e.popup_entries(board::Popup::Page(count));
+        let ids: Vec<_> = menu.iter().map(|entry| entry.0).collect();
+        assert_eq!(
+            ids,
+            [
+                "popup-left",
+                "popup-close-gaps",
+                "popup-add-before",
+                "popup-add-after",
+                "popup-delete"
+            ]
+        );
+        (menu[4].2)(e, window, cx);
+        assert_eq!(e.draft.page_count(), count);
+        let at = Position {
+            list: List::Page(count - 1),
+            index: 0,
+        };
+        assert_eq!(e.focused(window), Some(at));
+
+        // Add before the first page, then delete it: focus stays at that index.
+        let menu = e.popup_entries(board::Popup::Page(0));
+        (menu[2].2)(e, window, cx);
+        assert!(
+            e.draft.layout()[&List::Page(0)]
+                .iter()
+                .all(|id| id.is_gap())
+        );
+        let menu = e.popup_entries(board::Popup::Page(0));
+        (menu.last().unwrap().2)(e, window, cx);
+        assert_eq!(e.draft.page_count(), count);
+        let at = Position {
+            list: List::Page(0),
+            index: 0,
+        };
+        assert_eq!(e.focused(window), Some(at));
+        // Deleting a page with items sends them to the shelf in one undoable step.
+        let items = e.draft.layout()[&List::Page(0)]
+            .iter()
+            .filter(|id| !id.is_gap())
+            .count();
+        let before = e.draft.layout().clone();
+        let menu = e.popup_entries(board::Popup::Page(0));
+        (menu.last().unwrap().2)(e, window, cx);
+        assert_eq!(e.draft.shelf().len(), items);
+        e.history(false, window, cx);
+        assert_eq!(e.draft.layout(), &before);
+    });
+    // The review says empty cells and pages are untested on the phone.
+    cx.simulate_keystrokes("cmd-i");
+    draw(cx);
+    assert!(cx.debug_bounds("empty-cells").is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_dragged_caption_shows_a_bar_where_it_will_land_and_drops_there() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1200.), px(786.)));
+    editor.update(cx, |e, cx| e.set_zoom(0., cx));
+    draw(cx);
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let first = editor.read_with(cx, |e, _| e.draft.layout()[&List::Page(0)].clone());
+    let from = cx.debug_bounds("caption-0").unwrap().center();
+    cx.simulate_mouse_move(from, None, mods);
+    cx.simulate_mouse_down(from, left, mods);
+    cx.simulate_mouse_move(from + point(px(15.), px(0.)), Some(left), mods);
+    draw(cx);
+    assert!(cx.update(|_, app| app.has_active_drag()));
+    // Right of the middle of page 3: the bar sits after it, before page 4.
+    let over = cx.debug_bounds("caption-2").unwrap().center() + point(px(10.), px(0.));
+    cx.simulate_mouse_move(over, Some(left), mods);
+    draw(cx);
+    assert_eq!(editor.read_with(cx, |e, _| e.page_drop), Some(3));
+    let bar = cx.debug_bounds("page-drop").unwrap();
+    assert_eq!(bar.size.width, px(3.));
+    assert!(bar.left() > cx.debug_bounds("caption-2").unwrap().right());
+    assert!(bar.right() < cx.debug_bounds("caption-3").unwrap().left());
+    cx.simulate_mouse_up(over, left, mods);
+    draw(cx);
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.draft.layout()[&List::Page(2)], first);
+        assert_eq!(e.page_drop, None);
+        assert_eq!(e.status, "Page 1 is now page 3");
+    });
+    assert!(cx.debug_bounds("page-drop").is_none());
 }

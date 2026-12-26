@@ -273,7 +273,15 @@ fn a_proposal_must_contain_each_original_placement_exactly_once() {
         Err(Error::Duplicate(dock_maps))
     );
     proposal.get_mut(&Page(0)).unwrap()[2] = maps;
+    // Page keys may change in number but not leave a hole. Other keys must stay.
+    proposal.insert(Page(3), vec![]);
+    assert_eq!(
+        draft.snapshot().validate(&proposal),
+        Err(Error::InvalidList(Page(2)))
+    );
     proposal.insert(Page(2), vec![]);
+    assert_eq!(draft.snapshot().validate(&proposal), Ok(()));
+    proposal.remove(&Dock);
     assert!(draft.snapshot().validate(&proposal).is_err());
 }
 

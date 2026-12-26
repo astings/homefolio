@@ -243,3 +243,34 @@ fn gaps_round_trip_and_version_1_files_open_packed() {
     assert_eq!(legacy.layout(), &old);
     assert_eq!(legacy.preview().len(), 2);
 }
+
+#[test]
+fn a_saved_added_page_reopens_and_items_from_a_deleted_page_show_on_the_shelf() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = &root.path().join("demo");
+    let mut draft = sample::load();
+    let count = draft.page_count();
+    let items = draft.layout()[&List::Page(0)]
+        .iter()
+        .filter(|id| !id.is_gap())
+        .count();
+    draft.add_page(count).unwrap();
+    draft.delete_page(0).unwrap();
+    files::save(dir, &draft, draft.layout(), "Pages", None).unwrap();
+    let mut fresh = sample::load();
+    let saved = files::load(dir, &fresh).unwrap().remove(0).layout.unwrap();
+    assert_eq!(&saved, draft.layout());
+    fresh.replace_layout(saved).unwrap();
+    assert_eq!(fresh.page_count(), count);
+    assert!(
+        fresh.layout()[&List::Page(count - 1)]
+            .iter()
+            .all(|id| id.is_gap())
+    );
+    let shelved = fresh
+        .preview()
+        .iter()
+        .filter(|change| change.to.list == List::Shelf)
+        .count();
+    assert_eq!(shelved, items);
+}
