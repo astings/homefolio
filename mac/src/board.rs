@@ -272,14 +272,17 @@ pub(super) enum Popup {
 
 type Run = Box<dyn Fn(&mut Editor, &mut Window, &mut Context<Editor>)>;
 
-struct Board {
-    target: Option<Position>,
+#[derive(Default)]
+pub(super) struct Board {
+    pub(super) target: Option<Position>,
     shifted: Vec<PlacementId>,
     // Where the selection would go, and the layout it would make. No layout means refused.
     to: Option<Position>,
     next: Option<Layout>,
     // The page cell a dragged item is aimed at, when it is over its own tile.
     anchor: Option<(usize, usize)>,
+    // The item a drag would insert before, or after when true.
+    insert: Option<(Position, bool)>,
     // The selection would move. Its own tiles fade so the outlines read.
     moving: bool,
     // A sheet covers the pages, so their icons leave the tab order.
@@ -309,7 +312,7 @@ impl Editor {
         }
     }
 
-    fn feedback(&self, board: &mut Board, dragging: bool) -> String {
+    pub(super) fn feedback(&self, board: &mut Board, dragging: bool) -> String {
         if self.confirm_reset {
             return "Discard every edit and clear undo history? Press Esc to keep editing.".into();
         }
@@ -340,13 +343,20 @@ impl Editor {
                 } else {
                     ""
                 };
-                let anchor = self.anchor.filter(|_| dragging);
-                let proposed = match anchor {
-                    Some((list, row, column)) => {
+                let anchor = self.anchor.filter(|a| dragging && a.0 == pos.list);
+                let edge = self.edge.filter(|&(at, _)| dragging && at == pos);
+                let proposed = match (anchor, edge) {
+                    (Some((list, row, column)), _) => {
                         board.anchor = Some((row, column));
                         self.draft.proposed_at(&self.selected, list, row, column)
                     }
-                    None => self.draft.proposed(&self.selected, to),
+                    (None, Some((at, after))) => {
+                        board.insert = edge;
+                        let index = at.index + usize::from(after);
+                        self.draft
+                            .proposed_insert(&self.selected, Position { index, ..at })
+                    }
+                    (None, None) => self.draft.proposed(&self.selected, to),
                 };
                 let to = if anchor.is_some() { pos } else { to };
                 board.to = Some(to);
@@ -366,18 +376,26 @@ impl Editor {
                             .collect();
                         let snapshot = self.draft.snapshot();
                         let widget = self.selected.iter().any(|&id| snapshot.widget(id));
-                        let action = match board.shifted.as_slice() {
-                            [] => {
+                        let action = match (board.insert, board.shifted.as_slice()) {
+                            (Some((at, after)), shifted) => format!(
+                                "Insert {selection} {} {} · shifts {}",
+                                if after { "after" } else { "before" },
+                                self.item(at).map_or("", |id| self.name(id)),
+                                shifted.len()
+                            ),
+                            (None, []) => {
                                 // Where it lands, which a widget clamps inside the page.
                                 let next = board.next.as_ref().expect("next");
                                 let landing = positions(next, self.selected[0]).unwrap_or(to);
                                 format!("Place {selection} at {}", self.location_in(next, landing))
                             }
-                            [other] if !widget => {
+                            (None, [other]) if !widget => {
                                 format!("Swap {selection} with {}", self.name(*other))
                             }
-                            [_] => format!("Move {selection} · moves 1 other"),
-                            others => format!("Move {selection} · moves {} others", others.len()),
+                            (None, [_]) => format!("Move {selection} · moves 1 other"),
+                            (None, others) => {
+                                format!("Move {selection} · moves {} others", others.len())
+                            }
                         };
                         return format!("{prefix}{action}");
                     }
@@ -407,12 +425,14 @@ impl Editor {
             }),
         )
         .drag_over::<PlacementId>(|s, _, _, _| s.bg(rgba(0xffffff38)).border_color(rgb(WHITE)))
-        .on_drop(cx.listener(
-            move |this, _: &PlacementId, window, cx| match this.anchor.take() {
-                Some(cell) => this.place_at_cell(cell, window, cx),
-                None => this.place(this.drop_at(pos), window, cx),
-            },
-        ))
+        .on_drop(cx.listener(move |this, _: &PlacementId, window, cx| {
+            let anchor = this.anchor.take().filter(|a| a.0 == pos.list);
+            match (anchor, this.edge.take().filter(|e| e.0 == pos)) {
+                (Some(cell), _) => this.place_at_cell(cell, window, cx),
+                (None, Some((_, after))) => this.insert(pos, after, window, cx),
+                (None, None) => this.place(this.drop_at(pos), window, cx),
+            }
+        }))
     }
 
     fn folder(&self, id: PlacementId, side: f32) -> Div {
@@ -784,6 +804,51 @@ impl Editor {
                     .child(img(self.glyph("shift", LIGHT.ink)).size(px(12.))),
             );
         }
+        // A single app or folder dragged over another: the outer quarters insert, the middle
+        // swaps or drops into a folder.
+        let snapshot = self.draft.snapshot();
+        let inserts = matches!(self.selected.as_slice(), [one] if *one != id && !snapshot.widget(*one))
+            && movable
+            && !widget
+            && !frame.flow
+            && matches!(pos.list, List::Page(_) | List::Dock | List::Folder(..));
+        if inserts {
+            tile = tile.on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<PlacementId>, _, cx| {
+                    let (at, bounds) = (event.event.position, event.bounds);
+                    if !bounds.contains(&at) {
+                        return;
+                    }
+                    let x = (at.x - bounds.origin.x) / bounds.size.width;
+                    let edge = (!(0.25..=0.75).contains(&x)).then_some((pos, x > 0.75));
+                    if this.edge != edge || this.hover != Some(pos) {
+                        this.edge = edge;
+                        this.hover = Some(pos);
+                        cx.notify();
+                    }
+                },
+            ));
+        }
+        if let Some((_, after)) = board.insert.filter(|(at, _)| *at == pos) {
+            tile = tile.child(
+                div()
+                    .absolute()
+                    .top(px(side * 0.1))
+                    .bottom(px(side * 0.1))
+                    .w(px(4.))
+                    .rounded_full()
+                    .bg(rgb(WHITE))
+                    .shadow_md()
+                    .map(|bar| {
+                        if after {
+                            bar.right(px(-3.))
+                        } else {
+                            bar.left(px(-3.))
+                        }
+                    })
+                    .debug_selector(|| "insert-bar".into()),
+            );
+        }
         tile = tile.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -805,6 +870,7 @@ impl Editor {
                 this.query = None;
                 this.hover = None;
                 this.anchor = None;
+                this.edge = None;
                 this.confirm_reset = false;
                 this.status.clear();
                 if !this.selected.contains(id) {
@@ -1911,6 +1977,7 @@ impl Render for Editor {
             to: None,
             next: None,
             anchor: None,
+            insert: None,
             moving: false,
             inert: false,
         };

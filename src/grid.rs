@@ -18,7 +18,7 @@ pub(crate) fn free(columns: usize, rows: usize, placed: &Placed, cell: &Cell) ->
         && !placed.iter().any(|(_, other)| overlaps(other, cell))
 }
 
-fn at(columns: usize, start: usize, (width, height): (usize, usize)) -> Cell {
+pub(crate) fn at(columns: usize, start: usize, (width, height): (usize, usize)) -> Cell {
     Cell {
         row: start / columns,
         column: start % columns,

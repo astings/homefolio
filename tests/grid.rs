@@ -577,3 +577,146 @@ fn a_widget_moves_to_a_cell_under_its_own_footprint() {
     );
     assert_eq!(draft.layout(), &before);
 }
+
+// Ids whose position changed between two layouts, sorted.
+fn changed(draft: &Draft, before: &Layout) -> Vec<PlacementId> {
+    let mut ids: Vec<_> = draft
+        .preview_layout(before)
+        .unwrap()
+        .into_iter()
+        .map(|change| change.id)
+        .collect();
+    ids.sort();
+    ids
+}
+
+fn sorted<const N: usize>(mut ids: [PlacementId; N]) -> Vec<PlacementId> {
+    ids.sort();
+    ids.to_vec()
+}
+
+#[test]
+fn inserting_before_or_after_an_app_shifts_until_the_first_gap() {
+    let mut draft = draft();
+    let maps = draft.layout()[&Page(0)][2];
+    let calls = draft.layout()[&Dock][0];
+    let unplaced = draft.layout()[&Library][0];
+    // Row 2 of the first page: Calls, the unplaced app, then two gaps.
+    for (id, column) in [(calls, 0), (unplaced, 1)] {
+        let to = at(Page(0), entry(&draft, Page(0), 2, column));
+        draft.move_item(id, to).unwrap();
+    }
+    let before = draft.layout().clone();
+    let revision = draft.revision();
+
+    // Before Calls: Maps takes its cell, Calls and the unplaced app shift by one and stop at
+    // the first gap.
+    let to = at(Page(0), entry(&draft, Page(0), 2, 0));
+    let proposed = draft.proposed_insert(&[maps], to).unwrap();
+    unchanged(&draft, &before, revision);
+    draft.insert_items(&[maps], to).unwrap();
+    assert_eq!(draft.layout(), &proposed);
+    assert_eq!(draft.revision(), revision + 1, "one undo step");
+    assert_eq!(place(&draft, maps), (Page(0), 2, 0));
+    assert_eq!(place(&draft, calls), (Page(0), 2, 1));
+    assert_eq!(place(&draft, unplaced), (Page(0), 2, 2));
+    assert_eq!(changed(&draft, &before), sorted([maps, calls, unplaced]));
+    assert!(draft.undo());
+    assert_eq!(draft.layout(), &before);
+    assert!(draft.redo());
+    assert_eq!(draft.layout(), &proposed);
+    assert!(draft.undo());
+
+    // After Calls is before the next entry: Calls stays, the unplaced app shifts.
+    let next = draft.layout()[&Page(0)]
+        .iter()
+        .position(|&id| id == calls)
+        .unwrap()
+        + 1;
+    draft.insert_items(&[maps], at(Page(0), next)).unwrap();
+    assert_eq!(place(&draft, calls), (Page(0), 2, 0));
+    assert_eq!(place(&draft, maps), (Page(0), 2, 1));
+    assert_eq!(place(&draft, unplaced), (Page(0), 2, 2));
+    assert_eq!(changed(&draft, &before), sorted([maps, unplaced]));
+    assert!(draft.undo());
+    assert_eq!(draft.layout(), &before);
+}
+
+#[test]
+fn an_insert_skips_widgets_and_protected_records_without_moving_them() {
+    // Before the folder: the folder skips the widget's cells and takes the cell Maps freed by
+    // moving first. Nothing else moves.
+    let mut draft = draft();
+    let page = draft.layout()[&Page(0)].clone();
+    let (folder, widget, maps) = (page[0], page[1], page[2]);
+    let before = draft.layout().clone();
+    draft.insert_items(&[maps], at(Page(0), 0)).unwrap();
+    assert_eq!(place(&draft, maps), (Page(0), 0, 0));
+    assert_eq!(place(&draft, widget), (Page(0), 0, 1));
+    assert_eq!(place(&draft, folder), (Page(0), 0, 3));
+    assert_eq!(changed(&draft, &before), sorted([maps, folder]));
+
+    // Before Beta in Alpha, Beta, Timetable, opaque: Beta skips both records.
+    let mut draft = protected_after_apps();
+    let page = draft.layout()[&Page(1)].clone();
+    let (alpha, beta, timetable, opaque) = (page[0], page[1], page[2], page[3]);
+    // From the App Library, so no other list shifts.
+    let unplaced = draft.layout()[&Library][0];
+    let before = draft.layout().clone();
+    draft.insert_items(&[unplaced], at(Page(1), 1)).unwrap();
+    assert_eq!(place(&draft, alpha), (Page(1), 0, 0));
+    assert_eq!(place(&draft, unplaced), (Page(1), 0, 1));
+    assert_eq!(place(&draft, timetable), (Page(1), 0, 2));
+    assert_eq!(place(&draft, opaque), (Page(1), 0, 3));
+    assert_eq!(place(&draft, beta), (Page(1), 1, 0));
+    assert_eq!(changed(&draft, &before), sorted([unplaced, beta]));
+    // A widget is not inserted.
+    let widget = draft.layout()[&Page(0)][1];
+    assert!(matches!(
+        draft.proposed_insert(&[widget], at(Page(1), 0)),
+        Err(Error::UnsupportedWidget(_))
+    ));
+}
+
+#[test]
+fn an_insert_with_no_gap_after_it_is_refused() {
+    let mut draft = draft();
+    let maps = draft.layout()[&Page(0)][2];
+    let calls = draft.layout()[&Dock][0];
+    let last = at(Page(0), entry(&draft, Page(0), 5, 3));
+    draft.move_item(calls, last).unwrap();
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    let last = at(Page(0), entry(&draft, Page(0), 5, 3));
+    assert_eq!(
+        draft.insert_items(&[maps], last),
+        Err(Error::Overflow(Page(0)))
+    );
+    let end = at(Page(0), draft.layout()[&Page(0)].len());
+    assert_eq!(
+        draft.proposed_insert(&[maps], end),
+        Err(Error::Overflow(Page(0)))
+    );
+    unchanged(&draft, &layout, revision);
+}
+
+#[test]
+fn an_insert_in_the_dock_keeps_it_closed_up_and_within_capacity() {
+    let mut draft = draft();
+    let (calls, dock_maps) = (draft.layout()[&Dock][0], draft.layout()[&Dock][1]);
+    let maps = draft.layout()[&Page(0)][2];
+    let unplaced = draft.layout()[&Library][0];
+    draft.insert_items(&[maps], at(Dock, 1)).unwrap();
+    assert_eq!(draft.layout()[&Dock], [calls, maps, dock_maps]);
+    // Within the dock, the mover leaves first: Calls after Maps.
+    draft.insert_items(&[calls], at(Dock, 2)).unwrap();
+    assert_eq!(draft.layout()[&Dock], [maps, calls, dock_maps]);
+    draft.insert_items(&[unplaced], at(Dock, 0)).unwrap();
+    assert_eq!(draft.layout()[&Dock].len(), 4);
+    let folder = draft.layout()[&Page(0)][0];
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    assert_eq!(
+        draft.insert_items(&[folder], at(Dock, 1)),
+        Err(Error::Overflow(Dock))
+    );
+    unchanged(&draft, &layout, revision);
+}

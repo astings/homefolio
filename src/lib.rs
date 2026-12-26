@@ -251,6 +251,80 @@ impl Draft {
         self.replace_layout(self.proposal(ids, to, None)?)
     }
 
+    /// The layout `insert_items` would commit.
+    pub fn proposed_insert(&self, ids: &[PlacementId], before: Position) -> Result<Layout, Error> {
+        self.snapshot.settle(&self.insertion(ids, before)?)
+    }
+
+    /// Insert apps or folders in front of the entry at `before`, as a single undoable change.
+    /// For "after X" pass the entry following X; `before.index` may equal the list length.
+    /// The movers leave first. On a page they take that cell and the items from there on shift
+    /// one cell forward in reading order until a free cell absorbs them. Cells of widgets and
+    /// protected records are skipped and never move. In other lists they are spliced in.
+    pub fn insert_items(&mut self, ids: &[PlacementId], before: Position) -> Result<(), Error> {
+        self.replace_layout(self.insertion(ids, before)?)
+    }
+
+    fn insertion(&self, ids: &[PlacementId], before: Position) -> Result<Layout, Error> {
+        let target = self
+            .layout
+            .get(&before.list)
+            .ok_or(Error::InvalidList(before.list))?;
+        if before.index > target.len() {
+            return Err(Error::InvalidPosition(before));
+        }
+        if ids.is_empty() || ids.iter().any(|id| id.is_gap()) {
+            return Err(Error::Unknown(PlacementId::GAP));
+        }
+        let snapshot = &self.snapshot;
+        if let Some(&id) = ids.iter().find(|&&id| !snapshot.movable(id)) {
+            return Err(Error::Fixed(id));
+        }
+        if ids.iter().any(|&id| snapshot.size(id) != (1, 1)) {
+            return Err(Error::UnsupportedWidget(before));
+        }
+        let mut work = Work::new(self);
+        ids.iter().for_each(|&id| work.take(id));
+        let List::Page(_) = before.list else {
+            // The first entry from `before` on that stays, or the end.
+            let next = target[before.index..].iter().find(|id| !ids.contains(id));
+            let list = work.lists.get_mut(&before.list).expect("list");
+            let index = next.map_or(list.len(), |next| {
+                list.iter().position(|id| id == next).expect("kept")
+            });
+            list.splice(index..index, ids.iter().copied());
+            return Ok(work.finish());
+        };
+        let (columns, rows) = snapshot.grid(before.list);
+        let start = self
+            .slots(before.list)
+            .get(before.index)
+            .map_or(columns * rows, |cell| cell.row * columns + cell.column);
+        let placed = work.pages.get_mut(&before.list).expect("page");
+        let mut carry: std::collections::VecDeque<_> = ids.iter().copied().collect();
+        for number in start..columns * rows {
+            let Some(&id) = carry.front() else { break };
+            let unit = grid::at(columns, number, (1, 1));
+            match placed
+                .iter_mut()
+                .find(|(_, cell)| grid::overlaps(cell, &unit))
+            {
+                None => placed.push((id, unit)),
+                Some((other, cell)) => {
+                    if !snapshot.movable(*other) || (cell.width, cell.height) != (1, 1) {
+                        continue;
+                    }
+                    carry.push_back(std::mem::replace(other, id));
+                }
+            }
+            carry.pop_front();
+        }
+        if !carry.is_empty() {
+            return Err(Error::Overflow(before.list));
+        }
+        Ok(work.finish())
+    }
+
     /// Move one page item by whole cells under the same rules. Past the left or right
     /// edge it goes to the neighbouring page, same row, far column.
     pub fn nudge(&mut self, id: PlacementId, rows: isize, columns: isize) -> Result<(), Error> {

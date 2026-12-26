@@ -139,6 +139,9 @@ struct Editor {
     // The page cell under the pointer while a dragged item is over its own tile. The entry
     // there is the item itself, so the cell is the target.
     anchor: Option<(List, usize, usize)>,
+    // An app or folder dragged over the outer quarter of another inserts before it, or after
+    // it on the right edge, instead of swapping.
+    edge: Option<(Position, bool)>,
     popup: Option<(gpui::Point<gpui::Pixels>, board::Popup)>,
     // Where a dragged page caption would land, as an insertion index between pages.
     page_drop: Option<usize>,
@@ -186,6 +189,7 @@ impl Editor {
             selected: Vec::new(),
             hover: None,
             anchor: None,
+            edge: None,
             popup: None,
             page_drop: None,
             query: None,
@@ -238,6 +242,7 @@ impl Editor {
         self.selected.clear();
         self.hover = None;
         self.anchor = None;
+        self.edge = None;
         self.popup = None;
         self.page_drop = None;
         self.query = None;
@@ -530,6 +535,15 @@ impl Editor {
     fn place(&mut self, pos: Position, window: &mut Window, cx: &mut Context<Self>) {
         let to = destination(&self.draft, &self.selected, pos);
         self.commit_move(|draft, ids| draft.move_items(ids, to), window, cx);
+    }
+
+    // Insert the selection before the item at `pos`, or after it.
+    fn insert(&mut self, pos: Position, after: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let before = Position {
+            index: pos.index + usize::from(after),
+            ..pos
+        };
+        self.commit_move(|draft, ids| draft.insert_items(ids, before), window, cx);
     }
 
     // Place the selection with its top-left at a page cell.
@@ -825,6 +839,15 @@ impl Editor {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                         self.find(text.trim().to_owned(), 0, window, cx);
                     }
+                }
+                _ => return,
+            }
+        } else if key.modifiers.alt && !key.modifiers.control && k == "enter" {
+            // Option-Return inserts the selection before the focused item.
+            let focused = self.focused(window).filter(|&pos| self.item(pos).is_some());
+            match focused {
+                Some(pos) if !self.selected.is_empty() && self.query.is_none() && !self.review => {
+                    self.insert(pos, false, window, cx)
                 }
                 _ => return,
             }

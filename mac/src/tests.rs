@@ -835,3 +835,89 @@ fn the_wallpaper_control_opens_the_picker_when_it_has_one_choice() {
     cx.simulate_click(control, Default::default());
     assert!(editor.read_with(cx, |e, _| e.popup.is_some()));
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_app_dropped_on_the_left_edge_of_another_inserts_before_it() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let (camera, weather, podcasts, at) = editor.read_with(cx, |e, _| {
+        let id = |name| e.item(found(e, name)).unwrap();
+        let at = found(e, "Weather").index;
+        (id("Camera"), id("Weather"), id("Podcasts"), at)
+    });
+    let start = cx.debug_bounds("Page(0)-3").unwrap().center();
+    let tile = cx.debug_bounds(format!("Page(0)-{at}").leak()).unwrap();
+    let edge = tile.origin + point(tile.size.width * 0.1, tile.size.height * 0.5);
+    cx.simulate_mouse_move(start, None, mods);
+    cx.simulate_mouse_down(start, left, mods);
+    cx.simulate_mouse_move(start + point(px(6.), px(2.)), Some(left), mods);
+    draw(cx);
+    cx.simulate_mouse_move(edge, Some(left), mods);
+    draw(cx);
+    assert!(cx.debug_bounds("insert-bar").is_some());
+    assert!(
+        cx.debug_bounds(format!("outline-{weather:?}").leak())
+            .is_some()
+    );
+    let status = editor.update(cx, |e, cx| {
+        let mut board = board::Board::default();
+        board.target = e.hover;
+        e.feedback(&mut board, cx.has_active_drag())
+    });
+    assert_eq!(status, "Insert Camera before Weather · shifts 5");
+    cx.simulate_mouse_up(edge, left, mods);
+    draw(cx);
+    editor.read_with(cx, |e, _| {
+        let cell = |id| {
+            let c = cell_of(e, id);
+            (c.row, c.column)
+        };
+        assert_eq!(cell(camera), (2, 1));
+        assert_eq!(cell(weather), (2, 2));
+        assert_eq!(cell(podcasts), (3, 2));
+        assert_eq!(e.draft.preview().len(), 6);
+        assert_eq!(e.edge, None);
+    });
+    // The middle of a tile still swaps.
+    cx.simulate_keystrokes("cmd-z");
+    editor.update(cx, |e, _| e.slides.clear());
+    draw(cx);
+    let tile = cx.debug_bounds(format!("Page(0)-{at}").leak()).unwrap();
+    cx.simulate_mouse_move(start, None, mods);
+    cx.simulate_mouse_down(start, left, mods);
+    cx.simulate_mouse_move(start + point(px(6.), px(2.)), Some(left), mods);
+    draw(cx);
+    cx.simulate_mouse_move(tile.center(), Some(left), mods);
+    draw(cx);
+    assert!(cx.debug_bounds("insert-bar").is_none());
+    cx.simulate_mouse_up(tile.center(), left, mods);
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.draft.preview().len(), 2);
+        assert_eq!(cell_of(e, weather).row, 1);
+    });
+}
+
+#[test]
+fn option_return_inserts_the_selection_before_the_focused_item() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        let camera = e.item(found(e, "Camera")).unwrap();
+        e.select(camera, cx);
+        let weather = found(e, "Weather");
+        e.go(weather, window, cx);
+    });
+    cx.simulate_keystrokes("alt-enter");
+    editor.read_with(cx, |e, _| {
+        let camera = e.item(found(e, "Camera")).unwrap();
+        let c = cell_of(e, camera);
+        assert_eq!((c.row, c.column), (2, 1));
+        assert_eq!(e.draft.preview().len(), 6);
+    });
+}
