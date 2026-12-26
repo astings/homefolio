@@ -2198,6 +2198,11 @@ impl Render for Editor {
                 .when(fits, |strip| strip.justify_center())
                 .overflow_x_scroll()
                 .track_scroll(&self.scroll)
+                // ponytail: zooms around the active page, not the pinch centre. Anchor on
+                // event.position if that feels wrong.
+                .on_pinch(cx.listener(|this, event: &gpui::PinchEvent, _, cx| {
+                    this.set_zoom(this.zoom * (1. + event.delta), cx);
+                }))
                 .on_drag_move(
                     cx.listener(|this, event: &DragMoveEvent<PlacementId>, _, cx| {
                         this.edge_scroll(event.event.position, event.bounds, cx);
