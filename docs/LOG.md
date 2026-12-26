@@ -5,14 +5,16 @@
 | State | Details |
 | --- | --- |
 | Last completed | [UI1](#2026-12-26--ui1-phase-3-menus-sheets-search-field-and-motion) · canvas redesign, shelf, App Library, menus and sheets merged into main. Simulated only. [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Partial | [UI2](#2026-12-26--ui2-free-placement-pages-and-the-phone-wallpaper) · code complete on `ui/free-grid`, simulated only, not merged. Awaits the owner's review. [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
 | Next | [S09](RELEASE.md#check-the-downloaded-candidate) · check the [hosted run](https://github.com/astings/homefolio/actions/runs/51989910987) before any retry, then test the verified draft download on a clean Apple silicon Mac running macOS 26. |
-| Active owner | UI2 · Claude · `ui/free-grid` in `.claude/worktrees/ui-grid` · page grid with gaps, swaps, widget moves and cards, phone wallpaper, add and delete pages. Owns `src/lib.rs`, `src/snapshot.rs`, `mac/src/board.rs` and `mac/src/layout.rs`. [Design](superpowers/specs/2026-12-26-free-grid-design.md) approved, not yet built. S09 is unaffected. |
-| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. |
+| Active owner | Unclaimed |
+| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2 needs authorization for a read-only USB check of the phone wallpaper, a look at the app in a real window and a merge decision. |
 
 **Starter prompt for the next session**
 
 > Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the last unchecked draft release step. Preserve both local ZIPs and checksums. Leave the release unpublished. Verify the installed download, authorized USB read, separate sample and Work example before checking off S09.
+>
+> UI2 (free placement, pages and the phone wallpaper) awaits the owner's review on `ui/free-grid` in `.claude/worktrees/ui-grid`. Do not merge it without the owner's request.
 
 ## How to hand off
 
@@ -290,3 +292,19 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Limits** — Icons slide after an edit lands. They do not yet make room while a drag hovers. The search field is key-driven with the caret fixed at the end and no input method editor. An edit made during a slide starts the next slide from the resting cell. The menu bar has no Hide, Services or Window menu. Menu items are not disabled when a command cannot run.
 
 **For S09** — The packaged app now has a menu bar. Recheck Quit, Close Window and the shortcuts in the signed bundle. The owner asked for a merge into main after Phase 3. Codex handed over main, and main was merged into this branch before the fast-forward. The packaged build, signing and the draft release were not rerun with the UI1 changes.
+
+### 2026-12-26 — UI2 free placement, pages and the phone wallpaper
+
+**Claude · complete, simulated only · `ui/free-grid` in `.claude/worktrees/ui-grid` · not merged** — The owner asked for apps placed anywhere with gaps and locked positions, movable widgets with a preview of the cells they land on, one row down made easy and widgets that look like more than a bundle name, a swap on drop, the iPhone's wallpaper if possible, and adding, removing and moving pages. The owner decided that a widget dropped on apps sends them to the cells it left and then the nearest empty cells, and that locked placement is the only rule, with **Close gaps on this page** on request. See the [approved design](superpowers/specs/2026-12-26-free-grid-design.md). The owner has not asked for a merge.
+
+**Result** — Pages now store gap entries, so every empty cell is a drop target. One rule in the [model](../src/lib.rs) decides drag, keyboard and MCP moves: place on an empty cell, swap with an item, refuse an app dropped on a widget. A [grid module](../src/grid.rs) holds the cell arithmetic. The [board](../mac/src/board.rs) adds **⌘** arrows, **Close gaps on this page**, an outline of where a move lands, a dashed lock outline for a refusal, widget cards tinted from the owning app and a widget drag within its own tile. Pages can be added, deleted and dragged with an insertion bar. Deleting a page sends its items to the shelf. A page holding a protected record cannot be deleted. After a read, the app requests the phone's wallpaper once, keeps a copy for that phone and shows it unless a picture chosen on the Mac exists. Profiles store empty cells and page lists. Older profiles open packed. MCP page positions are entry indexes. See the [MCP guide](MCP.md#inspect-the-calls).
+
+**Process** — One implementer subagent per task, one whole-branch review and one fix pass. The owner asked for this lighter process during Task 1. The review found four Important issues, all fixed: a wallpaper failure ended a working read, a protected record could be written at a different place when an item before it left the page (now refused), a widget could not be dragged one row down by mouse, and the organizer failed around a protected record.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace`, `git diff --check` and `git diff --cached --check` passed at the closing commit. Offscreen Metal screenshots from a temporary main-thread harness covered the widget outline, a refusal, the shelf and a drag within a widget's own tile. The harness was removed. The wallpaper tests use a fake SpringBoard stream. No phone was accessed in this session. Not run: `./mac/package.sh`, the packaged or signed app, a real window, a real mouse drag, the real menu bar, the wallpaper read on hardware and the reconnect after a wallpaper timeout. The wallpaper bound of 4096 px and 16 MiB is a guess to check at the first authorized read. See the [limits](RESEARCH.md#simulated-checks-and-limits).
+
+**Behaviours to know** — Dragging onto a folder always puts the app inside it, and **Shift-Return** swaps with the folder. Adding or deleting a page lists every item on later pages as changed in the review, because their page numbers change. **Use iPhone wallpaper** removes the picture chosen on the Mac without asking. A widget now matches a search for its owning app's name. A protected record blocks edits that would change its written place.
+
+**Decision or blocker** — Tidy item T2 is not done: folding the widget name fallback into `layout::name` needs a `Cow` return type across about 40 call sites. The owner can resolve three things: authorize a read-only USB check of the wallpaper, look at the app in a real window, and decide on a merge. Nothing else depends on them. S09 is unaffected and its next action stands.
+
+**For S05** — Gaps and empty pages are editor-only. `materialize` writes page items in reading order without gaps and writes an empty page as an empty list. None of this has been tried on a device. Treat the layout the editor shows as a draft that may differ from what iOS keeps, and include empty cells and an empty page in the first physical comparison.

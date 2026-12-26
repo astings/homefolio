@@ -65,8 +65,8 @@ The client handles [initialization](https://modelcontextprotocol.io/specificatio
 }
 ```
 
-Page numbers and indexes start at zero. A list can be `"dock"`, a page like `{"page":4}` or a folder page like `{"folder":[2,0]}` for the first page of folder ID 2. The App Library and the shelf are never shared, and widgets are reported as not movable. Remove all sources before counting final list positions. Use each movable ID and destination at most once.
+Page numbers and indexes start at zero. A list can be `"dock"`, a page like `{"page":4}` or a folder page like `{"folder":[2,0]}` for the first page of folder ID 2. The App Library and the shelf are never shared, and widgets are reported as not movable. On a page, `index` is an entry index and empty cells are valid destinations. `read_draft` does not list them, so a page's items can have gaps between their indexes. A destination that holds another item must be the old place of one of the moved items. An index past the last entry is refused. In the dock and folders, count final list positions after removing every source. Use each movable ID and destination at most once.
 
-A successful proposal returns the share, revision and all `changes`, including displaced items. Files moves from page 2, index 8 to page 5, index 7.
+A successful proposal returns the share, revision and every change. A source on a page leaves an empty cell and does not shift the rest of the page. Files moves from page 2, index 8 to page 5, index 7.
 
 A stale revision, invented ID or invalid move returns a tool error with `isError: true`. Read again after an edit and build a fresh proposal. A call to an unknown tool such as `apply` gets a protocol error. Neither error changes the draft.
