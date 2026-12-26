@@ -5,14 +5,14 @@
 | State | Details |
 | --- | --- |
 | Last completed | [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [S09](#2026-12-26--s09) · private rehearsal prepared. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09](RELEASE.md#one-time-setup) · confirm team access and a protected private copy before the first signed run. Test the download on a clean Mac. |
+| Partial | [S09](#2026-12-26--s09-private-ci) · private CI built 4.1. Apple accepted it after signing on the Mac. Gatekeeper and MCP passed locally. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · test the private download of build 4.1 on a clean Apple silicon Mac running macOS 26. |
 | Active owner | Unclaimed |
-| Open input | Owner chose public source and private candidates. No private copy or credentials configured. No device write or restore authorization. |
+| Open input | Private branch protection unavailable on the current GitHub plan. Both signing workflows disabled. No GitHub signing credentials configured. No device write or restore authorization. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the private setup check with the owner. Leave signing disabled in the public repo. Confirm the protected environment before dispatching. Check the installed download, authorized USB read, separate sample and Work example. Record the evidence before checking off S09.
+> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 with the accepted 4.1 ZIP in dist/ci-51988096491-1/. Preserve both ZIPs and checksums. No new submission is needed. Keep hosted signing disabled pending protection or an explicit change from the owner. Verify the installed download, authorized USB read, separate sample and Work example before checking off S09.
 
 ## How to hand off
 
@@ -218,3 +218,35 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Simulation** — A temporary shell harness used fake keychain, signing, Apple service and policy responses alongside real packaging, signature and MCP checks. Each missing secret, a different team, changed plist, rejected submission, warning or policy failure stopped the affected check. Simulated success produced notes and a ZIP that passed `shasum -a 256 -c SHA256SUMS`. No real Developer ID signature, Apple submission, private CI run, clean Mac or phone access.
 
 **For S09** — The [S08 installation checks](#2026-12-25--s08-sample-access) remain open. The owner requested preparation only for the private copy. Confirm the Apple team and account role, arrange the protected environment with the owner, then follow the [download checklist](RELEASE.md#check-the-downloaded-candidate). S10 still needs a verified signed candidate.
+
+### 2026-12-26 — S09 local signing
+
+**Codex · partial · main** — Following [S09](#2026-12-26--s09), the owner authorized creation of a private staging copy at `39c3238`. Its Mac CI passed. The `macos-rehearsal` environment allows only the main branch. GitHub returned 403 when enabling branch protection. Confirmed main remained unprotected, disabled signing in the private copy and confirmed public signing stayed disabled. No secrets uploaded. The owner chose [local signing and notarization](RELEASE.md#sign-and-notarize-on-this-mac) and deferred private CI.
+
+**Local checks** — Ran `MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --locked --offline --release -p homefolio-mac`, `./mac/package.sh --candidate 1.1`, `./mac/sign.sh --local`, `codesign --verify --strict target/candidate/Homefolio.app` and `./mac/check-mcp.sh target/candidate/Homefolio.app`. The owner approved the Keychain prompt. Verified Developer ID Application, timestamp, hardened runtime and both MCP tools. The signed executable was built from `39c3238`. No exported certificate or password was needed.
+
+**Simulation** — The Terminal script uses Apple's native Keychain prompt and requires confirmation before submission. An Expect harness with invented responses checked the new profile and existing profile paths, cancellation, acceptance and checksum. The CI simulation also covered missing credentials, a mismatched team, rejection, warning, duplicate submission and policy failure. Bash syntax, workflow assertions, relative links and Git whitespace checks passed.
+
+**For S09** — The [Terminal helper](../mac/notarize.command) was opened for the owner. The signed app passed its local checks. Apple acceptance and staging remain unverified. Check for an existing submission before running the helper. Keep private CI disabled until branch protection is available. The [clean Mac check](RELEASE.md#check-the-downloaded-candidate) and authorized phone read are still outstanding.
+
+### 2026-12-26 — S09 local notarization
+
+**Codex · partial · main** — The owner completed the [local signing follow-up](#2026-12-26--s09-local-signing). Apple's result and log both reported **Accepted** with zero issues. The submission ID and submitted archive digest matched the log. The private output in `dist/` contains `Homefolio-0.1.0-1.1-arm64.zip`, `SHA256SUMS` and `NOTES.md` for `39c3238`. No new submission or publication.
+
+**Checks** — On the development Mac running macOS 27.2.1, ran `shasum -a 256 -c SHA256SUMS` in `dist/` and extracted the final ZIP into a fresh temporary directory with `ditto -x -k`. Verified arm64, macOS 26.0 minimum, bundle ID, version, executable match, Developer ID Application signature, timestamp and hardened runtime. On that copy, `codesign --verify --strict`, `xcrun stapler validate`, `syspolicy_check distribution`, `spctl --assess --type execute --verbose=4` and `./mac/check-mcp.sh` all passed. Gatekeeper reported Notarized Developer ID. The server returned the expected version and both tools. No phone access.
+
+**For S09** — Keep the existing ZIP intact and follow the [clean Mac checklist](RELEASE.md#check-the-downloaded-candidate) using a private download. Installed USB and MCP verification and a protected private CI rehearsal remain open.
+
+### 2026-12-26 — S09 private CI
+
+**Codex · partial · main** — The owner opened the [build 1.1 ZIP](#2026-12-26--s09-local-notarization) and confirmed the app worked. The clean Mac, installed MCP and authorized USB checks are still open. GitHub returned 403 for private branch protection. The private repo has one writer, its owner. Public signing remains disabled.
+
+**Build** — At `b9240e1`, [manual CI](../.github/workflows/ci.yml) on private main runs workspace checks, builds the release executable and tests the packaged MCP server without Apple credentials. The [local helper](../mac/finish-ci.sh) checks the source commit and artifact digest before signing in an isolated checkout. The first local build number `1.1` is reserved.
+
+**Simulation** — With a temporary Git repository, synthetic artifact and stubbed GitHub CLI, a wrong source, branch, trigger, workflow, commit, run result or digest stopped the helper. A valid run reached the simulated Apple step once. Repeating the same attempt stopped before signing. Bash syntax, workflow assertions, relative links and Git whitespace checks passed.
+
+**Real run** — Private run `51988096491` passed formatting, Clippy, workspace tests, development and release packaging and MCP. Verified the artifact's SHA-256, arm64 architecture and minimum macOS 26.0. Ran `./mac/finish-ci.sh 51988096491` on the Mac. Apple accepted build **4.1** with zero issues. The submission ID and submitted archive digest matched the log. The local Keychain held the credentials throughout. No signed ZIP was uploaded to GitHub.
+
+**Verification** — Independently extracted the final ZIP with `ditto -x -k` and checked the executable against the signed app, version, bundle ID, Developer ID signature, hardened runtime and timestamp. Ran `codesign --verify --strict`, `xcrun stapler validate`, `syspolicy_check distribution`, `spctl --assess --type execute --verbose=4` and `./mac/check-mcp.sh`. All passed on the development Mac. Preserved the ZIP, notes and checksum outside Cargo's target directory in `dist/ci-51988096491-1/`. Ran `shasum -a 256 -c SHA256SUMS` there and in the original `dist/`. Both passed.
+
+**For S09** — Use the [download checklist](RELEASE.md#check-the-downloaded-candidate) with build 4.1. No phone was accessed. The [private CI and Keychain path](RELEASE.md#build-in-private-ci-and-notarize-on-the-mac) is verified. Hosted signing remains disabled in both repositories. No signing secrets were uploaded.
