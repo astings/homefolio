@@ -91,4 +91,6 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [ ] **Deliver the updater, publication workflow and recovery runbook.** Use the S02 choice and S09 artifacts. Automate update signing, feed generation, artifact checks and publication from a trusted release trigger. Make automatic checks and installation preferences clear. Defer restarts while editing or writing.
 
+**Partial** — [Sparkle and private staging](../../UPDATES.md) are opt-in. A [disposable app](../../RESEARCH.md#s10-update-rehearsal) updated over loopback after two failed downloads. CI stops at a draft. Promotion to a private HTTPS directory is a separate operator action. Two notarized Homefolio builds, clean Mac verification, the preceding open checks and launch authorization are still required.
+
 **Pass when** a clean Mac installs candidate A and updates to B through a staging feed. Profiles and recovery data survive. A tampered update, interrupted download or failed notarization leaves the last good version usable. Rehearse withdrawing a bad release. Confirm all preceding product checks, publish supported configurations and limitations, and obtain release authorization before the first public launch.

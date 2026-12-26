@@ -6,6 +6,8 @@ Use [Mac draft release](https://github.com/astings/homefolio/actions/workflows/r
 
 ## Run a rehearsal
 
+Leave **Include Sparkle and a signed private staging feed** unchecked for S09. For the two new S10 candidates, follow the [staging and withdrawal runbook](UPDATES.md). Build 6.2 predates the updater and stays unpublished.
+
 1. Complete [one-time setup](#one-time-setup). Review the exact main commit, including the workflow, scripts, dependencies and version in [mac/Cargo.toml](../mac/Cargo.toml).
 2. As `astings`, choose **Actions → Mac draft release → Run workflow → main**. Wait for both jobs to pass. Other accounts, branches, tags, push events and pull requests cannot start this signing path.
 3. Open [Releases](https://github.com/astings/homefolio/releases). Choose the completed **Homefolio** draft matching the run. Download the ZIP, `SHA256SUMS` and `NOTES.md` for the [clean Mac check](#check-the-downloaded-candidate). Keep the draft unpublished throughout S09. Review [dependency notices](RESEARCH.md#s01-results) before wider distribution.

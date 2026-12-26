@@ -5,14 +5,14 @@
 | State | Details |
 | --- | --- |
 | Last completed | [UI1](#2026-12-26--ui1-phase-3-menus-sheets-search-field-and-motion) · canvas redesign, shelf, App Library, menus and sheets merged into main. Simulated only. [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [S09](#2026-12-26--s09-verified-draft) · hosted notarization passed. Draft 6.2 passed Gatekeeper and MCP after download. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · test the existing 6.2 draft on a clean Apple silicon Mac running macOS 26. |
-| Active owner | Unclaimed |
+| Partial | [S10](#2026-12-26--s10-private-updates) · integrated on `s10/updates`. Disposable upgrade passed. Two notarized Homefolio candidates still needed. [S09](#2026-12-26--s09-verified-draft) · hosted notarization passed. Draft 6.2 passed Gatekeeper and MCP after download. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · test the existing 6.2 draft on a clean Apple silicon Mac running macOS 26. [S10](UPDATES.md#one-time-staging-setup) · agree on private hosting and key custody. |
+| Active owner | S10 unclaimed. UI2 is separate on `ui/free-grid`. |
 | Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 with the unpublished 6.2 draft from the public repository. Keep the existing ZIPs and checksums. No new submission is needed. Verify the clean installation, UI1 menus, authorized USB read, separate sample and Work example before checking off S09.
+> Read AGENTS.md, docs/LOG.md, docs/RELEASE.md and docs/UPDATES.md. Keep the 6.2 draft unchanged for the open S09 clean Mac check. Review the S10 worktree and coordinate integration with UI2. Before any S10 release dispatch, confirm the private HTTPS destination and the owner’s staging key setup. Use two new update-enabled builds. Keep releases unpublished.
 
 ## How to hand off
 
@@ -308,3 +308,13 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Privacy and tag** — The release run created zero Actions artifacts. GitHub returned 404 for anonymous API requests to the draft and each asset. The final draft edit initially cleared its proposed tag. Supplying the tag and commit explicitly retained `v0.1.0-build.6.2` and all verified digests on the unpublished draft. Applied the same edit to the [helper](../mac/draft.sh) and checked it with a simulated run. Removed the empty 5.2 draft. Only the verified draft remains.
 
 **For S09** — Open the draft as the owner and follow the [installation checklist](RELEASE.md#check-the-downloaded-candidate) on a clean Mac. Check the UI1 shortcuts, Quit and Close Window in the installed app. Preserve the ZIP and keep the draft unpublished.
+
+### 2026-12-26 — S10 private updates
+
+**Codex integrator and three agents · partial · `s10/updates` in `.claude/worktrees/s10`** — Started from `b595bd6` while UI2 worked separately. The [Mac bridge](../mac/updates.m) and [restart checks](../mac/src/updates.rs) landed in `efa6104`. Merged packaging (`90be382`), feed (`b14ff2d`) and private promotion (`f3e22b5`) at `a9665cc`. [Manual CI](../.github/workflows/rehearsal.yml) and integration checks landed in `02cbdc8`. Daily checks require opt-in and users confirm installations. Default drafts omit Sparkle. The [runbook](UPDATES.md) keeps promotion to a private HTTPS directory separate from the owner-only CI draft.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy --workspace --all-targets --locked --all-features -- -D warnings`, `cargo test --workspace` and `cargo test --workspace --locked --offline --all-features` passed (71 tests in each suite with local MCP sockets). Six baseline MCP tests required socket access. Linking Sparkle only for the app fixed loading the unbundled test runner. Ran the [local rehearsal](UPDATES.md#check-locally-without-release-credentials), `./mac/package.sh`, `./mac/check-mcp.sh target/Homefolio.app`, Bash syntax checks, Ruby workflow assertions, relative Markdown links and Git whitespace checks. Missing Apple credentials stopped signing. `./mac/stage.sh` rejected the unstapled candidate with exit 65 and no `dist/`.
+
+**Evidence** — See [Sparkle observations](RESEARCH.md#s10-update-rehearsal). Verified a full ad hoc Homefolio ZIP with an ephemeral key. A temporary GitHub stub exercised both draft paths, wrong actor and damaged assets. A separate disposable test app on loopback preserved 7.1 after interrupted and tampered downloads and launched 8.1 after a valid update. The [withdrawal test](../tests/publish.sh) exercised A → B → A on disk with simulated policy checks. No clean Mac, installed Homefolio upgrade, existing profile or recovery data migration, hosted S10 run, real credentials, notarization submission, publication or phone access.
+
+**For S09 and S10** — Keep the [verified 6.2 draft](#2026-12-26--s09-verified-draft) for S09. It lacks Sparkle. For S10, review the combined editor after UI2 integration, confirm the staging host and key with the owner, then rehearse two new signed candidates on a clean Mac. Repeat the failure, withdrawal and preservation checks. S02, S05, S09 and public release authorization remain open.
