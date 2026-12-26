@@ -429,3 +429,120 @@ fn materialize_writes_the_pages_that_exist() {
     none.retain(|list, _| !matches!(list, Page(_)));
     assert!(draft.preview_layout(&none).is_err());
 }
+
+// The fixture with page 2 as Alpha, Beta, the Timetable clip and the opaque record in row 0.
+fn protected_after_apps() -> Draft {
+    let mut phone = fixture();
+    let lists = phone.as_dictionary_mut().unwrap()["iconState"]
+        .as_array_mut()
+        .unwrap();
+    let page = lists[2].as_array_mut().unwrap();
+    page.remove(0);
+    for (index, name) in ["Alpha", "Beta"].into_iter().enumerate() {
+        let mut app = plist::Dictionary::new();
+        app.insert("bundleIdentifier".into(), format!("example.{index}").into());
+        app.insert("displayName".into(), name.into());
+        page.insert(index, app.into());
+    }
+    Draft::new(Snapshot::parse(phone).unwrap())
+}
+
+#[test]
+fn a_protected_record_keeps_its_cell_and_its_place_in_the_written_list() {
+    let mut draft = draft();
+    let page = draft.layout()[&Page(1)].clone();
+    let (widget, timetable, opaque) = (page[0], page[1], page[2]);
+    assert!(!draft.snapshot().movable(timetable) && !draft.snapshot().movable(opaque));
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    // The widget precedes both records. On page 1 it would leave them in place but write
+    // them earlier in the list.
+    let away = at(Page(0), entry(&draft, Page(0), 2, 0));
+    assert_eq!(draft.move_item(widget, away), Err(Error::Fixed(timetable)));
+    unchanged(&draft, &layout, revision);
+
+    let mut draft = protected_after_apps();
+    let page = draft.layout()[&Page(1)].clone();
+    let (alpha, beta, timetable) = (page[0], page[1], page[2]);
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    assert_eq!(
+        draft.move_item(alpha, at(Page(0), entry(&draft, Page(0), 2, 0))),
+        Err(Error::Fixed(timetable))
+    );
+    unchanged(&draft, &layout, revision);
+    // Swapping two items that both precede the records keeps their place.
+    draft.move_item(alpha, at(Page(1), 1)).unwrap();
+    assert_eq!(
+        &draft.layout()[&Page(1)][..4],
+        [beta, alpha, timetable, page[3]]
+    );
+    assert!(
+        draft
+            .preview()
+            .iter()
+            .all(|c| c.id == alpha || c.id == beta)
+    );
+    // Moving an item from before the records to after them is refused too.
+    assert_eq!(
+        draft.move_item(alpha, at(Page(1), entry(&draft, Page(1), 1, 0))),
+        Err(Error::Fixed(timetable))
+    );
+}
+
+#[test]
+fn a_protected_record_cannot_be_moved_or_swapped() {
+    let mut draft = draft();
+    let page = draft.layout()[&Page(1)].clone();
+    let (timetable, opaque) = (page[1], page[2]);
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    for (id, to) in [
+        (timetable, at(Page(1), 2)),
+        (opaque, at(Page(1), 1)),
+        (opaque, at(Page(1), entry(&draft, Page(1), 3, 0))),
+        (opaque, at(Dock, 1)),
+    ] {
+        assert_eq!(draft.move_item(id, to), Err(Error::Fixed(id)));
+        unchanged(&draft, &layout, revision);
+    }
+    let calls = draft.layout()[&Dock][0];
+    assert_eq!(
+        draft.move_items(&[calls, opaque], at(Dock, 0)),
+        Err(Error::Fixed(opaque))
+    );
+    unchanged(&draft, &layout, revision);
+}
+
+#[test]
+fn packing_a_page_keeps_protected_records_in_cell_and_order() {
+    let mut draft = draft();
+    let page = draft.layout()[&Page(1)].clone();
+    let (widget, timetable, opaque) = (page[0], page[1], page[2]);
+    let calls = draft.layout()[&Dock][0];
+    let unplaced = draft.layout()[&Library][0];
+    draft
+        .move_items(
+            &[calls, unplaced],
+            at(Page(1), entry(&draft, Page(1), 4, 2)),
+        )
+        .unwrap();
+    // In this order, after the widget and the records.
+    let packed = draft.packed_page(1, &[widget, unplaced, calls]).unwrap();
+    let ranked: Vec<_> = packed.iter().copied().filter(|id| !id.is_gap()).collect();
+    assert_eq!(ranked, [widget, timetable, opaque, unplaced, calls]);
+    let cells = draft.cells(Page(1), &packed);
+    let cell = |id| {
+        let c = cells[packed.iter().position(|&other| other == id).unwrap()];
+        (c.row, c.column)
+    };
+    assert_eq!(
+        [timetable, opaque, unplaced, calls].map(cell),
+        [(2, 0), (2, 1), (2, 2), (2, 3)]
+    );
+    // Too few items to keep the records' place in the list.
+    assert_eq!(draft.packed_page(1, &[]), Err(Error::Fixed(timetable)));
+    // close_gaps uses the same packing, in the current order.
+    let current = draft.packed_page(1, &[widget, calls, unplaced]).unwrap();
+    draft.close_gaps(1).unwrap();
+    assert_eq!(draft.layout()[&Page(1)], current);
+    assert_eq!(place(&draft, calls), (Page(1), 2, 2));
+    assert_eq!(draft.packed_page(9, &[]), Err(Error::InvalidList(Page(9))));
+}

@@ -212,8 +212,9 @@ impl Snapshot {
                         return Err(Error::UnsupportedWidget(position));
                     }
                 } else if matches!(item.kind, Kind::Fixed) {
-                    // An unrecognized record keeps its slot: its cell on a page, checked below,
-                    // its index elsewhere. Its page may move as a whole.
+                    // An unrecognized record keeps its slot: on a page its cell and its index
+                    // among the page's items, checked below, elsewhere its index. Its page may
+                    // move as a whole.
                     let from = item.original;
                     let kept = match (from.list, list) {
                         (List::Page(_), List::Page(_)) => true,
@@ -229,11 +230,11 @@ impl Snapshot {
                 return Err(Error::Overflow(list));
             }
             if matches!(list, List::Page(_)) {
-                for (&id, cell) in ids.iter().zip(&cells) {
+                for &id in ids {
                     if matches!(
                         self.items.get(id.0).map(|item| item.kind),
                         Some(Kind::Fixed)
-                    ) && self.home(id) != Some((cell.row, cell.column))
+                    ) && self.home(id) != spot(&cells, ids, id)
                     {
                         return Err(Error::Fixed(id));
                     }
@@ -265,13 +266,11 @@ impl Snapshot {
         Ok(next)
     }
 
-    // The original top-left cell of a record that started on a page.
-    fn home(&self, id: PlacementId) -> Option<(usize, usize)> {
+    // The original spot of a record that started on a page.
+    pub(super) fn home(&self, id: PlacementId) -> Option<(usize, usize, usize)> {
         let list = self.items.get(id.0)?.original.list;
         let ids = self.original.get(&list)?;
-        let index = ids.iter().position(|&other| other == id)?;
-        let cell = self.cells(list, ids).get(index).copied()?;
-        Some((cell.row, cell.column))
+        spot(&self.cells(list, ids), ids, id)
     }
 
     pub(super) fn materialize(&self, layout: &Layout) -> Value {
@@ -308,6 +307,22 @@ impl Snapshot {
         }
         Value::Array(values)
     }
+}
+
+/// The top-left cell of `id` in a page list, and its index among the page's items in reading
+/// order. Settling sorts a page in reading order, so that is the index it is written at.
+pub(super) fn spot(
+    cells: &[Cell],
+    ids: &[PlacementId],
+    id: PlacementId,
+) -> Option<(usize, usize, usize)> {
+    let cell = cells.get(ids.iter().position(|&other| other == id)?)?;
+    let rank = ids
+        .iter()
+        .zip(cells)
+        .filter(|(other, c)| !other.is_gap() && (c.row, c.column) < (cell.row, cell.column))
+        .count();
+    Some((cell.row, cell.column, rank))
 }
 
 // Every app identifier that already has a record on the dock, a page or in a folder.

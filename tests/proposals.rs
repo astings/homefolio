@@ -158,6 +158,17 @@ fn invalid_proposals_leave_no_edits_or_history_and_echo_no_input() {
         };
         assert!(!error.contains("forbidden"));
     }
+    // Page lists hold every cell, so an index at or past the end is no cell.
+    for to in [
+        json!({"list":"dock","index":3}),
+        json!({"list":{"page":1},"index":24}),
+    ] {
+        let args = request(json!([{"id":0,"to":to}]));
+        assert_eq!(
+            prepare(&draft, "demo", args).err().as_deref(),
+            Some("Destination index is past the end of the list.")
+        );
+    }
     assert_eq!(draft.revision(), 0);
     assert!(draft.preview().is_empty());
     assert!(!draft.undo());

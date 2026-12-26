@@ -614,7 +614,12 @@ mod tests {
         editor.update(cx, |e, _| {
             e.icons.insert(before[1], art::icon("Music"));
             let sorted = &e.organized().unwrap()[&page];
-            assert!(sorted.iter().eq(expected.iter().filter(|id| !id.is_gap())));
+            assert!(
+                sorted
+                    .iter()
+                    .filter(|id| !id.is_gap())
+                    .eq(expected.iter().filter(|id| !id.is_gap()))
+            );
             assert!(e.draft.preview().is_empty());
         });
         cx.simulate_keystrokes("cmd-enter");

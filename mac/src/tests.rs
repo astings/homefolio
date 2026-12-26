@@ -649,15 +649,15 @@ fn a_widget_reads_as_its_app_and_keeps_its_shape_on_the_shelf() {
         let label = e.label(pos, &e.draft.slots(page)[0]);
         assert!(label.contains("widget, Medium"), "{label}");
         assert_eq!(label, "Tickets widget, Medium, page 2, row 1, column 1");
-        e.draft
-            .move_item(
-                stack,
-                Position {
-                    list: List::Shelf,
-                    index: 0,
-                },
-            )
-            .unwrap();
+        // Camera takes the stack's cell, so the protected records after it keep their place
+        // in the page's list.
+        let mut next = e.draft.layout().clone();
+        let ids = next.get_mut(&page).unwrap();
+        let camera = ids[3];
+        ids[3] = PlacementId::GAP;
+        ids.splice(..1, [camera].into_iter().chain([PlacementId::GAP; 7]));
+        next.get_mut(&List::Shelf).unwrap().push(stack);
+        e.draft.replace_layout(next).unwrap();
         e.sync_slots(cx);
         e.show_shelf = true;
     });

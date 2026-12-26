@@ -39,7 +39,7 @@ pub(super) fn candidates(draft: &Draft, scope: Scope) -> Vec<PlacementId> {
 }
 
 /// Unclassified apps and missing artwork reserve their slots in the relevant mode.
-/// Pages the result touches come back without gaps, so organizing closes them.
+/// Pages the result touches are packed again in their new order, so organizing closes them.
 pub(super) fn propose(draft: &Draft, scope: Scope, order: Order) -> Result<Layout, Error> {
     let mut apps = candidates(draft, scope);
     match order {
@@ -57,11 +57,13 @@ pub(super) fn propose(draft: &Draft, scope: Scope, order: Order) -> Result<Layou
         Order::Category(targets) => targets.values().copied().collect(),
         _ => BTreeSet::new(),
     };
-    for (list, items) in &mut layout {
+    let mut touched = Vec::new();
+    for (&list, items) in &mut layout {
         if matches!(list, List::Page(_))
-            && (targets.contains(list) || items.iter().any(|id| included.contains(id)))
+            && (targets.contains(&list) || items.iter().any(|id| included.contains(id)))
         {
             items.retain(|id| !id.is_gap());
+            touched.push(list);
         }
     }
     let before = layout.clone();
@@ -98,6 +100,15 @@ pub(super) fn propose(draft: &Draft, scope: Scope, order: Order) -> Result<Layou
         for (slot, id) in slots.zip(apps) {
             *slot = id;
         }
+    }
+    for list in touched {
+        let List::Page(page) = list else { continue };
+        let items: Vec<_> = layout[&list]
+            .iter()
+            .copied()
+            .filter(|&id| draft.snapshot().movable(id))
+            .collect();
+        layout.insert(list, draft.packed_page(page, &items)?);
     }
     draft.snapshot().validate(&layout)?;
     Ok(layout)
@@ -182,7 +193,7 @@ mod tests {
         let first = draft.layout()[&full][0];
         let next = group(BTreeMap::from([(lantern, full), (first, last)])).unwrap();
         assert_eq!(next[&full][0], lantern);
-        assert_eq!(next[&last].last(), Some(&first));
+        assert_eq!(packed(&next)[&last].last(), Some(&first));
         assert_eq!(draft.preview_layout(&next).unwrap().len(), 2);
 
         let orbit = named(&draft, "Orbit");
@@ -274,6 +285,30 @@ mod tests {
             if *list != page {
                 assert_eq!(&next[list], ids);
             }
+        }
+    }
+
+    #[test]
+    fn organizing_the_page_with_protected_records_keeps_their_cells_and_order() {
+        let draft = sample::load();
+        let page = List::Page(1);
+        let fixed: Vec<_> = draft.layout()[&page]
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, id)| !id.is_gap() && !draft.snapshot().movable(*id))
+            .collect();
+        assert_eq!(fixed.len(), 2);
+        let lantern = named(&draft, "Lantern");
+        let targets = BTreeMap::from([(lantern, page)]);
+        for next in [
+            propose(&draft, Scope::Page(page), Order::Name).unwrap(),
+            propose(&draft, Scope::All, Order::Category(&targets)).unwrap(),
+        ] {
+            for &(index, id) in &fixed {
+                assert_eq!(next[&page][index], id);
+            }
+            assert!(!draft.preview_layout(&next).unwrap().is_empty());
         }
     }
 

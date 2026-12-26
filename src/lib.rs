@@ -175,6 +175,9 @@ impl Draft {
             return Err(Error::Unknown(PlacementId::GAP));
         }
         let snapshot = &self.snapshot;
+        if let Some(&id) = ids.iter().find(|&&id| !snapshot.movable(id)) {
+            return Err(Error::Fixed(id));
+        }
         let page = matches!(to.list, List::Page(_));
         let entry = target.get(to.index).copied();
         let other = entry.filter(|id| !id.is_gap() && !ids.contains(id));
@@ -300,26 +303,69 @@ impl Draft {
         self.replace_layout(self.proposal(&[id], to, Some((row, column)))?)
     }
 
-    /// Repack one page first-fit in reading order. Protected records keep their cells.
+    /// Repack one page first-fit in reading order. Protected records keep their cells and order.
     pub fn close_gaps(&mut self, page: usize) -> Result<(), Error> {
         let list = List::Page(page);
         let ids = self.layout.get(&list).ok_or(Error::InvalidList(list))?;
-        let (columns, rows) = self.snapshot.grid(list);
-        let movable = |id: &PlacementId| self.snapshot.movable(*id);
-        let mut placed: Vec<_> = ids
+        let items: Vec<_> = ids
             .iter()
             .copied()
-            .zip(self.slots(list))
-            .filter(|(id, _)| !id.is_gap() && !movable(id))
+            .filter(|&id| self.snapshot.movable(id))
             .collect();
-        for &id in ids.iter().filter(|id| movable(id)) {
-            let cell = grid::first_fit(columns, rows, &placed, 0, self.snapshot.size(id))
+        let mut next = self.layout.clone();
+        next.insert(list, self.packed_page(page, &items)?);
+        self.replace_layout(next)
+    }
+
+    /// The padded list of `page` with `items` packed first-fit in this order around the page's
+    /// protected records. Each record keeps its cell and its index among the page's items, so
+    /// the items before it must fit before its cell. `Err(Fixed(id))` when they cannot.
+    pub fn packed_page(
+        &self,
+        page: usize,
+        items: &[PlacementId],
+    ) -> Result<Vec<PlacementId>, Error> {
+        let list = List::Page(page);
+        let ids = self.layout.get(&list).ok_or(Error::InvalidList(list))?;
+        let (columns, rows) = self.snapshot.grid(list);
+        let cells = self.slots(list);
+        // Protected records in reading order, which is their order in the padded list.
+        let fixed: Vec<_> = ids
+            .iter()
+            .copied()
+            .zip(cells.iter().copied())
+            .filter(|(id, _)| !id.is_gap() && !self.snapshot.movable(*id))
+            .collect();
+        let mut order: Vec<Option<PlacementId>> = items.iter().copied().map(Some).collect();
+        // None stands for the next protected record.
+        for &(id, _) in &fixed {
+            let (_, _, rank) = snapshot::spot(&cells, ids, id).expect("on page");
+            if rank > order.len() {
+                return Err(Error::Fixed(id));
+            }
+            order.insert(rank, None);
+        }
+        let number = |cell: &Cell| cell.row * columns + cell.column;
+        let mut placed = fixed.clone();
+        let (mut start, mut next) = (0, fixed.iter());
+        let mut limit = next.next();
+        for entry in order {
+            let Some(id) = entry else {
+                let (_, cell) = limit.expect("record");
+                start = number(cell) + 1;
+                limit = next.next();
+                continue;
+            };
+            let cell = grid::first_fit(columns, rows, &placed, start, self.snapshot.size(id))
                 .ok_or(Error::Overflow(list))?;
+            if let Some((record, before)) = limit
+                && number(&cell) > number(before)
+            {
+                return Err(Error::Fixed(*record));
+            }
             placed.push((id, cell));
         }
-        let mut next = self.layout.clone();
-        next.insert(list, grid::pad(columns, rows, &placed));
-        self.replace_layout(next)
+        Ok(grid::pad(columns, rows, &placed))
     }
 
     /// Validate a proposed arrangement of this snapshot's placements without changing history.

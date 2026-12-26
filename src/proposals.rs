@@ -105,7 +105,7 @@ pub fn prepare(draft: &Draft, share: &str, args: Value) -> Result<Pending, Strin
     for (to, id) in targets {
         let ids = next.get_mut(&to.list).ok_or("Unknown destination list.")?;
         if to.index > ids.len() || matches!(to.list, List::Page(_)) && to.index == ids.len() {
-            return Err("Destination index would leave a gap.".into());
+            return Err("Destination index is past the end of the list.".into());
         }
         if matches!(to.list, List::Page(_)) {
             if !ids[to.index].is_gap() {
