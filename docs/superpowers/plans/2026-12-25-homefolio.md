@@ -83,7 +83,7 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [ ] **Deliver a protected CI release rehearsal and operator notes.** Build on S02–S03 with the bundled app and MCP entry point from S08. Confirm distribution targets, bundle identity, release host and Apple account roles. Automate versioning, release notes, build, Developer ID signing with hardened runtime, packaging, notarization, stapling and verification. Stage the results privately for S10.
 
-**Partial** — The [operator guide](../../RELEASE.md) targets Apple silicon, macOS 26+ and `com.homefolio.app`. The owner launched build 1.1. [Private CI built 4.1](../../LOG.md#2026-12-26--s09-private-ci) and the Mac signed and notarized it with Keychain. Its stapled ZIP passed Gatekeeper and MCP on the development Mac. The owner selected a [manual GitHub draft release](../../LOG.md#2026-12-26--s09-github-draft-release) for hosted signing. Clean installation and authorized device checks remain open.
+**Partial** — The [operator guide](../../RELEASE.md) targets Apple silicon, macOS 26+ and `com.homefolio.app`. [Hosted signing and notarization passed for build 6.2](../../LOG.md#2026-12-26--s09-verified-draft). Its unpublished draft ZIP passed Gatekeeper and MCP after download on the development Mac. Clean installation and authorized device checks remain open.
 
 **Pass when** a clean Mac accepts a downloaded candidate through Gatekeeper and the installed app can read an authorized phone and start MCP. Demonstrate that failed checks or missing signing credentials halt publication. Keep the one-time account setup separate from repeatable CI tasks. Document only credential names and purpose.
 

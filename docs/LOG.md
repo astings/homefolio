@@ -5,16 +5,16 @@
 | State | Details |
 | --- | --- |
 | Last completed | [UI1](#2026-12-26--ui1-phase-3-menus-sheets-search-field-and-motion) · canvas redesign, shelf, App Library, menus and sheets merged into main. Simulated only. [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [UI2](#2026-12-26--ui2-free-placement-pages-and-the-phone-wallpaper), [ICON1](#2026-12-26--icon1-app-icon-in-the-bundle) and [UI3](#2026-12-26--ui3-folders) · on `ui/free-grid`, not merged. Simulated only, apart from the owner's own reads and use of the UI2 build. UI3 (folders) was never run in a real window. [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · check the [hosted run](https://github.com/astings/homefolio/actions/runs/51989910987) before any retry, then test the verified draft download on a clean Apple silicon Mac running macOS 26. |
+| Partial | [UI2](#2026-12-26--ui2-free-placement-pages-and-the-phone-wallpaper), [ICON1](#2026-12-26--icon1-app-icon-in-the-bundle) and [UI3](#2026-12-26--ui3-folders) · merged into main at the owner's request ([merge](#2026-12-26--ui2-icon1-and-ui3-merged-into-main)). The owner used the build in a real window with their own phone. Checks were otherwise simulated. [S09](#2026-12-26--s09-verified-draft) · hosted notarization passed. Draft 6.2 passed Gatekeeper and MCP after download. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · test the existing 6.2 draft on a clean Apple silicon Mac running macOS 26. |
 | Active owner | Unclaimed |
-| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2: the owner looked at it in a real window and did a read-only USB read on 2026-12-26, then tried the UI2 build with their phone and said "This is pretty good". Whether the clock is hidden on their Lock Screen ([round 3](#2026-12-26--ui2-owner-round-3)) was not reported. ICON1: no look at the icon in the Dock and Finder is recorded yet. UI3: the owner can try folders in a real window. A merge of `ui/free-grid` awaits the owner's decision. |
+| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2: the owner looked at it in a real window and did a read-only USB read on 2026-12-26, then tried the UI2 build with their phone and said "This is pretty good". Whether the clock is hidden on their Lock Screen ([round 3](#2026-12-26--ui2-owner-round-3)) was not reported. ICON1: no look at the icon in the Dock and Finder is recorded yet. UI3: the owner tried the folder panel in a real window, asked for a drawer that hides no icons, then asked for pinch zoom and the merge. No report yet on the drawer or the pinch in the merged build. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the last unchecked draft release step. Preserve both local ZIPs and checksums. Leave the release unpublished. Verify the installed download, authorized USB read, separate sample and Work example before checking off S09.
+> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 with the unpublished 6.2 draft from the public repository. Keep the existing ZIPs and checksums. No new submission is needed. Verify the clean installation, UI1 menus, authorized USB read, separate sample and Work example before checking off S09.
 >
-> UI2 (free placement, pages and the phone wallpaper), ICON1 (app icon) and UI3 (folders) are on `ui/free-grid` in `.claude/worktrees/ui-grid`. UI3 awaits the owner's first try in a real window. Do not merge the branch without the owner's request.
+> UI2 (free placement, pages, the phone wallpaper), ICON1 (app icon) and UI3 (folders, pinch zoom) are merged into main. The 6.2 draft predates them. The packaged app was only built for development since.
 
 ## How to hand off
 
@@ -293,6 +293,24 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 
 **For S09** — The packaged app now has a menu bar. Recheck Quit, Close Window and the shortcuts in the signed bundle. The owner asked for a merge into main after Phase 3. Codex handed over main, and main was merged into this branch before the fast-forward. The packaged build, signing and the draft release were not rerun with the UI1 changes.
 
+### 2026-12-26 — S09 hosted keychain
+
+**Codex · partial · s09/hosted-keychain** — [Ordinary CI](https://github.com/astings/homefolio/actions/runs/51990301298) passed. The [first draft run](https://github.com/astings/homefolio/actions/runs/51989910987) timed out waiting for a runner. Attempt 2 at `fb0e01d` passed the build, draft transfer, checksum and removal of the temporary file. Anonymous draft access returned 404. Import succeeded but codesign could not find the identity. No Apple submission. Draft 5.2 is empty.
+
+**Checks** — Based on the [runner setup](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications), [signing](../mac/sign.sh) now adds the temporary keychain to the disposable runner's search list. A simulation rejected a self-hosted runner and a mismatched team, reproduced the failed lookup and passed signing, mock notarization and cleanup with the new lookup. Bash syntax, workflow assertions, relative links and whitespace checks passed.
+
+**For S09** — Use the next verified draft for the [clean Mac checklist](RELEASE.md#check-the-downloaded-candidate), including the UI1 menu checks above. Leave drafts unpublished.
+
+### 2026-12-26 — S09 verified draft
+
+**Codex · partial · main** — [Hosted run 51995056962](https://github.com/astings/homefolio/actions/runs/51995056962) at `d0fcbbf` includes the merged UI1 changes. The first attempt and both ordinary CI attempts on this commit were cancelled before a runner started. The second release attempt passed formatting, Clippy, workspace tests, release build, draft transfer, signing, Apple acceptance with a clean log, stapling and verification. [Ordinary CI on the UI1 merge](https://github.com/astings/homefolio/actions/runs/51991752124) also passed. No device access.
+
+**Download** — Downloaded the ZIP, notes and checksum for **Homefolio 0.1.0 (6.2)** from [Releases](https://github.com/astings/homefolio/releases) to `dist/draft-6.2/`. Matched all three SHA-256 digests and the source commit. Ran `shasum -a 256 -c SHA256SUMS`, extracted the ZIP with `ditto` and verified arm64, macOS 26.0, bundle ID, version, Developer ID, timestamp and hardened runtime. On the development Mac, `codesign --verify --strict`, `xcrun stapler validate`, `syspolicy_check distribution`, `spctl --assess --type execute --verbose=4` and `./mac/check-mcp.sh` all passed.
+
+**Privacy and tag** — The release run created zero Actions artifacts. GitHub returned 404 for anonymous API requests to the draft and each asset. The final draft edit initially cleared its proposed tag. Supplying the tag and commit explicitly retained `v0.1.0-build.6.2` and all verified digests on the unpublished draft. Applied the same edit to the [helper](../mac/draft.sh) and checked it with a simulated run. Removed the empty 5.2 draft. Only the verified draft remains.
+
+**For S09** — Open the draft as the owner and follow the [installation checklist](RELEASE.md#check-the-downloaded-candidate) on a clean Mac. Check the UI1 shortcuts, Quit and Close Window in the installed app. Preserve the ZIP and keep the draft unpublished.
+
 ### 2026-12-26 — UI2 free placement, pages and the phone wallpaper
 
 **Claude · complete, simulated only · `ui/free-grid` in `.claude/worktrees/ui-grid` · not merged** — The owner asked for apps placed anywhere with gaps and locked positions, movable widgets with a preview of the cells they land on, one row down made easy and widgets that look like more than a bundle name, a swap on drop, the iPhone's wallpaper if possible, and adding, removing and moving pages. The owner decided that a widget dropped on apps sends them to the cells it left and then the nearest empty cells, and that locked placement is the only rule, with **Close gaps on this page** on request. See the [approved design](superpowers/specs/2026-12-26-free-grid-design.md). The owner has not asked for a merge.
@@ -368,3 +386,13 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Checks** — `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace` (Mac crate 72 passed) and `git diff --check` passed. New tests check that no page or dock tile overlaps the drawer at 100% and 50% zoom and for a dock folder, that the next page starts right of the drawer, and that closing puts every tile back. Offscreen renders from a temporary harness, at 1280 × 800 in dark appearance, covered page 1, the last page in view, a dock folder, a drag out of the drawer, 50% zoom, mid-slide and the preview. The harness was removed. Everything is simulated. No phone was accessed. Not run: a real window, the slide at real frame rates, a real drag, and the packaged app with these changes.
 
 **Decision or blocker** — The owner can try the drawer in a real window.
+
+### 2026-12-26 — UI2, ICON1 and UI3 merged into main
+
+**Claude · complete · main** — The owner asked for `ui/free-grid` to be merged into main after trying the folder drawer and pinch zoom in the packaged development build. Before the merge, two small editor changes landed on the branch: a trackpad pinch zooms the page strip, and the zoom keeps the point under the fingers in place (horizontal only). Main's two S09 commits were merged into the branch first. The only conflict was this log. The untracked copy of `mac/icon/` in the main checkout was moved out of the repository so the tracked copy could land.
+
+**Checks** — After merging main into the branch: `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace` and `git diff --check` passed. The owner used the build in a real window with their own phone during UI2 and UI3. No agent test produced a real pinch. Not run: `package.sh --candidate`, signing, notarization, the hosted workflows. Nothing was pushed.
+
+**For S09** — The 6.2 draft predates UI2, ICON1 and UI3. Its checklist still applies to that draft. A later build would carry the icon, the new editor and `CFBundleIconFile`.
+
+**For S10** — Main now copies `AppIcon.icns` into `Contents/Resources` in `mac/package.sh` right after the executable is installed. `s10/updates` edits the same lines. Keep the icon copy outside any conditional when rebasing.

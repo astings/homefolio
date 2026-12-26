@@ -26,6 +26,7 @@ fi
 : "${APPLE_ID:?Missing APPLE_ID}"
 : "${APPLE_PASSWORD:?Missing APPLE_PASSWORD}"
 : "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || exit 1
 
 umask 077
 work=$(mktemp -d "${RUNNER_TEMP:?}/sign.XXXXXXXX")
@@ -41,12 +42,14 @@ security unlock-keychain -p "$password" "$keychain"
 printf '%s' "$APPLE_CERTIFICATE" | base64 -D > "$work/sign.p12"
 security import "$work/sign.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
 security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+# On this disposable runner, codesign must be able to discover the imported identity.
+security list-keychains -d user -s "$keychain"
 
-identity=$(security find-identity -v -p codesigning "$keychain" |
+identity=$(security find-identity -v -p codesigning |
     awk -v team="$APPLE_TEAM_ID" '/"Developer ID Application: / && index($0, "(" team ")") {print $2}')
 if ! [[ $identity =~ ^[[:xdigit:]]{40}$ ]]; then
     echo "Expected one Developer ID Application identity for the configured team" >&2
     exit 1
 fi
-codesign --force --keychain "$keychain" --sign "$identity" --timestamp --options runtime "$app"
+codesign --force --sign "$identity" --timestamp --options runtime "$app"
 ./mac/notarize.command --ci
