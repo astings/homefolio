@@ -274,11 +274,36 @@ impl Phone {
         self.board = Some(board);
         Ok(result)
     }
+
+    /// The Home Screen wallpaper preview. Missing or refused is `Ok(None)`.
+    /// A timeout or transport failure ends the session, as `icon` does.
+    pub fn wallpaper(&mut self) -> Result<Option<Vec<u8>>> {
+        let mut board = self.board.take().ok_or(LOST)?;
+        let result = wait(&self.runtime, Duration::from_secs(3), async {
+            let reply = board.get_home_screen_wallpaper_preview_pngdata().await;
+            // ponytail: a failure here says "icons"; give `artwork` a message if that confuses.
+            artwork_within(reply, SCREEN_SIDE, SCREEN_BYTES)
+        })?;
+        self.board = Some(board);
+        Ok(result)
+    }
 }
 
+// A wallpaper preview is a whole screen, so it gets a wider bound than an icon.
+const SCREEN_SIDE: u32 = 4096;
+const SCREEN_BYTES: usize = 16 * 1024 * 1024;
+
 fn artwork(reply: std::result::Result<Vec<u8>, IdeviceError>) -> Result<Option<Vec<u8>>> {
+    artwork_within(reply, 1024, 4 * 1024 * 1024)
+}
+
+fn artwork_within(
+    reply: std::result::Result<Vec<u8>, IdeviceError>,
+    side: u32,
+    len: usize,
+) -> Result<Option<Vec<u8>>> {
     match reply {
-        Ok(bytes) => Ok(png_size(&bytes).map(|_| bytes)),
+        Ok(bytes) => Ok(png_within(&bytes, side, len).map(|_| bytes)),
         Err(IdeviceError::UnexpectedResponse(_) | IdeviceError::NotFound) => Ok(None),
         // idevice 0.1.68 returns the raw NotFound code with an optional error description.
         Err(IdeviceError::UnknownErrorType(s))
@@ -295,12 +320,16 @@ fn artwork(reply: std::result::Result<Vec<u8>, IdeviceError>) -> Result<Option<V
 
 /// Check PNG framing and dimensions before passing icon bytes to the Mac decoder.
 pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    png_within(bytes, 1024, 4 * 1024 * 1024)
+}
+
+fn png_within(bytes: &[u8], side: u32, len: usize) -> Option<(u32, u32)> {
     let size = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")?;
     let w = u32::from_be_bytes(size.get(..4)?.try_into().ok()?);
     let h = u32::from_be_bytes(size.get(4..8)?.try_into().ok()?);
-    ((1..=1024).contains(&w)
-        && (1..=1024).contains(&h)
-        && bytes.len() <= 4 * 1024 * 1024
+    ((1..=side).contains(&w)
+        && (1..=side).contains(&h)
+        && bytes.len() <= len
         && bytes.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82"))
     .then_some((w, h))
 }
@@ -399,6 +428,51 @@ mod tests {
         assert_eq!(phone.icon("example.icon"), Ok(Some(ICON.to_vec())));
         drop(server);
         assert_eq!(phone.icon("example.lost"), Err(LOST));
+        assert!(phone.board.is_none());
+    }
+
+    #[test]
+    fn fake_springboard_wallpaper_is_png_or_none_and_a_lost_stream_ends_the_session() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (client, mut server) = tokio::io::duplex(1 << 20);
+        let mut phone = Phone {
+            key: DeviceKey("synthetic".into()),
+            label: "Example".into(),
+            source: Value::Array(Vec::new()),
+            names: BTreeMap::new(),
+            device_id: 1,
+            board: Some(SpringBoardServicesClient::new(idevice::Idevice::new(
+                Box::new(client),
+                "test",
+            ))),
+            runtime,
+        };
+        // A preview is a whole screen, far larger than an icon.
+        let mut screen = ICON.to_vec();
+        screen[16..24].copy_from_slice(&[0, 0, 4, 146, 0, 0, 9, 228]);
+        let data = |bytes: &[u8]| Dictionary::from_iter([("pngData", Value::Data(bytes.to_vec()))]);
+        for reply in [
+            data(&screen),
+            data(b"junk"),
+            Dictionary::from_iter([("Error", "NotFound")]),
+        ] {
+            let mut bytes = Vec::new();
+            Value::Dictionary(reply)
+                .to_writer_binary(&mut bytes)
+                .unwrap();
+            phone.runtime.block_on(async {
+                server.write_u32(bytes.len() as u32).await.unwrap();
+                server.write_all(&bytes).await.unwrap();
+            });
+        }
+        assert_eq!(phone.wallpaper(), Ok(Some(screen)));
+        assert_eq!(phone.wallpaper(), Ok(None));
+        assert_eq!(phone.wallpaper(), Ok(None));
+        drop(server);
+        assert_eq!(phone.wallpaper(), Err(LOST));
         assert!(phone.board.is_none());
     }
 

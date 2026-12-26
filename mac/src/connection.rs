@@ -111,6 +111,24 @@ async fn read_and_watch(
         })
         .map_err(|_| "Window closed")??;
 
+    // One read of the wallpaper before the icons. A miss only sets a notice. A lost
+    // stream surfaces as the first icon read failing, so it is not lost here.
+    let wallpaper;
+    (phone, wallpaper) = executor
+        .spawn(async move {
+            let wallpaper = phone.wallpaper().ok().flatten();
+            (phone, wallpaper)
+        })
+        .await;
+    this.update(cx, |editor, cx| {
+        match wallpaper {
+            Some(png) => editor.save_phone_wallpaper(png),
+            None => editor.status = "The iPhone did not provide its wallpaper".into(),
+        }
+        cx.notify();
+    })
+    .map_err(|_| "Window closed")?;
+
     while !pending.is_empty() {
         let visible = this
             .read_with(cx, |editor, _| editor.visible())

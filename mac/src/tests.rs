@@ -149,6 +149,45 @@ fn wallpaper_is_checked_by_content_saved_per_phone_and_zoom_stays_in_range() {
     });
 }
 
+#[test]
+fn the_mac_picture_beats_the_phones_until_use_iphone_wallpaper_removes_it() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    editor.update_in(cx, |e, window, cx| {
+        let ids = |e: &Editor| {
+            e.popup_entries(board::Popup::Wallpaper)
+                .iter()
+                .map(|entry| entry.0)
+                .collect::<Vec<_>>()
+        };
+        let bundled = e.wallpaper.id();
+        assert_eq!(ids(e), ["popup-choose-wallpaper"]);
+        // A phone read saves its preview. With no Mac picture it shows.
+        e.save_phone_wallpaper(b"\x89PNG\r\n\x1a\nphone".to_vec());
+        let phone = e.wallpaper.id();
+        assert_ne!(phone, bundled);
+        assert_eq!(ids(e), ["popup-choose-wallpaper", "popup-phone-wallpaper"]);
+        let dir = e.data_dir();
+        assert!(dir.join("phone-wallpaper").is_file() && !dir.join("wallpaper").exists());
+        // A picture chosen on the Mac wins and survives a later read.
+        std::fs::write(dir.join("wallpaper"), b"\x89PNG\r\n\x1a\nmac").unwrap();
+        e.load_wallpaper();
+        let mac = e.wallpaper.id();
+        assert!(mac != phone && mac != bundled);
+        e.save_phone_wallpaper(b"\x89PNG\r\n\x1a\nphone".to_vec());
+        assert_eq!(e.wallpaper.id(), mac);
+        // Use iPhone wallpaper deletes only the Mac picture.
+        let entries = e.popup_entries(board::Popup::Wallpaper);
+        (entries
+            .iter()
+            .find(|entry| entry.0 == "popup-phone-wallpaper")
+            .unwrap()
+            .2)(e, window, cx);
+        assert_eq!(e.wallpaper.id(), phone);
+        assert!(!dir.join("wallpaper").exists() && dir.join("phone-wallpaper").is_file());
+    });
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn library_apps_park_on_the_shelf_and_widgets_and_pages_move_with_one_undo_each() {

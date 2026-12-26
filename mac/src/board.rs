@@ -266,6 +266,8 @@ fn screen_factor(rows: usize) -> f32 {
 pub(super) enum Popup {
     Item(Position),
     Page(usize),
+    // The footer's Wallpaper control.
+    Wallpaper,
 }
 
 type Run = Box<dyn Fn(&mut Editor, &mut Window, &mut Context<Editor>)>;
@@ -1002,10 +1004,23 @@ impl Editor {
     }
 
     pub(super) fn load_wallpaper(&mut self) {
-        self.wallpaper = std::fs::read(self.data_dir().join("wallpaper"))
-            .ok()
-            .and_then(art::photo)
+        // The picture chosen on the Mac wins over the one the phone provided.
+        let dir = self.data_dir();
+        self.wallpaper = ["wallpaper", "phone-wallpaper"]
+            .into_iter()
+            .find_map(|name| art::photo(std::fs::read(dir.join(name)).ok()?))
             .unwrap_or_else(|| art::svg(include_str!("coast.svg")));
+    }
+
+    // Keep the phone's preview for later reads. It shows unless a Mac picture was chosen.
+    pub(super) fn save_phone_wallpaper(&mut self, bytes: Vec<u8>) {
+        let dir = self.data_dir();
+        let _ = std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .and_then(|()| std::fs::write(dir.join("phone-wallpaper"), bytes));
+        self.load_wallpaper();
     }
 
     // The picture stays on this Mac, in the selected phone's private folder. It is never sent to the phone.
@@ -1278,6 +1293,24 @@ impl Editor {
     pub(super) fn popup_entries(&self, target: Popup) -> Vec<(&'static str, String, Run)> {
         let mut entries: Vec<(&'static str, String, Run)> = Vec::new();
         match target {
+            Popup::Wallpaper => {
+                entries.push((
+                    "popup-choose-wallpaper",
+                    "Choose picture…".into(),
+                    Box::new(|this, w, cx| this.choose_wallpaper(w, cx)),
+                ));
+                if self.data_dir().join("phone-wallpaper").is_file() {
+                    entries.push((
+                        "popup-phone-wallpaper",
+                        "Use iPhone wallpaper".into(),
+                        Box::new(|this, _, cx| {
+                            let _ = std::fs::remove_file(this.data_dir().join("wallpaper"));
+                            this.load_wallpaper();
+                            cx.notify();
+                        }),
+                    ));
+                }
+            }
             Popup::Page(n) => {
                 let last = pages(&self.draft, List::Page(0)).len().saturating_sub(1);
                 if n > 0 {
@@ -1505,7 +1538,10 @@ impl Editor {
                     .gap(px(4.))
                     .child(
                         self.tool("wallpaper", "photo", "Wallpaper", parent.is_none(), t)
-                            .on_click(cx.listener(|this, _, w, cx| this.choose_wallpaper(w, cx))),
+                            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                this.popup = Some((event.position(), Popup::Wallpaper));
+                                cx.notify();
+                            })),
                     )
                     .when_some(parent, |el, parent| {
                         let list = if parent.list == List::Dock {
