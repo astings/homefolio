@@ -55,8 +55,7 @@ impl Editor {
             "tab" if key.modifiers.shift => w.focus_prev(cx),
             "tab" => w.focus_next(cx),
             "enter" if key.modifiers.platform && !event.is_held => self.accept_proposal(w, cx),
-            "[" | "left" => self.review = self.review.map(|page| page.saturating_sub(1)),
-            "]" | "right" => self.review = self.review.map(|page| page + 1),
+            "up" | "down" => self.scroll_review(key.key == "down", cx),
             _ => return,
         }
         w.prevent_default();
@@ -64,13 +63,14 @@ impl Editor {
         cx.notify();
     }
 
-    pub(super) fn sharing_panel(&mut self, height: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sharing_panel(&mut self, cx: &mut Context<Self>) -> Div {
         let body = div()
             .w_full()
             .max_w(px(840.))
             .flex()
             .flex_col()
             .flex_1()
+            .min_h_0()
             .p_5()
             .gap_3()
             .when(!self.status.is_empty(), |el| {
@@ -127,7 +127,7 @@ impl Editor {
                     button("share-revoke", "Revoke access").on_click(cx.listener(
                         |this, _, w, cx| {
                             this.revoke();
-                            this.review = None;
+                            this.review = false;
                             this.status = "Access revoked. Your draft is unchanged.".into();
                             w.focus(&this.review_focus, cx);
                             cx.notify();
@@ -147,7 +147,7 @@ impl Editor {
         };
         let changes = pending.changes().to_vec();
         body.child("Review all proposed changes, including items shifted by other moves.")
-            .child(self.details(&changes, height - 340., cx))
+            .child(self.details(&changes, cx))
             .child(
                 row()
                     .gap_2()
@@ -159,7 +159,7 @@ impl Editor {
                     .child(button("share-dismiss", "Dismiss").on_click(cx.listener(
                         |this, _, w, cx| {
                             this.pending = None;
-                            this.review = None;
+                            this.review = false;
                             this.status = "Proposal dismissed. Your draft is unchanged.".into();
                             w.focus(&this.review_focus, cx);
                             cx.notify();
@@ -220,15 +220,15 @@ mod tests {
             assert_eq!(changes.len(), 6);
             changes.to_vec()
         });
-        // Force a second review page even for the small demo proposal.
-        cx.simulate_resize(size(px(610.), px(610.)));
+        // A short window makes even the small demo proposal scroll.
+        cx.simulate_resize(size(px(610.), px(500.)));
         draw(cx);
-        cx.simulate_keystrokes("right");
+        cx.simulate_keystrokes("down");
         draw(cx);
-        assert_eq!(editor.read_with(cx, |e, _| e.review), Some(1));
-        cx.simulate_keystrokes("left");
+        assert!(editor.read_with(cx, |e, _| e.review && e.review_scroll.offset().y < px(0.)));
+        cx.simulate_keystrokes("up");
         draw(cx);
-        assert_eq!(editor.read_with(cx, |e, _| e.review), Some(0));
+        assert!(editor.read_with(cx, |e, _| e.review_scroll.offset().y == px(0.)));
         cx.simulate_keystrokes("cmd-enter");
         editor.read_with(cx, |e, _| {
             assert!(!e.sharing && e.pending.is_none());
@@ -261,8 +261,9 @@ mod tests {
         click(cx, "share-start");
         editor.update(cx, |e, cx| e.demo_proposal(cx));
         draw(cx);
-        let last = cx.debug_bounds("change-5").unwrap();
-        assert!(last.bottom() <= cx.debug_bounds("share-accept").unwrap().top());
+        assert!(cx.debug_bounds("change-5").is_some());
+        let list = cx.debug_bounds("changes").unwrap();
+        assert!(list.bottom() <= cx.debug_bounds("share-accept").unwrap().top());
         click(cx, "share-dismiss");
         editor.update(cx, |e, cx| {
             assert!(e.share.is_some() && e.pending.is_none());

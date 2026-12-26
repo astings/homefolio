@@ -19,7 +19,7 @@ fn keyboard_finds_moves_reviews_and_undoes_while_icons_load() {
     cx.simulate_keystrokes("enter space 1 enter end enter d space right enter cmd-i");
     draw(cx);
     editor.read_with(cx, |e, _| {
-        assert!(e.review.is_some());
+        assert!(e.review);
         assert_eq!(e.draft.preview().len(), 3);
         let travel = e.draft.layout()[&List::Page(0)][0];
         assert_eq!(
@@ -60,7 +60,7 @@ fn click_to_move_between_distant_pages_and_undo_both_edits() {
     }
     draw(cx);
     editor.read_with(cx, |e, _| {
-        assert!(e.review.is_some());
+        assert!(e.review);
         assert_eq!(e.draft.preview().len(), 3);
     });
     for _ in 0..2 {
@@ -205,5 +205,55 @@ fn library_apps_park_on_the_shelf_and_widgets_and_pages_move_with_one_undo_each(
         assert_eq!(e.draft.layout()[&List::Page(0)], first);
     });
     cx.simulate_keystrokes("cmd-z cmd-z");
+    assert!(editor.read_with(cx, |e, _| e.draft.preview().is_empty()));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn right_click_parks_an_icon_neighbours_slide_and_panels_open_as_sheets() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1200.), px(786.)));
+    draw(cx);
+    let (index, id) = editor.read_with(cx, |e, _| {
+        let ids = &e.draft.layout()[&List::Page(0)];
+        let snapshot = e.draft.snapshot();
+        let index = ids
+            .iter()
+            .position(|&id| snapshot.movable(id) && !snapshot.widget(id) && !e.is_folder(id))
+            .unwrap();
+        (index, ids[index])
+    });
+    let tile: &'static str = Box::leak(format!("Page(0)-{index}").into_boxed_str());
+    let at = cx.debug_bounds(tile).unwrap().center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+    draw(cx);
+    assert!(cx.debug_bounds("popup-remove").is_some());
+    let park = cx.debug_bounds("popup-shelf").unwrap().center();
+    cx.simulate_click(park, Default::default());
+    draw(cx);
+    editor.read_with(cx, |e, _| {
+        assert!(e.popup.is_none());
+        assert_eq!(e.draft.shelf(), [id]);
+        // Icons after the gap move up one cell and animate from where they were.
+        assert!(!e.slides.is_empty());
+        let menu = e.popup_entries(board::Popup::Page(0));
+        assert_eq!(menu.len(), 1);
+        assert_eq!(menu[0].0, "popup-right");
+    });
+    cx.simulate_keystrokes("cmd-f");
+    cx.simulate_input("ma");
+    draw(cx);
+    assert!(cx.debug_bounds("clear-find").is_some());
+    cx.simulate_keystrokes("escape cmd-i");
+    draw(cx);
+    // The toolbar stays usable above the review sheet.
+    let sheet = cx.debug_bounds("changes").unwrap();
+    assert!(sheet.top() > cx.debug_bounds("undo").unwrap().bottom());
+    cx.simulate_keystrokes("escape cmd-p");
+    draw(cx);
+    assert!(cx.debug_bounds("close-panel").is_some());
+    cx.simulate_keystrokes("escape cmd-z");
     assert!(editor.read_with(cx, |e, _| e.draft.preview().is_empty()));
 }

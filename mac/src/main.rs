@@ -21,6 +21,89 @@ use homefolio::{Draft, Error, List, PlacementId, Position};
 use layout::{canvas, destination, locate, matches, page_number, pages};
 use std::{collections::BTreeMap, sync::Arc};
 
+// Menu commands. Each one replays the keystroke the editor already handles, so the menu bar,
+// the key bindings and the key handler share one set of rules.
+macro_rules! commands {
+    ($($menu:literal $label:literal $keys:literal $action:ident),* $(,)?) => {
+        gpui::actions!(homefolio, [Quit, ChooseWallpaper, $($action),*]);
+
+        fn bindings() -> Vec<gpui::KeyBinding> {
+            let mut all = vec![gpui::KeyBinding::new("cmd-q", Quit, None)];
+            $(all.push(gpui::KeyBinding::new($keys, $action, None));)*
+            all
+        }
+
+        fn menu(name: &'static str) -> Vec<gpui::MenuItem> {
+            let mut items = Vec::new();
+            $(if $menu == name {
+                items.push(gpui::MenuItem::action($label, $action));
+            })*
+            items
+        }
+
+        impl Editor {
+            fn commands(el: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+                el$(.on_action(cx.listener(|this, _: &$action, window, cx| {
+                    let event = KeyDownEvent {
+                        keystroke: gpui::Keystroke::parse($keys).unwrap(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    };
+                    this.key(&event, window, cx);
+                })))*
+                .on_action(cx.listener(|this, _: &ChooseWallpaper, window, cx| {
+                    this.choose_wallpaper(window, cx);
+                }))
+            }
+        }
+    };
+}
+
+commands! {
+    "File" "Read iPhone" "cmd-r" ReadPhone,
+    "File" "Profiles…" "cmd-p" Profiles,
+    "File" "Close Window" "cmd-w" CloseWindow,
+    "Edit" "Undo" "cmd-z" Undo,
+    "Edit" "Redo" "cmd-shift-z" Redo,
+    "Edit" "Find…" "cmd-f" Find,
+    "Edit" "Organize…" "cmd-o" Organize,
+    "View" "App Library" "cmd-l" ToggleLibrary,
+    "View" "Shelf" "cmd-shift-l" ToggleShelf,
+    "View" "Review Changes" "cmd-i" Review,
+    "View" "MCP Server…" "cmd-k" Sharing,
+    "View" "Zoom In" "cmd-=" ZoomIn,
+    "View" "Zoom Out" "cmd--" ZoomOut,
+    "View" "Actual Size" "cmd-0" ActualSize,
+    "Page" "Move Page Left" "alt-cmd-left" PageLeft,
+    "Page" "Move Page Right" "alt-cmd-right" PageRight,
+}
+
+struct Installed;
+impl gpui::Global for Installed {}
+
+// Key bindings and the menu bar, once per app.
+fn install_commands(cx: &mut App) {
+    if cx.has_global::<Installed>() {
+        return;
+    }
+    cx.set_global(Installed);
+    cx.bind_keys(bindings());
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    let mut file = menu("File");
+    file.insert(
+        2,
+        gpui::MenuItem::action("Choose Wallpaper…", ChooseWallpaper),
+    );
+    file.insert(3, gpui::MenuItem::separator());
+    cx.set_menus([
+        gpui::Menu::new("Homefolio").items([gpui::MenuItem::action("Quit Homefolio", Quit)]),
+        gpui::Menu::new("File").items(file),
+        gpui::Menu::new("Edit").items(menu("Edit")),
+        gpui::Menu::new("View").items(menu("View")),
+        gpui::Menu::new("Page").items(menu("Page")),
+    ]);
+}
+
 struct Editor {
     draft: Draft,
     connection: connection::Connection,
@@ -38,14 +121,20 @@ struct Editor {
     // Left edge of the zoom track and the distance between pages, from the last render.
     slider: f32,
     span: f32,
+    // Where each icon sat after the last edit, and how far it then moved within its list.
+    cells: BTreeMap<PlacementId, (List, isize, isize)>,
+    slides: BTreeMap<PlacementId, (isize, isize)>,
+    slide: (std::time::Instant, usize),
     focus: BTreeMap<List, Vec<FocusHandle>>,
     active: List,
     columns: usize,
     selected: Vec<PlacementId>,
     hover: Option<Position>,
+    popup: Option<(gpui::Point<gpui::Pixels>, board::Popup)>,
     query: Option<String>,
     result: usize,
-    review: Option<usize>,
+    review: bool,
+    review_scroll: gpui::ScrollHandle,
     review_focus: FocusHandle,
     confirm_reset: bool,
     profiles: Option<profiles::Profiles>,
@@ -59,6 +148,7 @@ struct Editor {
 
 impl Editor {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        install_commands(cx);
         let mut editor = Self {
             draft: sample::load(),
             connection: connection::Connection::default(),
@@ -75,14 +165,19 @@ impl Editor {
             shelf_scroll: gpui::ScrollHandle::new(),
             slider: 0.,
             span: 0.,
+            cells: BTreeMap::new(),
+            slides: BTreeMap::new(),
+            slide: (std::time::Instant::now(), 0),
             focus: BTreeMap::new(),
             active: List::Page(0),
             columns: 1,
             selected: Vec::new(),
             hover: None,
+            popup: None,
             query: None,
             result: 0,
-            review: None,
+            review: false,
+            review_scroll: gpui::ScrollHandle::new(),
             review_focus: cx.focus_handle().tab_stop(true),
             confirm_reset: false,
             profiles: None,
@@ -110,6 +205,8 @@ impl Editor {
         self.focus.clear();
         self.load_wallpaper();
         self.sync_slots(cx);
+        // A new layout appears in place.
+        self.slides.clear();
         let list = List::Page(0);
         let index = self.draft.layout()[&list]
             .iter()
@@ -125,8 +222,9 @@ impl Editor {
         cx.stop_active_drag(window);
         self.selected.clear();
         self.hover = None;
+        self.popup = None;
         self.query = None;
-        self.review = None;
+        self.review = false;
         self.profiles = None;
         self.organizer = None;
         self.sharing = false;
@@ -146,7 +244,7 @@ impl Editor {
         }
         self.query = None;
         self.hover = None;
-        self.review = None;
+        self.review = false;
         self.confirm_reset = false;
         self.status.clear();
         window.focus(&self.review_focus, cx);
@@ -242,10 +340,26 @@ impl Editor {
         {
             self.pending = None;
         }
+        let mut cells = BTreeMap::new();
         for (&list, ids) in self.draft.layout() {
             let handles = self.focus.entry(list).or_default();
             handles.resize_with(ids.len() + 1, || cx.focus_handle().tab_stop(true));
+            if canvas(list) || list == List::Dock {
+                for (&id, cell) in ids.iter().zip(self.draft.slots(list)) {
+                    cells.insert(id, (list, cell.column as isize, cell.row as isize));
+                }
+            }
         }
+        // ponytail: a slide starts from the last resting cell, so an edit made mid-slide jumps. Track live offsets if that shows.
+        self.slides = cells
+            .iter()
+            .filter_map(|(id, &(list, column, row))| {
+                let &(from, c, r) = self.cells.get(id)?;
+                (from == list && (c, r) != (column, row)).then_some((*id, (c - column, r - row)))
+            })
+            .collect();
+        self.cells = cells;
+        self.slide = (std::time::Instant::now(), self.slide.1 + 1);
     }
 
     fn focused(&self, window: &Window) -> Option<Position> {
@@ -274,7 +388,7 @@ impl Editor {
             List::Dock => {}
         }
         self.hover = None;
-        self.review = None;
+        self.review = false;
         window.focus(&self.focus[&pos.list][pos.index], cx);
         cx.notify();
     }
@@ -421,10 +535,11 @@ impl Editor {
 
     fn review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.query = None;
-        if self.review.is_some() {
+        if self.review {
             self.jump(self.active, window, cx);
         } else {
-            self.review = Some(0);
+            self.review = true;
+            self.review_scroll.set_offset(gpui::Point::default());
             window.focus(&self.review_focus, cx);
             cx.notify();
         }
@@ -448,7 +563,7 @@ impl Editor {
             self.clear(window, cx);
         } else if self.query.take().is_some() || self.confirm_reset {
             self.confirm_reset = false;
-        } else if self.review.is_some() {
+        } else if self.review {
             self.review(window, cx);
         } else if !self.selected.is_empty() {
             self.clear(window, cx);
@@ -466,6 +581,12 @@ impl Editor {
         let k = key.key.as_str();
         let shift = key.modifiers.shift;
         self.hover = None;
+        if self.popup.take().is_some() {
+            cx.notify();
+            if k == "escape" {
+                return;
+            }
+        }
         if key.modifiers.platform && matches!(k, "q" | "w") {
             window.remove_window();
             return;
@@ -559,13 +680,11 @@ impl Editor {
             cx.notify();
         } else if k == "/" {
             self.find(String::new(), 0, window, cx);
-        } else if let Some(page) = self.review {
+        } else if self.review {
             match k {
-                "[" | "left" => self.review = Some(page.saturating_sub(1)),
-                "]" | "right" => self.review = Some(page + 1),
+                "up" | "down" => self.scroll_review(k == "down", cx),
                 _ => return,
             }
-            cx.notify();
         } else if k == "d" {
             self.jump(List::Dock, window, cx);
         } else if let Some(n) = k.parse::<usize>().ok().filter(|n| *n > 0) {

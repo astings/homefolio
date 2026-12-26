@@ -1,7 +1,8 @@
 use super::*;
 use gpui::{
-    ClickEvent, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseButton, MouseDownEvent,
-    ObjectFit, PathPromptOptions, Role, Stateful, WindowAppearance, div, img, rgb, rgba,
+    AnimationExt, ClickEvent, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseButton,
+    MouseDownEvent, ObjectFit, PathPromptOptions, Role, Stateful, WindowAppearance, div, img, rgb,
+    rgba,
 };
 use homefolio::Change;
 use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt, path::Path};
@@ -54,7 +55,10 @@ fn theme(window: &Window) -> &'static Theme {
     }
 }
 
-const GLYPHS: [(&str, &str); 14] = [
+const GLYPHS: [(&str, &str); 17] = [
+    ("up", "m6 15 6-6 6 6"),
+    ("down", "m6 9 6 6 6-6"),
+    ("clear", "M7 7l10 10M17 7 7 17"),
     ("undo", "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"),
     ("redo", "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"),
     (
@@ -236,6 +240,7 @@ impl Render for Chip {
 }
 
 const PANEL: f32 = 68.;
+const SLIDE: std::time::Duration = std::time::Duration::from_millis(260);
 
 fn panel_width() -> f32 {
     homefolio::SIDE_COLUMNS as f32 * PANEL + 34.
@@ -253,9 +258,20 @@ fn screen_factor(rows: usize) -> f32 {
     0.5 + rows as f32 * ROW + 0.25 + 1.3 + 0.2
 }
 
+// What a secondary click opened a menu for.
+#[derive(Clone, Copy)]
+pub(super) enum Popup {
+    Item(Position),
+    Page(usize),
+}
+
+type Run = Box<dyn Fn(&mut Editor, &mut Window, &mut Context<Editor>)>;
+
 struct Board {
     target: Option<Position>,
     shifted: Vec<PlacementId>,
+    // A sheet covers the pages, so their icons leave the tab order.
+    inert: bool,
 }
 
 impl Editor {
@@ -424,7 +440,35 @@ impl Editor {
             .child(div().truncate().child(foot))
     }
 
+    // A tile, sliding from its previous cell when the last edit moved it within its list.
     fn tile(
+        &self,
+        pos: Position,
+        cell: &homefolio::Cell,
+        board: &Board,
+        frame: &Frame,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let tile = self.tile_body(pos, cell, board, frame, cx);
+        let slide = self
+            .item(pos)
+            .and_then(|id| Some((id, *self.slides.get(&id)?)))
+            .filter(|_| !frame.flow && self.slide.0.elapsed() < SLIDE);
+        let Some((id, (columns, rows))) = slide else {
+            return tile.into_any_element();
+        };
+        let x = frame.x + cell.column as f32 * frame.pitch;
+        let y = frame.y + cell.row as f32 * frame.cell_h;
+        let (dx, dy) = (columns as f32 * frame.pitch, rows as f32 * frame.cell_h);
+        tile.with_animation(
+            format!("slide-{}-{id:?}-{:?}", self.slide.1, frame.host),
+            gpui::Animation::new(SLIDE).with_easing(gpui::ease_out_quint()),
+            move |tile, t| tile.left(px(x + dx * (1. - t))).top(px(y + dy * (1. - t))),
+        )
+        .into_any_element()
+    }
+
+    fn tile_body(
         &self,
         pos: Position,
         cell: &homefolio::Cell,
@@ -465,7 +509,7 @@ impl Editor {
             .aria_label(location)
             .aria_description("Space toggles selection. Return selects, inserts or opens a folder.")
             // Only the active page's dock takes keyboard focus. The copies stay clickable.
-            .when(host.is_none(), |tile| {
+            .when(host.is_none() && !board.inert, |tile| {
                 tile.track_focus(&self.focus[&pos.list][pos.index])
             })
             .map(|tile| {
@@ -569,6 +613,13 @@ impl Editor {
                     .child(img(self.glyph("shift", LIGHT.ink)).size(px(12.))),
             );
         }
+        tile = tile.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.popup = Some((event.position, Popup::Item(pos)));
+                cx.notify();
+            }),
+        );
         if !movable {
             return tile.child(
                 marker(row())
@@ -782,7 +833,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn choose_wallpaper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_wallpaper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -852,6 +903,32 @@ impl Editor {
             );
         if let Some(query) = &self.query {
             let at = self.result as isize;
+            let empty = query.is_empty();
+            let found = matches(&self.draft, query).len();
+            let count = if empty {
+                String::new()
+            } else if found == 0 {
+                "No matches".into()
+            } else {
+                format!("{} of {found}", self.result + 1)
+            };
+            let caret = div().flex_none().w(px(1.5)).h(px(15.)).bg(rgb(ACCENT));
+            let text = div()
+                .truncate()
+                .when(empty, |text| text.text_color(rgb(t.muted)))
+                .child(if empty {
+                    "Find by name".to_owned()
+                } else {
+                    query.clone()
+                });
+            let step = |id, glyph, label, by: isize| {
+                self.tool(id, glyph, label, false, t).on_click(cx.listener(
+                    move |this, _, w, cx| {
+                        this.find(this.query.clone().unwrap_or_default(), at + by, w, cx);
+                    },
+                ))
+            };
+            // ponytail: key-driven field with the caret fixed at the end and no input method editor. Implement EntityInputHandler if composed text is needed.
             return bar
                 .child(
                     row()
@@ -859,32 +936,46 @@ impl Editor {
                         .role(Role::SearchInput)
                         .aria_label("Find by name")
                         .aria_value(query.clone())
-                        .w(px(200.))
+                        .w(px(260.))
                         .min_w_0()
                         .h(px(28.))
                         .rounded(px(7.))
-                        .px(px(8.))
+                        .pl(px(8.))
+                        .pr(px(4.))
                         .gap(px(6.))
                         .bg(rgba(FILL))
                         .border_1()
                         .border_color(rgb(ACCENT))
                         .child(img(self.glyph("find", t.ink)).size(px(14.)).flex_none())
-                        .child(div().truncate().child(if query.is_empty() {
-                            "Type a name…".into()
-                        } else {
-                            format!("{query}│")
-                        })),
+                        .child(row().flex_1().min_w_0().gap(px(1.)).map(|field| {
+                            if empty {
+                                field.child(caret).child(text)
+                            } else {
+                                field.child(text).child(caret)
+                            }
+                        }))
+                        .child(
+                            div()
+                                .id("match-count")
+                                .flex_none()
+                                .text_size(px(11.))
+                                .text_color(rgb(t.muted))
+                                .child(count),
+                        )
+                        .when(!empty, |field| {
+                            field.child(
+                                self.tool("clear-find", "clear", "Clear", false, t)
+                                    .h(px(20.))
+                                    .min_w(px(20.))
+                                    .px(px(2.))
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.find(String::new(), 0, w, cx);
+                                    })),
+                            )
+                        }),
                 )
-                .child(button("prev-match", "Previous").on_click(cx.listener(
-                    move |this, _, w, cx| {
-                        this.find(this.query.clone().unwrap_or_default(), at - 1, w, cx);
-                    },
-                )))
-                .child(
-                    button("next-match", "Next").on_click(cx.listener(move |this, _, w, cx| {
-                        this.find(this.query.clone().unwrap_or_default(), at + 1, w, cx);
-                    })),
-                )
+                .child(step("prev-match", "up", "Previous match", -1))
+                .child(step("next-match", "down", "Next match", 1))
                 .child(accent(button("close-find", "Done")).on_click(cx.listener(
                     |this, _, w, cx| {
                         let query = this.query.take().unwrap_or_default();
@@ -896,7 +987,7 @@ impl Editor {
                     },
                 )));
         }
-        let summary = if self.review.is_some() {
+        let summary = if self.review {
             "Back to layout".into()
         } else if changes.is_empty() {
             "Review".into()
@@ -947,7 +1038,7 @@ impl Editor {
             button("review", summary)
                 .track_focus(&self.review_focus)
                 .aria_keyshortcuts("Meta+I")
-                .when(!changes.is_empty() && self.review.is_none(), accent)
+                .when(!changes.is_empty() && !self.review, accent)
                 .on_click(cx.listener(|this, _, w, cx| this.review(w, cx))),
         )
         .child(
@@ -970,6 +1061,85 @@ impl Editor {
                     cx.notify();
                 })),
         )
+    }
+
+    // Move the item, or the selection it belongs to, to the end of a side list.
+    fn send(&mut self, id: PlacementId, list: List, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selected.contains(&id) {
+            self.selected = vec![id];
+        }
+        let index = self.draft.layout()[&list].len();
+        self.place(Position { list, index }, window, cx);
+    }
+
+    pub(super) fn popup_entries(&self, target: Popup) -> Vec<(&'static str, String, Run)> {
+        let mut entries: Vec<(&'static str, String, Run)> = Vec::new();
+        match target {
+            Popup::Page(n) => {
+                let last = pages(&self.draft, List::Page(0)).len().saturating_sub(1);
+                if n > 0 {
+                    entries.push((
+                        "popup-left",
+                        "Move Page Left".into(),
+                        Box::new(move |this, w, cx| this.move_page(n, n - 1, w, cx)),
+                    ));
+                }
+                if n < last {
+                    entries.push((
+                        "popup-right",
+                        "Move Page Right".into(),
+                        Box::new(move |this, w, cx| this.move_page(n, n + 1, w, cx)),
+                    ));
+                }
+            }
+            Popup::Item(pos) => {
+                let Some(id) = self.item(pos) else {
+                    return entries;
+                };
+                let snapshot = self.draft.snapshot();
+                let folder = self.is_folder(id);
+                if !snapshot.movable(id) {
+                    entries.push((
+                        "popup-fixed",
+                        format!("{} has a fixed position", self.name(id)),
+                        Box::new(|_, _, _| {}),
+                    ));
+                    return entries;
+                }
+                let label = if self.selected.contains(&id) {
+                    "Deselect"
+                } else {
+                    "Select"
+                };
+                entries.push((
+                    "popup-select",
+                    label.into(),
+                    Box::new(move |this, _, cx| this.select(id, cx)),
+                ));
+                if folder {
+                    entries.push((
+                        "popup-open",
+                        "Open Folder".into(),
+                        Box::new(move |this, w, cx| this.jump(List::Folder(id, 0), w, cx)),
+                    ));
+                }
+                if pos.list != List::Shelf {
+                    entries.push((
+                        "popup-shelf",
+                        "Move to Shelf".into(),
+                        Box::new(move |this, w, cx| this.send(id, List::Shelf, w, cx)),
+                    ));
+                }
+                if !folder && !snapshot.widget(id) && pos.list != List::Library {
+                    entries.push((
+                        "popup-remove",
+                        "Remove from Home Screen".into(),
+                        Box::new(move |this, w, cx| this.send(id, List::Library, w, cx)),
+                    ));
+                }
+            }
+        }
+        entries
     }
 
     fn shelf_open(&self) -> bool {
@@ -1212,137 +1382,117 @@ impl Editor {
             )
     }
 
-    pub(super) fn details(
-        &mut self,
-        changes: &[Change],
-        available: f32,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let rows = (available / 46.).max(1.) as usize;
-        let page = self
-            .review
-            .unwrap_or_default()
-            .min(changes.len().saturating_sub(1) / rows);
-        self.review = Some(page);
+    pub(super) fn scroll_review(&mut self, down: bool, cx: &mut Context<Self>) {
+        let mut offset = self.review_scroll.offset();
+        let step = if down { px(-92.) } else { px(92.) };
+        offset.y = (offset.y + step)
+            .max(-self.review_scroll.max_offset().y)
+            .min(px(0.));
+        self.review_scroll.set_offset(offset);
+        cx.notify();
+    }
+
+    // Every changed position in one scrolling list. Drawing it marks the changes as reviewed.
+    pub(super) fn details(&mut self, changes: &[Change], cx: &mut Context<Self>) -> Div {
+        self.review = true;
         let discard = self.confirm_reset;
         let scope = changed_lists(changes)
             .into_iter()
             .map(|list| self.title(list))
             .collect::<Vec<_>>()
             .join("  ·  ");
-        div()
-            .flex_1()
+        let list = div()
+            .id("changes")
+            .debug_selector(|| "changes".into())
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .when(!self.sharing, |el| el.px_6())
+            .gap(px(6.))
+            .flex_initial()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.review_scroll)
+            .children(changes.iter().enumerate().map(|(i, c)| {
+                let pos = c.to;
+                let title = self.name(c.id).to_owned();
+                let route = format!("{} → {}", self.location(c.from), self.location(pos));
+                let item = row()
+                    .id(("change", i))
+                    .debug_selector(move || format!("change-{i}"))
+                    .aria_label(format!("{title}, {route}"))
+                    .flex_none()
+                    .border_1()
+                    .border_color(rgba(LINE))
+                    .rounded(px(8.))
+                    .h(px(38.))
+                    .gap_2()
+                    .px_2()
+                    .child(picture(&title, self.icons.get(&c.id), 26.))
+                    .child(
+                        div()
+                            .w(px(154.))
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(route));
+                if self.sharing {
+                    item.role(Role::Label)
+                } else {
+                    item.role(Role::Button)
+                        .focusable()
+                        .tab_stop(true)
+                        .cursor_pointer()
+                        .focus(|s| s.border_color(rgb(ACCENT)))
+                        .hover(|s| s.bg(rgba(FILL)))
+                        .on_click(cx.listener(move |this, _, w, cx| this.go(pos, w, cx)))
+                }
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .flex_initial()
+            .min_h_0()
             .w_full()
+            .gap_2()
             .child(
-                div()
-                    .w_full()
-                    .max_w(px(840.))
-                    .flex()
-                    .flex_col()
+                row()
+                    .flex_none()
                     .gap_2()
                     .child(
-                        row()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(19.))
-                                    .child(if changes.is_empty() {
-                                        "No changes yet".into()
-                                    } else {
-                                        format!("{} changed positions", changes.len())
-                                    }),
-                            )
-                            .when(!changes.is_empty() && !self.sharing, |el| {
-                                el.child(
-                                    button(
-                                        "reset",
-                                        if discard {
-                                            "Confirm discard"
-                                        } else {
-                                            "Discard all…"
-                                        },
-                                    )
-                                    .when(discard, |b| b.bg(rgb(DANGER)).text_color(rgb(WHITE)))
-                                    .on_click(cx.listener(
-                                        |this, event: &ClickEvent, w, cx| {
-                                            if event.click_count() <= 1 {
-                                                this.reset(w, cx);
-                                            }
-                                        },
-                                    )),
-                                )
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(17.))
+                            .child(if changes.is_empty() {
+                                "No changes yet".into()
+                            } else {
+                                format!("{} changed positions", changes.len())
                             }),
                     )
-                    .child(div().truncate().child(scope))
-                    .children(changes.iter().skip(page * rows).take(rows).enumerate().map(
-                        |(i, c)| {
-                            let pos = c.to;
-                            let title = self.name(c.id).to_owned();
-                            let route =
-                                format!("{} → {}", self.location(c.from), self.location(pos));
-                            let item = row()
-                                .id(("change", i))
-                                .debug_selector(move || format!("change-{i}"))
-                                .aria_label(format!("{title}, {route}"))
-                                .border_1()
-                                .border_color(rgba(LINE))
-                                .rounded(px(8.))
-                                .h(px(38.))
-                                .gap_2()
-                                .px_2()
-                                .child(picture(&title, self.icons.get(&c.id), 26.))
-                                .child(
-                                    div()
-                                        .w(px(154.))
-                                        .truncate()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(title),
-                                )
-                                .child(div().flex_1().min_w_0().truncate().child(route));
-                            if self.sharing {
-                                item.role(Role::Label)
-                            } else {
-                                item.role(Role::Button)
-                                    .focusable()
-                                    .tab_stop(true)
-                                    .cursor_pointer()
-                                    .focus(|s| s.border_color(rgb(ACCENT)))
-                                    .hover(|s| s.bg(rgba(FILL)))
-                                    .on_click(
-                                        cx.listener(move |this, _, w, cx| this.go(pos, w, cx)),
-                                    )
-                            }
-                        },
-                    ))
-                    .when(changes.len() > rows, |el| {
+                    .when(!changes.is_empty() && !self.sharing, |el| {
                         el.child(
-                            row()
-                                .gap_2()
-                                .justify_center()
-                                .child(button("prev-changes", "Previous").on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.review = Some(page.saturating_sub(1));
-                                        cx.notify();
-                                    },
-                                )))
-                                .child(format!("{} / {}", page + 1, changes.len().div_ceil(rows)))
-                                .child(button("next-changes", "Next").on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.review = Some(page + 1);
-                                        cx.notify();
-                                    },
-                                ))),
+                            button(
+                                "reset",
+                                if discard {
+                                    "Confirm discard"
+                                } else {
+                                    "Discard all…"
+                                },
+                            )
+                            .when(discard, |b| b.bg(rgb(DANGER)).text_color(rgb(WHITE)))
+                            .on_click(cx.listener(
+                                |this, event: &ClickEvent, w, cx| {
+                                    if event.click_count() <= 1 {
+                                        this.reset(w, cx);
+                                    }
+                                },
+                            )),
                         )
                     }),
             )
+            .child(div().flex_none().truncate().child(scope))
+            .child(list)
     }
 }
 
@@ -1378,6 +1528,7 @@ impl Render for Editor {
         let mut board = Board {
             target: self.hover.or(focus),
             shifted: Vec::new(),
+            inert: false,
         };
         let status = self.feedback(&mut board, cx.has_active_drag());
         let changes = self.draft.preview();
@@ -1394,51 +1545,31 @@ impl Render for Editor {
             .text_color(rgb(t.ink))
             .text_size(px(13.))
             .capture_key_down(cx.listener(Self::key));
-        if self.sharing || self.profiles.is_some() || self.organizer.is_some() {
-            let (title, panel) = if self.sharing {
-                ("MCP server", self.sharing_panel(height, cx))
-            } else if self.profiles.is_some() {
-                ("Profiles", self.profile_panel(cx))
-            } else {
-                ("Organize", self.organizer_panel(cx))
-            };
-            return app
-                .child(
-                    row()
-                        .w_full()
-                        .h(px(TOOLBAR))
-                        .flex_none()
-                        .pl(px(INSET))
-                        .pr(px(12.))
-                        .gap_3()
-                        .bg(rgb(t.bar))
-                        .border_b_1()
-                        .border_color(rgba(LINE))
-                        .child(
-                            div()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(rgb(t.muted))
-                                .child(self.connection.label().to_owned()),
-                        )
-                        .when(!self.sharing && self.share.is_some(), |el| {
-                            el.child(self.sharing_label())
-                        })
-                        .child(
-                            button("close-panel", "Back to layout")
-                                .track_focus(&self.review_focus)
-                                .on_click(cx.listener(|this, _, w, cx| this.close_panel(w, cx))),
-                        ),
-                )
-                .child(panel);
-        }
+        app = Self::commands(app, cx);
+        // Panels and the review open as a sheet over the pages.
+        let modal = self.sharing || self.profiles.is_some() || self.organizer.is_some();
+        let sheet = if self.sharing {
+            Some(("MCP server", self.sharing_panel(cx)))
+        } else if self.profiles.is_some() {
+            Some(("Profiles", self.profile_panel(cx)))
+        } else if self.organizer.is_some() {
+            Some(("Organize", self.organizer_panel(cx)))
+        } else if self.review {
+            Some((
+                "Review",
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_initial()
+                    .min_h_0()
+                    .w_full()
+                    .p_5()
+                    .child(self.details(&changes, cx)),
+            ))
+        } else {
+            None
+        };
+        board.inert = sheet.is_some();
         app = app
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                 if this.zooming {
@@ -1471,9 +1602,7 @@ impl Render for Editor {
                 }),
             )
             .child(self.toolbar(&changes, t, width, cx));
-        if self.review.is_some() {
-            app = app.child(self.details(&changes, height - TOOLBAR - FOOTER - 110., cx));
-        } else {
+        {
             let fits = lists.len() as f32 * self.span - gap + 80. <= room;
             let strip = row()
                 .id("strip")
@@ -1523,12 +1652,21 @@ impl Render for Editor {
                             row()
                                 .id(("caption", n))
                                 .when(page, |caption| {
-                                    caption.cursor_move().on_drag(
-                                        PageDrag(n),
-                                        move |_, _, _, cx| {
+                                    caption
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(
+                                                move |this, event: &MouseDownEvent, _, cx| {
+                                                    this.popup =
+                                                        Some((event.position, Popup::Page(n)));
+                                                    cx.notify();
+                                                },
+                                            ),
+                                        )
+                                        .cursor_move()
+                                        .on_drag(PageDrag(n), move |_, _, _, cx| {
                                             cx.new(|_| Chip(format!("Page {}", n + 1)))
-                                        },
-                                    )
+                                        })
                                 })
                                 .gap(px(8.))
                                 .text_size(px(12.))
@@ -1577,7 +1715,7 @@ impl Render for Editor {
                     }),
             );
         }
-        app.child(
+        app = app.child(
             div()
                 .relative()
                 .w_full()
@@ -1611,6 +1749,131 @@ impl Render for Editor {
                     )
                 })
                 .child(self.footer(t, cx)),
+        );
+        let Some((title, panel)) = sheet else {
+            if let Some((at, target)) = self.popup {
+                let entries = self.popup_entries(target);
+                let left = f32::from(at.x).min(width - 232.).max(8.);
+                let top = f32::from(at.y)
+                    .min(height - entries.len() as f32 * 26. - 20.)
+                    .max(8.);
+                let mut card = div()
+                    .id("popup")
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(224.))
+                    .flex()
+                    .flex_col()
+                    .p(px(5.))
+                    .rounded(px(8.))
+                    .bg(rgb(t.bar))
+                    .border_1()
+                    .border_color(rgba(LINE))
+                    .shadow_lg()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.popup = None;
+                        cx.notify();
+                    }));
+                for (id, label, run) in entries {
+                    card = card.child(
+                        control(id, label.clone())
+                            .flex_none()
+                            .h(px(26.))
+                            .px(px(8.))
+                            .justify_start()
+                            .rounded(px(5.))
+                            .hover(|s| s.bg(rgb(ACCENT)).text_color(rgb(WHITE)))
+                            .child(div().truncate().child(label))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.popup = None;
+                                run(this, w, cx);
+                                cx.notify();
+                            })),
+                    );
+                }
+                app = app.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .occlude()
+                        .child(card),
+                );
+            }
+            return app;
+        };
+        let close = if modal {
+            button("close-panel", "Done")
+                .track_focus(&self.review_focus)
+                .on_click(cx.listener(|this, _, w, cx| this.close_panel(w, cx)))
+        } else {
+            button("close-review", "Done")
+                .on_click(cx.listener(|this, _, w, cx| this.review(w, cx)))
+        };
+        app.child(
+            div()
+                .absolute()
+                // The toolbar stays live under the review. A panel covers it.
+                .top(px(if modal { 0. } else { TOOLBAR }))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(px(20.))
+                .pb(px(20.))
+                .pt(px(if modal { TOOLBAR } else { 0. }))
+                .bg(rgba(0x00000059))
+                .child(
+                    div()
+                        .id("sheet")
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .w_full()
+                        .max_w(px(880.))
+                        .max_h_full()
+                        .when(modal, |card| card.h_full())
+                        .rounded_b(px(12.))
+                        .when(modal, |card| card.rounded_t(px(12.)))
+                        .bg(rgb(t.bar))
+                        .border_1()
+                        .border_color(rgba(LINE))
+                        .shadow_lg()
+                        .child(
+                            row()
+                                .w_full()
+                                .h(px(48.))
+                                .flex_none()
+                                .px(px(20.))
+                                .gap_3()
+                                .border_b_1()
+                                .border_color(rgba(LINE))
+                                .child(
+                                    div()
+                                        .text_size(px(15.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(rgb(t.muted))
+                                        .child(self.connection.label().to_owned()),
+                                )
+                                .when(!self.sharing && self.share.is_some(), |el| {
+                                    el.child(self.sharing_label())
+                                })
+                                .child(close),
+                        )
+                        .child(panel),
+                ),
         )
     }
 }

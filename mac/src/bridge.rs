@@ -199,7 +199,7 @@ impl Editor {
                 self.pending = Some(pending);
                 if self.sharing {
                     self.status.clear();
-                    self.review = None;
+                    self.review = false;
                 }
                 cx.notify();
                 Ok(preview)
@@ -209,7 +209,7 @@ impl Editor {
     }
 
     pub(super) fn accept_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.sharing || self.review.is_none() {
+        if !self.sharing || !self.review {
             return;
         }
         let (Some(share), Some(pending)) = (&self.share, self.pending.take()) else {

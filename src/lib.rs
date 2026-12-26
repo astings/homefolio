@@ -250,7 +250,9 @@ fn changes(before: &Layout, after: &Layout) -> Vec<Change> {
     positions(after)
         .filter_map(|(id, to)| {
             let from = original[&id];
-            (from != to).then_some(Change { id, from, to })
+            // Order inside the App Library and the shelf is not part of the phone layout.
+            let side = from.list == to.list && matches!(to.list, List::Library | List::Shelf);
+            (from != to && !side).then_some(Change { id, from, to })
         })
         .collect()
 }
