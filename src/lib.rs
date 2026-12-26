@@ -1,9 +1,11 @@
-//! Draft edits use ordered icon lists and make no assumptions about hidden pages or gaps.
+//! Draft edits use icon lists. Page lists also hold gap entries, one per free cell, so that
+//! first-fit packing of a page list gives every item its cell.
 
 use plist::Value;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod grid;
 pub mod proposals;
 mod snapshot;
 pub mod usb;
@@ -12,6 +14,15 @@ pub use snapshot::{SIDE_COLUMNS, Snapshot};
 /// An occurrence in one snapshot, independent of its label, bundle or current position.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct PlacementId(usize);
+
+impl PlacementId {
+    /// An empty cell in a page list. Never a real placement.
+    pub const GAP: PlacementId = PlacementId(usize::MAX);
+
+    pub fn is_gap(self) -> bool {
+        self == Self::GAP
+    }
+}
 
 /// Page numbers and indexes are zero-based. Folder pages follow the folder's placement ID.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -118,51 +129,204 @@ impl Draft {
         self.revision
     }
 
-    /// Cells in list order, plus one append target at the first free cell if space remains.
+    /// One cell per entry. Except on pages, also one append target at the next free cell if
+    /// space remains.
     pub fn slots(&self, list: List) -> Vec<Cell> {
-        let Some(ids) = self.layout.get(&list) else {
-            return Vec::new();
-        };
-        self.snapshot.pack(list, ids).expect("validated layout")
+        self.layout
+            .get(&list)
+            .map_or_else(Vec::new, |ids| self.cells(list, ids))
     }
 
-    /// Insert at the final index after removal. A failed or unchanged move keeps both history stacks.
+    /// Cells for any list of this draft's ids, gaps included. Used to draw a proposed layout.
+    pub fn cells(&self, list: List, ids: &[PlacementId]) -> Vec<Cell> {
+        let mut cells = self.snapshot.cells(list, ids);
+        match list {
+            List::Page(_) => {}
+            List::Library | List::Shelf => cells.push(snapshot::side(ids.len())),
+            List::Dock | List::Folder(..) => {
+                let (columns, rows) = self.snapshot.grid(list);
+                let placed: Vec<_> = cells.iter().map(|&c| (PlacementId::GAP, c)).collect();
+                cells.extend(grid::first_fit(columns, rows, &placed, 0, (1, 1)));
+            }
+        }
+        cells
+    }
+
+    /// Move one item under the move rule. A failed or unchanged move keeps both history stacks.
     pub fn move_item(&mut self, id: PlacementId, to: Position) -> Result<(), Error> {
         self.move_items(&[id], to)
     }
 
-    fn proposal(&self, ids: &[PlacementId], to: Position) -> Result<Layout, Error> {
-        let mut next = self.layout.clone();
-        for items in next.values_mut() {
-            items.retain(|item| !ids.contains(item));
-        }
-        let target = next.get_mut(&to.list).ok_or(Error::InvalidList(to.list))?;
+    /// The single place that turns a move into a layout. See the rules in the free-grid design.
+    fn proposal(
+        &self,
+        ids: &[PlacementId],
+        to: Position,
+        anchor: Option<(usize, usize)>,
+    ) -> Result<Layout, Error> {
+        let target = self
+            .layout
+            .get(&to.list)
+            .ok_or(Error::InvalidList(to.list))?;
         if to.index > target.len() {
             return Err(Error::InvalidPosition(to));
         }
-        target.splice(to.index..to.index, ids.iter().copied());
-        Ok(next)
+        if ids.iter().any(|id| id.is_gap()) {
+            return Err(Error::Unknown(PlacementId::GAP));
+        }
+        let snapshot = &self.snapshot;
+        let page = matches!(to.list, List::Page(_));
+        let entry = target.get(to.index).copied();
+        let other = entry.filter(|id| !id.is_gap() && !ids.contains(id));
+        let mut work = Work::new(self);
+        match (ids, other) {
+            (_, Some(other)) if page && !snapshot.movable(other) => {
+                return Err(Error::Fixed(other));
+            }
+            ([id], _) if page && snapshot.widget(*id) && entry.is_some() => {
+                let cell = self.slots(to.list)[to.index];
+                let anchor = anchor.unwrap_or((cell.row, cell.column));
+                work.drop_widget(*id, to, anchor)?;
+            }
+            ([id], Some(other)) if !matches!(to.list, List::Library | List::Shelf) => {
+                if page && snapshot.widget(other) {
+                    return Err(Error::UnsupportedWidget(to));
+                }
+                let from = work.place(*id).ok_or(Error::Unknown(*id))?;
+                let into = work.place(other).ok_or(Error::Unknown(other))?;
+                work.set(from, other);
+                work.set(into, *id);
+            }
+            _ if page => {
+                let (columns, rows) = snapshot.grid(to.list);
+                let start = self
+                    .slots(to.list)
+                    .get(to.index)
+                    .map_or(0, |cell| cell.row * columns + cell.column);
+                ids.iter().for_each(|&id| work.take(id));
+                let placed = work.pages.get_mut(&to.list).expect("page");
+                for &id in ids {
+                    let cell = grid::first_fit(columns, rows, placed, start, snapshot.size(id))
+                        .ok_or(Error::Overflow(to.list))?;
+                    placed.push((id, cell));
+                }
+            }
+            ([id], None)
+                if to.index == target.len() && !matches!(to.list, List::Library | List::Shelf) =>
+            {
+                work.take(*id);
+                work.lists.get_mut(&to.list).expect("list").push(*id);
+            }
+            _ => {
+                ids.iter().for_each(|&id| work.take(id));
+                let list = work.lists.get_mut(&to.list).expect("list");
+                if to.index > list.len() {
+                    return Err(Error::InvalidPosition(to));
+                }
+                list.splice(to.index..to.index, ids.iter().copied());
+            }
+        }
+        Ok(work.finish())
+    }
+
+    /// The layout `move_items` would commit. The board reads landing cells from it.
+    pub fn proposed(&self, ids: &[PlacementId], to: Position) -> Result<Layout, Error> {
+        self.snapshot.settle(&self.proposal(ids, to, None)?)
     }
 
     /// Preview only the difference from the current draft. No history is changed.
     pub fn preview_move(&self, ids: &[PlacementId], to: Position) -> Result<Vec<Change>, Error> {
-        self.preview_layout(&self.proposal(ids, to)?)
+        Ok(changes(&self.layout, &self.proposed(ids, to)?))
     }
 
-    /// Insert the selection in the given order, as a single undoable change.
+    /// Move the selection under the move rule, as a single undoable change.
     pub fn move_items(&mut self, ids: &[PlacementId], to: Position) -> Result<(), Error> {
-        self.replace_layout(self.proposal(ids, to)?)
+        self.replace_layout(self.proposal(ids, to, None)?)
+    }
+
+    /// Move one page item by whole cells under the same rules. Past the left or right
+    /// edge it goes to the neighbouring page, same row, far column.
+    pub fn nudge(&mut self, id: PlacementId, rows: isize, columns: isize) -> Result<(), Error> {
+        let (list, index) = self
+            .layout
+            .iter()
+            .find_map(|(&list, ids)| Some((list, ids.iter().position(|&other| other == id)?)))
+            .ok_or(Error::Unknown(id))?;
+        let here = Position { list, index };
+        let List::Page(page) = list else {
+            return Err(Error::InvalidPosition(here));
+        };
+        let cell = self.slots(list)[index];
+        let (width, height) = (cell.width, cell.height);
+        let (grid_columns, grid_rows) = self.snapshot.grid(list);
+        let row = cell
+            .row
+            .checked_add_signed(rows)
+            .filter(|row| row + height <= grid_rows);
+        let row = row.ok_or(Error::InvalidPosition(here))?;
+        let (page, column) = match cell.column.checked_add_signed(columns) {
+            None => (
+                page.checked_sub(1).ok_or(Error::InvalidPosition(here))?,
+                grid_columns - width,
+            ),
+            Some(column) if column + width > grid_columns => (page + 1, 0),
+            Some(column) => (page, column),
+        };
+        let target = List::Page(page);
+        // The entry whose footprint holds the cell: a gap, an item's top-left or a cover.
+        let index = self
+            .slots(target)
+            .iter()
+            .position(|c| {
+                grid::overlaps(
+                    c,
+                    &Cell {
+                        row,
+                        column,
+                        width: 1,
+                        height: 1,
+                    },
+                )
+            })
+            .ok_or(Error::InvalidList(target))?;
+        let to = Position {
+            list: target,
+            index,
+        };
+        self.replace_layout(self.proposal(&[id], to, Some((row, column)))?)
+    }
+
+    /// Repack one page first-fit in reading order. Protected records keep their cells.
+    pub fn close_gaps(&mut self, page: usize) -> Result<(), Error> {
+        let list = List::Page(page);
+        let ids = self.layout.get(&list).ok_or(Error::InvalidList(list))?;
+        let (columns, rows) = self.snapshot.grid(list);
+        let movable = |id: &PlacementId| self.snapshot.movable(*id);
+        let mut placed: Vec<_> = ids
+            .iter()
+            .copied()
+            .zip(self.slots(list))
+            .filter(|(id, _)| !id.is_gap() && !movable(id))
+            .collect();
+        for &id in ids.iter().filter(|id| movable(id)) {
+            let cell = grid::first_fit(columns, rows, &placed, 0, self.snapshot.size(id))
+                .ok_or(Error::Overflow(list))?;
+            placed.push((id, cell));
+        }
+        let mut next = self.layout.clone();
+        next.insert(list, grid::pad(columns, rows, &placed));
+        self.replace_layout(next)
     }
 
     /// Validate a proposed arrangement of this snapshot's placements without changing history.
+    /// Page lists may be unpadded or sparsely padded. They are compared padded.
     pub fn preview_layout(&self, next: &Layout) -> Result<Vec<Change>, Error> {
-        self.snapshot.validate(next)?;
-        Ok(changes(&self.layout, next))
+        Ok(changes(&self.layout, &self.snapshot.settle(next)?))
     }
 
     /// Commit the complete arrangement as one undoable edit.
     pub fn replace_layout(&mut self, next: Layout) -> Result<(), Error> {
-        self.snapshot.validate(&next)?;
+        let next = self.snapshot.settle(&next)?;
         if next != self.layout {
             self.undo.push(std::mem::replace(&mut self.layout, next));
             self.redo.clear();
@@ -237,12 +401,164 @@ impl Draft {
     }
 }
 
+/// Every placement and its position. Gaps are skipped, but they still count in indexes.
 fn positions(layout: &Layout) -> impl Iterator<Item = (PlacementId, Position)> {
     layout.iter().flat_map(|(&list, ids)| {
         ids.iter()
             .enumerate()
+            .filter(|(_, id)| !id.is_gap())
             .map(move |(index, &id)| (id, Position { list, index }))
     })
+}
+
+/// Where an item sits during a move: a page cell, or an index in an ordered list.
+#[derive(Clone, Copy)]
+enum Place {
+    Cell(List, Cell),
+    Index(List, usize),
+}
+
+/// A layout being edited: pages as placed footprints, other lists as they are.
+struct Work<'a> {
+    snapshot: &'a Snapshot,
+    lists: Layout,
+    pages: BTreeMap<List, Vec<(PlacementId, Cell)>>,
+}
+
+impl<'a> Work<'a> {
+    fn new(draft: &'a Draft) -> Self {
+        let pages = draft
+            .layout
+            .iter()
+            .filter(|(list, _)| matches!(list, List::Page(_)))
+            .map(|(&list, ids)| {
+                let placed = ids.iter().copied().zip(draft.slots(list));
+                (list, placed.filter(|(id, _)| !id.is_gap()).collect())
+            })
+            .collect();
+        let mut lists = draft.layout.clone();
+        lists.retain(|list, _| !matches!(list, List::Page(_)));
+        Self {
+            snapshot: &draft.snapshot,
+            lists,
+            pages,
+        }
+    }
+
+    fn place(&self, id: PlacementId) -> Option<Place> {
+        let on_page = self.pages.iter().find_map(|(&list, placed)| {
+            let (_, cell) = placed.iter().find(|(other, _)| *other == id)?;
+            Some(Place::Cell(list, *cell))
+        });
+        on_page.or_else(|| {
+            self.lists.iter().find_map(|(&list, ids)| {
+                Some(Place::Index(
+                    list,
+                    ids.iter().position(|&other| other == id)?,
+                ))
+            })
+        })
+    }
+
+    /// Put `id` where another item is now, replacing it. Swaps call this twice.
+    fn set(&mut self, place: Place, id: PlacementId) {
+        match place {
+            Place::Index(list, index) => self.lists.get_mut(&list).expect("list")[index] = id,
+            Place::Cell(list, cell) => {
+                let (width, height) = self.snapshot.size(id);
+                let placed = self.pages.get_mut(&list).expect("page");
+                let entry = placed.iter_mut().find(|(_, c)| *c == cell).expect("entry");
+                *entry = (
+                    id,
+                    Cell {
+                        width,
+                        height,
+                        ..cell
+                    },
+                );
+            }
+        }
+    }
+
+    /// Leaving a page leaves a gap. Leaving an ordered list closes it up.
+    fn take(&mut self, id: PlacementId) {
+        self.pages
+            .values_mut()
+            .for_each(|placed| placed.retain(|(other, _)| *other != id));
+        self.lists
+            .values_mut()
+            .for_each(|ids| ids.retain(|&other| other != id));
+    }
+
+    /// Place one widget with its top-left at `anchor`, clamped inside the grid, and displace
+    /// whatever it covers.
+    fn drop_widget(
+        &mut self,
+        id: PlacementId,
+        to: Position,
+        anchor: (usize, usize),
+    ) -> Result<(), Error> {
+        let (columns, rows) = self.snapshot.grid(to.list);
+        let (width, height) = self.snapshot.size(id);
+        if width > columns || height > rows {
+            return Err(Error::Overflow(to.list));
+        }
+        let landing = Cell {
+            row: anchor.0.min(rows - height),
+            column: anchor.1.min(columns - width),
+            width,
+            height,
+        };
+        // Cells the widget leaves on this page, in reading order.
+        let left: Vec<Cell> = match self.place(id) {
+            Some(Place::Cell(list, cell)) if list == to.list => (cell.row..cell.row + cell.height)
+                .flat_map(|row| {
+                    (cell.column..cell.column + cell.width).map(move |column| Cell {
+                        row,
+                        column,
+                        width: 1,
+                        height: 1,
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.take(id);
+        let placed = self.pages.get_mut(&to.list).expect("page");
+        let (mut displaced, kept): (Vec<_>, Vec<_>) = placed
+            .drain(..)
+            .partition(|(_, cell)| grid::overlaps(cell, &landing));
+        *placed = kept;
+        displaced.sort_by_key(|(_, cell)| (cell.row, cell.column));
+        for &(other, _) in &displaced {
+            if !self.snapshot.movable(other) {
+                return Err(Error::Fixed(other));
+            }
+            if self.snapshot.widget(other) {
+                return Err(Error::UnsupportedWidget(to));
+            }
+        }
+        placed.push((id, landing));
+        for (other, old) in displaced {
+            let cell = left
+                .iter()
+                .find(|cell| grid::free(columns, rows, placed, cell))
+                .copied()
+                .or_else(|| grid::nearest(columns, rows, placed, &old))
+                .ok_or(Error::Overflow(to.list))?;
+            placed.push((other, cell));
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Layout {
+        let mut layout = self.lists;
+        for (list, placed) in self.pages {
+            let (columns, rows) = self.snapshot.grid(list);
+            layout.insert(list, grid::pad(columns, rows, &placed));
+        }
+        layout
+    }
 }
 
 fn changes(before: &Layout, after: &Layout) -> Vec<Change> {

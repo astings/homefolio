@@ -1,0 +1,302 @@
+use homefolio::{
+    Cell, Draft, Error, Layout,
+    List::{self, Dock, Folder, Library, Page},
+    PlacementId, Position, Snapshot,
+};
+use plist::Value;
+
+fn fixture() -> Value {
+    Value::from_reader_xml(&include_bytes!("fixtures/phone.plist")[..]).unwrap()
+}
+
+fn draft() -> Draft {
+    Draft::new(Snapshot::parse(fixture()).unwrap())
+}
+
+fn at(list: List, index: usize) -> Position {
+    Position { list, index }
+}
+
+// The page and top-left cell of a placement.
+fn place(draft: &Draft, id: PlacementId) -> (List, usize, usize) {
+    let (list, index) = draft
+        .layout()
+        .iter()
+        .find_map(|(l, ids)| Some((*l, ids.iter().position(|&i| i == id)?)))
+        .unwrap();
+    let cell = draft.slots(list)[index];
+    (list, cell.row, cell.column)
+}
+
+// The entry index whose cell starts at (row, column).
+fn entry(draft: &Draft, list: List, row: usize, column: usize) -> usize {
+    draft
+        .slots(list)
+        .iter()
+        .position(|c| (c.row, c.column) == (row, column))
+        .unwrap()
+}
+
+fn unchanged(draft: &Draft, layout: &Layout, revision: u64) {
+    assert_eq!(draft.layout(), layout);
+    assert_eq!(draft.revision(), revision);
+}
+
+#[test]
+fn original_pages_are_padded_and_round_trip() {
+    let mut draft = draft();
+    let (columns, rows) = draft.snapshot().grid(Page(0));
+    for (list, ids) in draft.layout() {
+        if !matches!(list, Page(_)) {
+            assert!(ids.iter().all(|id| !id.is_gap()));
+            continue;
+        }
+        let covered: usize = draft.slots(*list).iter().map(|c| c.width * c.height).sum();
+        assert_eq!(covered, columns * rows, "{list:?} is fully padded");
+        assert_eq!(draft.slots(*list).len(), ids.len());
+    }
+    assert_eq!(draft.materialize(), fixture());
+    assert!(draft.preview().is_empty());
+
+    // An unpadded or sparsely padded list draws the same and is stored padded.
+    let mut sparse = draft.layout().clone();
+    for (list, ids) in sparse.iter_mut() {
+        if matches!(list, Page(_)) {
+            let last = ids.iter().rposition(|id| !id.is_gap()).unwrap();
+            ids.truncate(last + 1);
+        }
+    }
+    assert!(draft.preview_layout(&sparse).unwrap().is_empty());
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    draft.replace_layout(sparse).unwrap();
+    unchanged(&draft, &layout, revision);
+    assert_eq!(draft.snapshot().size(PlacementId::GAP), (1, 1));
+    let gap = Layout::from([(Dock, vec![PlacementId::GAP])]);
+    assert!(draft.preview_layout(&gap).is_err());
+}
+
+#[test]
+fn an_app_dropped_on_a_gap_moves_alone_and_undoes() {
+    let mut draft = draft();
+    let before = draft.layout().clone();
+    let page = &before[&Page(0)];
+    let maps = *page
+        .iter()
+        .find(|id| {
+            !id.is_gap() && draft.snapshot().size(**id) == (1, 1) && draft.snapshot().movable(**id)
+        })
+        .unwrap();
+    let gap = page.iter().rposition(|id| id.is_gap()).unwrap();
+    let cell = draft.slots(Page(0))[gap];
+    draft.move_item(maps, at(Page(0), gap)).unwrap();
+    let after = draft.layout()[&Page(0)].clone();
+    let index = after.iter().position(|&id| id == maps).unwrap();
+    let landed = draft.slots(Page(0))[index];
+    assert_eq!((landed.row, landed.column), (cell.row, cell.column));
+    assert_eq!(draft.preview().len(), 1, "nothing else moved");
+    assert!(draft.undo());
+    assert_eq!(draft.layout(), &before);
+    assert!(draft.redo());
+    assert_eq!(draft.layout()[&Page(0)], after);
+}
+
+#[test]
+fn dropping_an_app_on_an_app_swaps_within_across_pages_and_with_the_dock() {
+    let mut draft = draft();
+    // The fixture's second page holds no app, so place the App Library app there first.
+    let unplaced = draft.layout()[&Library][0];
+    let gap = draft.layout()[&Page(1)].iter().position(|id| id.is_gap());
+    draft
+        .move_item(unplaced, at(Page(1), gap.unwrap()))
+        .unwrap();
+    let apps = |draft: &Draft, list| -> Vec<_> {
+        draft.layout()[&list]
+            .iter()
+            .copied()
+            .filter(|&id| {
+                !id.is_gap() && draft.snapshot().movable(id) && draft.snapshot().size(id) == (1, 1)
+            })
+            .collect()
+    };
+    for (a, b) in [
+        (apps(&draft, Page(0))[0], apps(&draft, Page(0))[1]),
+        (apps(&draft, Page(0))[0], apps(&draft, Page(1))[0]),
+        (apps(&draft, Page(1))[0], apps(&draft, Dock)[0]),
+    ] {
+        let (from, to) = (place(&draft, a), place(&draft, b));
+        let target = draft.layout()[&to.0].iter().position(|&i| i == b).unwrap();
+        draft.move_item(a, at(to.0, target)).unwrap();
+        assert_eq!(place(&draft, a), to);
+        assert_eq!(place(&draft, b), from);
+        let back = draft.layout()[&from.0]
+            .iter()
+            .position(|&i| i == b)
+            .unwrap();
+        assert_eq!(draft.preview_move(&[a], at(from.0, back)).unwrap().len(), 2);
+        assert!(draft.undo());
+        assert_eq!((place(&draft, a), place(&draft, b)), (from, to));
+    }
+}
+
+#[test]
+fn a_widget_moves_one_row_down_and_displaced_apps_take_the_cells_it_left() {
+    let mut draft = draft();
+    let page = draft.layout()[&Page(0)].clone();
+    let (widget, maps) = (page[1], page[2]);
+    let calls = draft.layout()[&Dock][0];
+    // Put two apps in the row under the 2 x 2 widget at row 0, column 1.
+    draft
+        .move_item(calls, at(Page(0), entry(&draft, Page(0), 2, 1)))
+        .unwrap();
+    draft
+        .move_item(maps, at(Page(0), entry(&draft, Page(0), 2, 2)))
+        .unwrap();
+    let before = draft.layout().clone();
+    let cells: Vec<_> = before
+        .values()
+        .flatten()
+        .filter(|id| !id.is_gap())
+        .map(|&id| (id, place(&draft, id)))
+        .collect();
+    draft.nudge(widget, 1, 0).unwrap();
+    assert_eq!(place(&draft, widget), (Page(0), 1, 1));
+    assert_eq!(place(&draft, calls), (Page(0), 0, 1));
+    assert_eq!(place(&draft, maps), (Page(0), 0, 2));
+    for (id, cell) in cells {
+        if ![widget, calls, maps].contains(&id) {
+            assert_eq!(place(&draft, id), cell, "{id:?} stayed");
+        }
+    }
+    assert!(draft.undo());
+    assert_eq!(draft.layout(), &before);
+
+    // Off the page's top edge is refused. Off the right edge it goes to the next page.
+    let revision = draft.revision();
+    assert!(draft.nudge(widget, -1, 0).is_err());
+    unchanged(&draft, &before, revision);
+    let folder = page[0];
+    draft.nudge(folder, 0, -1).unwrap_err();
+    unchanged(&draft, &before, revision);
+    draft.nudge(calls, 1, 3).unwrap();
+    assert_eq!(place(&draft, calls), (Page(1), 3, 0));
+    assert!(!draft.preview().is_empty());
+    assert!(draft.undo());
+    assert_eq!(draft.layout(), &before);
+}
+
+#[test]
+fn a_widget_on_a_full_page_or_over_a_protected_record_is_refused() {
+    let mut phone = fixture();
+    phone.as_dictionary_mut().unwrap()["metrics"]
+        .as_dictionary_mut()
+        .unwrap()["homeScreenIconRows"] = 4.into();
+    let mut draft = Draft::new(Snapshot::parse(phone).unwrap());
+    let widget = draft.layout()[&Page(0)][1];
+    let opaque = draft.layout()[&Page(1)][2];
+    let folder = draft.layout()[&Page(0)][0];
+    let mut apps: Vec<_> = draft.layout()[&Dock].clone();
+    apps.extend(&draft.layout()[&Folder(folder, 0)]);
+    apps.extend(&draft.layout()[&Library]);
+    apps.push(draft.layout()[&Page(0)][2]);
+    apps.push(draft.layout()[&Folder(folder, 1)][0]);
+    let end = |draft: &Draft| at(Page(1), draft.layout()[&Page(1)].len());
+    let overflow = loop {
+        let app = apps.remove(0);
+        let layout = draft.layout().clone();
+        let revision = draft.revision();
+        match draft.move_items(&[app], end(&draft)) {
+            Ok(()) => continue,
+            Err(error) => {
+                unchanged(&draft, &layout, revision);
+                break error;
+            }
+        }
+    };
+    assert_eq!(overflow, Error::Overflow(Page(1)));
+    assert!(draft.layout()[&Page(1)].iter().all(|id| !id.is_gap()));
+
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    let on_apps = at(Page(1), entry(&draft, Page(1), 2, 2));
+    assert_eq!(
+        draft.move_item(widget, on_apps),
+        Err(Error::Overflow(Page(1)))
+    );
+    unchanged(&draft, &layout, revision);
+    // Clamped to rows 2 and 3, the footprint covers the opaque record at row 2, column 1.
+    let low = at(Page(1), entry(&draft, Page(1), 3, 1));
+    assert_eq!(draft.move_item(widget, low), Err(Error::Fixed(opaque)));
+    assert_eq!(
+        draft.move_item(widget, at(Page(1), 2)),
+        Err(Error::Fixed(opaque))
+    );
+    unchanged(&draft, &layout, revision);
+    assert!(draft.undo());
+    assert_ne!(draft.layout(), &layout);
+}
+
+#[test]
+fn an_app_dropped_on_a_widget_is_refused() {
+    let mut draft = draft();
+    let (layout, revision) = (draft.layout().clone(), draft.revision());
+    let calls = draft.layout()[&Dock][0];
+    let maps = draft.layout()[&Page(0)][2];
+    for (id, to) in [(calls, at(Page(0), 1)), (maps, at(Page(1), 0))] {
+        assert!(matches!(
+            draft.move_item(id, to),
+            Err(Error::UnsupportedWidget(_))
+        ));
+        unchanged(&draft, &layout, revision);
+    }
+}
+
+#[test]
+fn close_gaps_packs_one_page_only() {
+    let mut draft = draft();
+    let calls = draft.layout()[&Dock][0];
+    let gap = draft.layout()[&Page(0)]
+        .iter()
+        .rposition(|id| id.is_gap())
+        .unwrap();
+    draft.move_item(calls, at(Page(0), gap)).unwrap();
+    let before = draft.layout().clone();
+    draft.close_gaps(0).unwrap();
+    let page = &draft.layout()[&Page(0)];
+    let last = page.iter().rposition(|id| !id.is_gap()).unwrap();
+    assert!(page[..last].iter().all(|id| !id.is_gap()));
+    assert_eq!(place(&draft, calls), (Page(0), 1, 0));
+    assert_eq!(draft.layout()[&Page(1)], before[&Page(1)]);
+    let revision = draft.revision();
+    draft.close_gaps(0).unwrap();
+    assert_eq!(draft.revision(), revision, "already packed");
+    assert_eq!(draft.close_gaps(9), Err(Error::InvalidList(Page(9))));
+    assert!(draft.undo());
+    assert_eq!(draft.layout(), &before);
+}
+
+#[test]
+fn several_apps_fill_the_target_and_following_free_cells() {
+    let mut draft = draft();
+    let before = draft.layout().clone();
+    let calls = draft.layout()[&Dock][0];
+    let unplaced = draft.layout()[&Library][0];
+    // Two apps on the second page, then both to the gap at row 1, column 0 of the first.
+    draft
+        .move_items(
+            &[calls, unplaced],
+            at(Page(1), entry(&draft, Page(1), 3, 0)),
+        )
+        .unwrap();
+    assert_eq!(place(&draft, calls), (Page(1), 3, 0));
+    assert_eq!(place(&draft, unplaced), (Page(1), 3, 1));
+    let target = at(Page(0), entry(&draft, Page(0), 1, 0));
+    let proposed = draft.proposed(&[calls, unplaced], target).unwrap();
+    let cells: Vec<Cell> = draft.cells(Page(0), &proposed[&Page(0)]);
+    assert_eq!(cells.len(), proposed[&Page(0)].len());
+    draft.move_items(&[calls, unplaced], target).unwrap();
+    assert_eq!(draft.layout(), &proposed);
+    assert_eq!(place(&draft, calls), (Page(0), 1, 0));
+    // Columns 1 and 2 of row 1 sit under the widget. The next free cell is column 3.
+    assert_eq!(place(&draft, unplaced), (Page(0), 1, 3));
+    assert!(draft.undo() && draft.undo());
+    assert_eq!(draft.layout(), &before);
+}

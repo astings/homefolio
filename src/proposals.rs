@@ -90,17 +90,31 @@ pub fn prepare(draft: &Draft, share: &str, args: Value) -> Result<Pending, Strin
             return Err(format!("Placement {} is already at that position.", id.0));
         }
     }
+    // A source leaves a gap on a page and closes up an ordered list.
     let mut next = draft.layout().clone();
-    for ids in next.values_mut() {
-        ids.retain(|id| !sources.contains(id));
+    for (list, ids) in next.iter_mut() {
+        if matches!(list, List::Page(_)) {
+            ids.iter_mut()
+                .filter(|id| sources.contains(id))
+                .for_each(|id| *id = PlacementId::GAP);
+        } else {
+            ids.retain(|id| !sources.contains(id));
+        }
     }
-    // Insert in ascending final slot order after removing every source.
+    // Fill page cells and insert in ascending final slot order after removing every source.
     for (to, id) in targets {
         let ids = next.get_mut(&to.list).ok_or("Unknown destination list.")?;
-        if to.index > ids.len() {
+        if to.index > ids.len() || matches!(to.list, List::Page(_)) && to.index == ids.len() {
             return Err("Destination index would leave a gap.".into());
         }
-        ids.insert(to.index, id);
+        if matches!(to.list, List::Page(_)) {
+            if !ids[to.index].is_gap() {
+                return Err("Destination cell is not empty.".into());
+            }
+            ids[to.index] = id;
+        } else {
+            ids.insert(to.index, id);
+        }
     }
     let changes = draft
         .preview_layout(&next)

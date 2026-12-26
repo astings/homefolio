@@ -1,4 +1,4 @@
-use crate::{Cell, Error, Layout, List, PlacementId, Position};
+use crate::{Cell, Error, Layout, List, PlacementId, Position, grid};
 use plist::{Dictionary, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,14 +87,15 @@ impl Snapshot {
         }
         original.insert(List::Library, ids);
         original.insert(List::Shelf, Vec::new());
-        let snapshot = Self {
+        let mut snapshot = Self {
             source,
             original,
             items,
             limits,
             library,
         };
-        snapshot.validate(&snapshot.original)?;
+        // Pages are stored padded, so every free cell has a gap entry.
+        snapshot.original = snapshot.settle(&snapshot.original)?;
         Ok(snapshot)
     }
 
@@ -116,6 +117,14 @@ impl Snapshot {
         self.items
             .get(id.0)
             .is_some_and(|item| matches!(item.kind, Kind::Widget(..)))
+    }
+
+    /// Width and height in cells. (1, 1) for anything that is not a widget, and for a gap.
+    pub fn size(&self, id: PlacementId) -> (usize, usize) {
+        match self.items.get(id.0).map(|item| item.kind) {
+            Some(Kind::Widget(width, height)) => (width, height),
+            _ => (1, 1),
+        }
     }
 
     /// Reported columns and rows, including the dock and folder limits.
@@ -160,12 +169,18 @@ impl Snapshot {
                 return Err(Error::InvalidList(list));
             }
             for (index, &id) in ids.iter().enumerate() {
+                let position = Position { list, index };
+                if id.is_gap() {
+                    if !matches!(list, List::Page(_)) {
+                        return Err(Error::InvalidPosition(position));
+                    }
+                    continue;
+                }
                 let item = self.items.get(id.0).ok_or(Error::Unknown(id))?;
                 if seen[id.0] {
                     return Err(Error::Duplicate(id));
                 }
                 seen[id.0] = true;
-                let position = Position { list, index };
                 if list == List::Library && !matches!(item.kind, Kind::App) {
                     return Err(Error::InvalidPosition(position));
                 }
@@ -185,21 +200,66 @@ impl Snapshot {
                         return Err(Error::UnsupportedWidget(position));
                     }
                 } else if matches!(item.kind, Kind::Fixed) {
-                    // An unrecognized record keeps its slot. Its page may move as a whole.
+                    // An unrecognized record keeps its slot: its cell on a page, checked below,
+                    // its index elsewhere. Its page may move as a whole.
                     let from = item.original;
-                    let same_page = from.list == list
-                        || matches!((from.list, list), (List::Page(_), List::Page(_)));
-                    if from.index != index || !same_page {
+                    let kept = match (from.list, list) {
+                        (List::Page(_), List::Page(_)) => true,
+                        _ => from.list == list && from.index == index,
+                    };
+                    if !kept {
                         return Err(Error::Fixed(id));
                     }
                 }
             }
-            self.pack(list, ids)?;
+            let cells = self.cells(list, ids);
+            if cells.len() < ids.len() {
+                return Err(Error::Overflow(list));
+            }
+            if matches!(list, List::Page(_)) {
+                for (&id, cell) in ids.iter().zip(&cells) {
+                    if matches!(
+                        self.items.get(id.0).map(|item| item.kind),
+                        Some(Kind::Fixed)
+                    ) && self.home(id) != Some((cell.row, cell.column))
+                    {
+                        return Err(Error::Fixed(id));
+                    }
+                }
+            }
         }
         if let Some(index) = seen.iter().position(|&present| !present) {
             return Err(Error::Missing(PlacementId(index)));
         }
         Ok(())
+    }
+
+    /// Validate, then store every page padded with gaps. Layouts that draw the same settle equal.
+    pub(super) fn settle(&self, layout: &Layout) -> Result<Layout, Error> {
+        self.validate(layout)?;
+        let mut next = layout.clone();
+        for (&list, ids) in next.iter_mut() {
+            if matches!(list, List::Page(_)) {
+                let (columns, rows) = self.grid(list);
+                let placed: Vec<_> = ids
+                    .iter()
+                    .copied()
+                    .zip(self.cells(list, ids))
+                    .filter(|(id, _)| !id.is_gap())
+                    .collect();
+                *ids = grid::pad(columns, rows, &placed);
+            }
+        }
+        Ok(next)
+    }
+
+    // The original top-left cell of a record that started on a page.
+    fn home(&self, id: PlacementId) -> Option<(usize, usize)> {
+        let list = self.items.get(id.0)?.original.list;
+        let ids = self.original.get(&list)?;
+        let index = ids.iter().position(|&other| other == id)?;
+        let cell = self.cells(list, ids).get(index).copied()?;
+        Some((cell.row, cell.column))
     }
 
     pub(super) fn materialize(&self, layout: &Layout) -> Value {
@@ -215,7 +275,7 @@ impl Snapshot {
 
     fn render_list(&self, layout: &Layout, list: List) -> Value {
         let mut values = Vec::new();
-        for &id in &layout[&list] {
+        for &id in layout[&list].iter().filter(|id| !id.is_gap()) {
             let mut item = self.record(id).unwrap().clone();
             if matches!(self.items[id.0].kind, Kind::Folder) {
                 let pages = item.as_dictionary_mut().unwrap()["iconLists"]
@@ -367,53 +427,23 @@ impl Limits {
 }
 
 impl Snapshot {
-    // shortcut: first-fit positions approximate ordered lists, revisit when physical cells are observable.
-    pub(super) fn pack(&self, list: List, ids: &[PlacementId]) -> Result<Vec<Cell>, Error> {
+    /// One cell per entry, first-fit in list order with each gap as one cell. Stops at the first
+    /// entry that does not fit. The App Library and the shelf take one cell per item.
+    pub(super) fn cells(&self, list: List, ids: &[PlacementId]) -> Vec<Cell> {
         if matches!(list, List::Library | List::Shelf) {
-            // One cell per item regardless of size, and always room for one more.
-            return Ok((0..=ids.len())
-                .map(|index| Cell {
-                    row: index / SIDE_COLUMNS,
-                    column: index % SIDE_COLUMNS,
-                    width: 1,
-                    height: 1,
-                })
-                .collect());
+            return (0..ids.len()).map(side).collect();
         }
         let (columns, rows) = self.grid(list);
-        let mut cells = vec![false; rows * columns];
-        let mut packed = Vec::with_capacity(ids.len() + 1);
-        for &id in ids {
-            let (width, height) = match self.items[id.0].kind {
-                Kind::Widget(w, h) => (w, h),
-                _ => (1, 1),
-            };
-            let offsets = |start| (0..height).map(move |row| start + row * columns);
-            let Some(start) = (0..cells.len()).find(|&start| {
-                start % columns + width <= columns
-                    && start / columns + height <= rows
-                    && offsets(start).all(|offset| !cells[offset..offset + width].contains(&true))
-            }) else {
-                return Err(Error::Overflow(list));
-            };
-            for offset in offsets(start) {
-                cells[offset..offset + width].fill(true);
-            }
-            packed.push(Cell {
-                row: start / columns,
-                column: start % columns,
-                width,
-                height,
-            });
-        }
-        if let Some(next) = cells.iter().position(|&occupied| !occupied) {
-            packed.push(Cell {
-                row: next / columns,
-                column: next % columns,
-                width: 1,
-                height: 1,
-            });
-        }
-        Ok(packed)
+        grid::pack(columns, rows, ids.iter().map(|&id| self.size(id)))
+    }
+}
+
+/// The App Library and shelf cell at `index`. These lists grow without limit.
+pub(super) fn side(index: usize) -> Cell {
+    Cell {
+        row: index / SIDE_COLUMNS,
+        column: index % SIDE_COLUMNS,
+        width: 1,
+        height: 1,
     }
 }
