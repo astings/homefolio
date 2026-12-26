@@ -22,7 +22,7 @@ const TRACK: f32 = 110.;
 const KNOB: f32 = 12.;
 pub(super) const ZOOM_MIN: f32 = 0.35;
 // Row height and icon size relative to the cell width.
-const ROW: f32 = 1.14;
+pub(super) const ROW: f32 = 1.14;
 const ICON: f32 = 0.76;
 
 pub(super) struct Theme {
@@ -239,7 +239,7 @@ impl Render for Chip {
     }
 }
 
-const PANEL: f32 = 68.;
+pub(super) const PANEL: f32 = 68.;
 // Shown in the review while a page has an empty cell. Gaps are not written to the phone.
 const EMPTY_CELLS: &str = "Empty cells and empty pages exist in this editor only. \
     Whether iOS keeps them over USB is untested.";
@@ -273,6 +273,9 @@ type Run = Box<dyn Fn(&mut Editor, &mut Window, &mut Context<Editor>)>;
 struct Board {
     target: Option<Position>,
     shifted: Vec<PlacementId>,
+    // Where the selection would go, and the layout it would make. No layout means refused.
+    to: Option<Position>,
+    next: Option<Layout>,
     // A sheet covers the pages, so their icons leave the tab order.
     inert: bool,
 }
@@ -331,7 +334,13 @@ impl Editor {
                 } else {
                     ""
                 };
-                match self.draft.preview_move(&self.selected, to) {
+                board.to = Some(to);
+                let preview = self.draft.proposed(&self.selected, to).and_then(|next| {
+                    let changes = self.draft.preview_layout(&next);
+                    board.next = Some(next);
+                    changes
+                });
+                match preview {
                     Err(error) => return format!("{prefix}{}", self.explain(error)),
                     Ok(changes) if !changes.is_empty() => {
                         board.shifted = changes
@@ -404,42 +413,113 @@ impl Editor {
         folder
     }
 
+    // The owning app's name, or the last part of its identifier when that app is unknown.
+    fn widget_name(&self, id: PlacementId) -> String {
+        match layout::container(&self.draft, id) {
+            Some(bundle) if layout::owner(&self.draft, id).is_none() => {
+                let last = bundle.rsplit('.').next().unwrap_or(bundle);
+                let mut chars = last.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect())
+                    .unwrap_or_default()
+            }
+            _ => self.name(id).to_owned(),
+        }
+    }
+
+    // A card for the app that owns the widget. The phone sends no widget pictures, so the card
+    // shows no content. A stack draws two cards behind it and a count.
     fn widget(&self, id: PlacementId, wide: bool, side: f32) -> Div {
-        let (heading, main, foot) = if self.connection.live() {
-            ("Widget", self.name(id), "Fixed position")
-        } else if wide {
-            ("Next connections", "18 min", "Central to Harbour")
-        } else {
-            ("Departure", "8 min", "North Station")
-        };
+        let owner = layout::owner(&self.draft, id);
+        let icon = owner.and_then(|app| self.icons.get(&app));
+        let tint = owner.and_then(|app| self.tints.get(&app).copied().flatten());
+        let name = self.widget_name(id);
+        let count = self
+            .draft
+            .snapshot()
+            .record(id)
+            .and_then(|r| r.as_dictionary()?.get("elements")?.as_array().map(Vec::len))
+            .unwrap_or(0);
+        // Dark enough for white text, in the icon's hue.
+        let fill = tint.map(|c| gpui::Hsla {
+            l: c.l.min(0.32),
+            s: c.s.min(0.7),
+            ..c
+        });
+        let radius = px(side * 0.3);
         let small = (side * 0.17).max(7.);
-        let large = if self.connection.live() {
-            small * 1.25
-        } else {
-            side * 0.4
+        let card = |el: Div| match fill {
+            Some(fill) => el.bg(fill),
+            None => el.bg(rgba(0xffffffe6)),
         };
-        div()
-            .size_full()
+        // Room on the right for a stack's count.
+        let text = div()
             .flex()
             .flex_col()
-            .justify_between()
-            .overflow_hidden()
-            .p(px(side * 0.17))
-            .rounded(px(side * 0.3))
-            .bg(rgba(0xffffffe6))
-            .text_color(rgb(0x1c2b36))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(small))
-            .line_height(px(small * 1.25))
-            .child(div().truncate().child(heading))
+            .min_w_0()
+            .when(count > 1, |el| el.pr(px(22.)))
             .child(
                 div()
                     .truncate()
-                    .text_size(px(large))
-                    .line_height(px(large * 1.1))
-                    .child(main.to_owned()),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name.clone()),
             )
-            .child(div().truncate().child(foot))
+            .child(
+                div()
+                    .truncate()
+                    .opacity(0.75)
+                    .child(size_name(self.draft.snapshot().size(id))),
+            );
+        let layer = |depth: f32| {
+            let offset = px(side * 0.05 * depth);
+            card(div())
+                .absolute()
+                .left(offset)
+                .right(offset)
+                .top(-offset)
+                .bottom(offset)
+                .rounded(radius)
+                .opacity(0.55 - 0.2 * depth)
+        };
+        div()
+            .relative()
+            .size_full()
+            .when(count > 1, |el| el.child(layer(2.)).child(layer(1.)))
+            .child(
+                card(div())
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .map(|el| {
+                        if wide {
+                            el.flex_row().items_center().gap(px(side * 0.12))
+                        } else {
+                            el.flex_col().justify_between()
+                        }
+                    })
+                    .overflow_hidden()
+                    .p(px(side * 0.14))
+                    .rounded(radius)
+                    .text_color(rgb(if fill.is_some() { WHITE } else { 0x1c2b36 }))
+                    .text_size(px(small))
+                    .line_height(px(small * 1.25))
+                    .child(picture(&name, icon, side * if wide { 0.5 } else { 0.42 }))
+                    .child(text)
+                    .when(count > 1, |el| {
+                        el.child(
+                            row()
+                                .absolute()
+                                .top(px(side * 0.1))
+                                .right(px(side * 0.1))
+                                .px(px(6.))
+                                .rounded_full()
+                                .bg(rgba(FILL_HOVER))
+                                .font_weight(FontWeight::BOLD)
+                                .child(count.to_string()),
+                        )
+                    }),
+            )
     }
 
     // A tile, sliding from its previous cell when the last edit moved it within its list.
@@ -470,17 +550,24 @@ impl Editor {
         .into_any_element()
     }
 
-    fn tile_body(
-        &self,
-        pos: Position,
-        cell: &homefolio::Cell,
-        board: &Board,
-        frame: &Frame,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let side = frame.pitch;
+    pub(super) fn label(&self, pos: Position, cell: &homefolio::Cell) -> String {
         let id = self.item(pos);
         let name = id.map(|id| self.name(id)).unwrap_or("Append");
+        if let Some(id) = id
+            && self.draft.snapshot().widget(id)
+        {
+            let place = match pos.list {
+                List::Page(n) => format!(
+                    "page {}, row {}, column {}",
+                    n + 1,
+                    cell.row + 1,
+                    cell.column + 1
+                ),
+                _ => self.location(pos),
+            };
+            let size = size_name(self.draft.snapshot().size(id));
+            return format!("{} widget, {size}, {place}", self.widget_name(id));
+        }
         let movable = id.is_some_and(|id| self.draft.snapshot().movable(id));
         let folder = id.is_some_and(|id| self.is_folder(id));
         let kind = if folder {
@@ -491,7 +578,7 @@ impl Editor {
             ""
         };
         // Page locations already name the cell.
-        let location = match (pos.list, id) {
+        match (pos.list, id) {
             (List::Page(n), None) => format!(
                 "Empty, page {}, row {}, column {}",
                 n + 1,
@@ -505,6 +592,33 @@ impl Editor {
                 cell.row + 1,
                 cell.column + 1
             ),
+        }
+    }
+
+    fn tile_body(
+        &self,
+        pos: Position,
+        cell: &homefolio::Cell,
+        board: &Board,
+        frame: &Frame,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let side = frame.pitch;
+        let id = self.item(pos);
+        let name = id.map(|id| self.name(id)).unwrap_or("Append");
+        let movable = id.is_some_and(|id| self.draft.snapshot().movable(id));
+        let folder = id.is_some_and(|id| self.is_folder(id));
+        let location = self.label(pos, cell);
+        let widget = id.is_some_and(|id| self.draft.snapshot().widget(id));
+        // Side panels pack one cell per item. A widget there keeps its shape, at most the
+        // panel's width.
+        let (width, height) = match id {
+            Some(id) if widget && frame.flow => {
+                let (w, h) = self.draft.snapshot().size(id);
+                let scale = (homefolio::SIDE_COLUMNS as f32 / w as f32).min(1.);
+                (w as f32 * scale, h as f32 * scale)
+            }
+            _ => (cell.width as f32, cell.height as f32),
         };
         let host = frame.host;
         let element_id = match (pos.list, host) {
@@ -535,8 +649,8 @@ impl Editor {
                         .top(px(frame.y + cell.row as f32 * frame.cell_h))
                 }
             })
-            .w(px(cell.width as f32 * side))
-            .h(px(cell.height as f32 * frame.cell_h))
+            .w(px(width * side))
+            .h(px(height * frame.cell_h))
             .flex_col()
             .justify_center()
             .gap(px(side * 0.05))
@@ -584,9 +698,9 @@ impl Editor {
                 )
             });
         };
-        let mut tile = if cell.width > 1 || cell.height > 1 {
+        let mut tile = if widget {
             tile.p(px((side - icon_size) / 2.))
-                .child(self.widget(id, cell.width > 2, side))
+                .child(self.widget(id, width > height, side))
         } else {
             let icon = if folder {
                 self.folder(id, icon_size)
@@ -744,6 +858,7 @@ impl Editor {
         for (index, cell) in self.draft.slots(list).iter().enumerate() {
             screen = screen.child(self.tile(Position { list, index }, cell, board, &frame, cx));
         }
+        screen = screen.children(self.outlines(list, board, &frame));
         let bar_left = (width - bar.0) / 2.;
         screen = screen.child(
             div()
@@ -768,7 +883,90 @@ impl Editor {
         for (index, cell) in self.draft.slots(list).iter().enumerate() {
             screen = screen.child(self.tile(Position { list, index }, cell, board, &frame, cx));
         }
-        screen
+        screen.children(self.outlines(list, board, &frame))
+    }
+
+    // Where the selection would land in one list, with a thinner outline where each item it
+    // moves would go. A refused widget shows its footprint dashed with a lock.
+    fn outlines(&self, list: List, board: &Board, frame: &Frame) -> Vec<Div> {
+        let snapshot = self.draft.snapshot();
+        let at = |cell: &homefolio::Cell| {
+            div()
+                .absolute()
+                .left(px(frame.x + cell.column as f32 * frame.pitch))
+                .top(px(frame.y + cell.row as f32 * frame.cell_h))
+                .w(px(cell.width as f32 * frame.pitch))
+                .h(px(cell.height as f32 * frame.cell_h))
+                .rounded(px(frame.pitch * 0.22))
+                .border_color(rgb(WHITE))
+        };
+        if frame.host.is_some() {
+            return Vec::new();
+        }
+        if let Some(next) = &board.next {
+            let Some(ids) = next.get(&list) else {
+                return Vec::new();
+            };
+            return ids
+                .iter()
+                .zip(self.draft.cells(list, ids))
+                .filter_map(|(&id, cell)| {
+                    let selector = move || format!("outline-{id:?}");
+                    if self.selected.contains(&id) {
+                        Some(at(&cell).border_2().bg(rgba(0xffffff1f)))
+                    } else if board.shifted.contains(&id) {
+                        Some(at(&cell).border_1())
+                    } else {
+                        None
+                    }
+                    .map(|el| el.debug_selector(selector))
+                })
+                .collect();
+        }
+        let refused = board.to.filter(|to| to.list == list).and_then(|to| {
+            let &[id] = self.selected.as_slice() else {
+                return None;
+            };
+            let target = self.draft.slots(list).get(to.index).copied()?;
+            let (columns, rows) = snapshot.grid(list);
+            let (width, height) = snapshot.size(id);
+            snapshot.widget(id).then(|| homefolio::Cell {
+                row: target.row.min(rows.saturating_sub(height)),
+                column: target.column.min(columns.saturating_sub(width)),
+                width,
+                height,
+            })
+        });
+        refused
+            .map(|cell| {
+                at(&cell)
+                    .border_2()
+                    .border_dashed()
+                    .bg(rgba(0x0000004d))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        row()
+                            .size(px(frame.pitch * 0.42))
+                            .rounded_full()
+                            .justify_center()
+                            .bg(rgba(0x000000a6))
+                            .child(img(self.glyph("lock", WHITE)).size(px(frame.pitch * 0.24))),
+                    )
+                    .debug_selector(|| "outline-refused".into())
+            })
+            .into_iter()
+            .collect()
+    }
+}
+
+fn size_name((width, height): (usize, usize)) -> String {
+    match (width, height) {
+        (2, 2) => "Small".into(),
+        (4, 2) => "Medium".into(),
+        (4, 4) => "Large".into(),
+        _ => format!("{width} × {height}"),
     }
 }
 
@@ -1567,6 +1765,22 @@ impl Render for Editor {
         {
             self.active = pos.list;
         }
+        let renderer = cx.svg_renderer();
+        let owners: Vec<_> = self
+            .draft
+            .layout()
+            .values()
+            .flatten()
+            .filter_map(|&id| layout::owner(&self.draft, id))
+            .filter(|app| self.icons.contains_key(app) && !self.tints.contains_key(app))
+            .collect();
+        for app in owners {
+            let tint = self.icons[&app]
+                .to_image_data(renderer.clone())
+                .ok()
+                .and_then(|image| organizer_panel::mean_color(image.as_bytes(0)?));
+            self.tints.insert(app, tint);
+        }
         let snapshot = self.draft.snapshot();
         let (cols, rows) = snapshot.grid(List::Page(0));
         let dock = snapshot.grid(List::Dock).0;
@@ -1588,6 +1802,8 @@ impl Render for Editor {
         let mut board = Board {
             target: self.hover.or(focus),
             shifted: Vec::new(),
+            to: None,
+            next: None,
             inert: false,
         };
         let status = self.feedback(&mut board, cx.has_active_drag());

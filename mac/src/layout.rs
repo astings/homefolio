@@ -31,6 +31,7 @@ pub fn name(draft: &Draft, id: PlacementId) -> &str {
             .filter(|s| !s.is_empty())
     };
     text("displayName")
+        .or_else(|| owner(draft, id).map(|app| name(draft, app)))
         .or_else(|| text("bundleIdentifier"))
         .or_else(|| text("displayIdentifier"))
         .or_else(|| text("containerBundleIdentifier"))
@@ -43,6 +44,43 @@ pub fn name(draft: &Draft, id: PlacementId) -> &str {
                 "Unknown"
             }
         })
+}
+
+// The app a widget belongs to. A stack belongs to the app of its first widget.
+pub fn container(draft: &Draft, id: PlacementId) -> Option<&str> {
+    let record = draft.snapshot().record(id)?.as_dictionary()?;
+    let first = record
+        .get("elements")
+        .and_then(Value::as_array)
+        .and_then(|elements| elements.first()?.as_dictionary());
+    [Some(record), first]
+        .into_iter()
+        .flatten()
+        .flat_map(|r| {
+            [
+                r.get("containerBundleIdentifier"),
+                r.get("bundleIdentifier"),
+            ]
+        })
+        .find_map(|value| value?.as_string().filter(|s| !s.is_empty()))
+}
+
+// The placed or installed app that owns a widget, found by bundle identifier.
+pub fn owner(draft: &Draft, id: PlacementId) -> Option<PlacementId> {
+    let snapshot = draft.snapshot();
+    if !snapshot.widget(id) {
+        return None;
+    }
+    let bundle = container(draft, id)?;
+    draft.layout().values().flatten().copied().find(|&app| {
+        !app.is_gap()
+            && !snapshot.widget(app)
+            && snapshot
+                .record(app)
+                .and_then(Value::as_dictionary)
+                .and_then(|r| r.get("bundleIdentifier")?.as_string())
+                == Some(bundle)
+    })
 }
 
 pub fn matches(draft: &Draft, query: &str) -> Vec<Position> {
@@ -133,7 +171,8 @@ mod tests {
         let lantern = find(&draft, "lAnTeRn");
         let travel = find(&draft, "Travel");
         assert_eq!(locate(&draft, lantern).list, List::Page(7));
-        assert_eq!(matches(&draft, "Tickets").len(), 2);
+        // Two apps, and the two widgets that read as the first of them.
+        assert_eq!(matches(&draft, "Tickets").len(), 4);
         let folder = List::Folder(travel, 0);
         let end = Position {
             list: folder,

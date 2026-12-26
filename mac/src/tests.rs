@@ -485,3 +485,147 @@ fn a_dragged_caption_shows_a_bar_where_it_will_land_and_drops_there() {
     });
     assert!(cx.debug_bounds("page-drop").is_none());
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_dragged_widget_outlines_its_landing_footprint_and_a_refused_cell_shows_a_lock() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let page = List::Page(0);
+    // The small widget and the cell just below its footprint.
+    let (widget, from, at, to) = editor.read_with(cx, |e, _| {
+        let at = e.draft.layout()[&page]
+            .iter()
+            .position(|id| e.draft.snapshot().widget(*id))
+            .unwrap();
+        let widget = e.draft.layout()[&page][at];
+        let from = cell_of(e, widget);
+        let index = e
+            .draft
+            .slots(page)
+            .iter()
+            .position(|c| c.row == from.row + from.height && c.column == from.column)
+            .unwrap();
+        (widget, from, at, Position { list: page, index })
+    });
+    let landing = editor.read_with(cx, |e, _| {
+        let next = e.draft.proposed(&[widget], to).unwrap();
+        let index = next[&page].iter().position(|&id| id == widget).unwrap();
+        e.draft.cells(page, &next[&page])[index]
+    });
+    let tile = cx.debug_bounds(format!("Page(0)-{at}").leak()).unwrap();
+    let (pitch, cell_h) = (
+        tile.size.width / from.width as f32,
+        tile.size.height / from.height as f32,
+    );
+    let start = tile.center();
+    cx.simulate_mouse_move(start, None, mods);
+    cx.simulate_mouse_down(start, left, mods);
+    cx.simulate_mouse_move(start + point(px(15.), px(2.)), Some(left), mods);
+    draw(cx);
+    let over = cx
+        .debug_bounds(format!("Page(0)-{}", to.index).leak())
+        .unwrap()
+        .center();
+    cx.simulate_mouse_move(over, Some(left), mods);
+    draw(cx);
+    let outline = cx
+        .debug_bounds(format!("outline-{widget:?}").leak())
+        .expect("outline while dragging");
+    let expect_x = tile.origin.x + pitch * (landing.column as f32 - from.column as f32);
+    let expect_y = tile.origin.y + cell_h * (landing.row as f32 - from.row as f32);
+    let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+    assert!(near(outline.origin.x, expect_x), "{outline:?}");
+    assert!(near(outline.origin.y, expect_y), "{outline:?}");
+    assert!(near(outline.size.width, tile.size.width));
+    assert!(near(outline.size.height, tile.size.height));
+    // The outline does not swallow the drop: the widget lands where it showed.
+    cx.simulate_mouse_up(over, left, mods);
+    draw(cx);
+    editor.read_with(cx, |e, _| assert_eq!(cell_of(e, widget), landing));
+    assert!(
+        cx.debug_bounds(format!("outline-{widget:?}").leak())
+            .is_none()
+    );
+
+    // A protected record refuses the widget: a dashed outline with a lock.
+    let fixed = editor.update(cx, |e, cx| {
+        e.select(widget, cx);
+        let index = e.draft.layout()[&List::Page(1)]
+            .iter()
+            .position(|&id| !id.is_gap() && !e.draft.snapshot().movable(id))
+            .unwrap();
+        format!("Page(1)-{index}")
+    });
+    draw(cx);
+    let over = cx
+        .debug_bounds(fixed.leak())
+        .expect("page 2 on screen")
+        .center();
+    cx.simulate_mouse_move(over, None, mods);
+    draw(cx);
+    let refused = cx.debug_bounds("outline-refused").expect("refused outline");
+    assert!(near(refused.size.width, tile.size.width));
+    assert!(near(refused.size.height, tile.size.height));
+    assert!(
+        cx.debug_bounds(format!("outline-{widget:?}").leak())
+            .is_none()
+    );
+
+    // A keyboard target shows the outline too.
+    editor.update_in(cx, |e, window, cx| {
+        e.hover = None;
+        let index = e.draft.layout()[&page]
+            .iter()
+            .position(|id| id.is_gap())
+            .unwrap();
+        window.focus(&e.focus[&page][index], cx);
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds(format!("outline-{widget:?}").leak())
+            .is_some()
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_widget_reads_as_its_app_and_keeps_its_shape_on_the_shelf() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    editor.update(cx, |e, cx| {
+        let page = List::Page(1);
+        let stack = e.draft.layout()[&page][0];
+        assert_eq!(e.name(stack), "Tickets");
+        let pos = Position {
+            list: page,
+            index: 0,
+        };
+        let label = e.label(pos, &e.draft.slots(page)[0]);
+        assert!(label.contains("widget, Medium"), "{label}");
+        assert_eq!(label, "Tickets widget, Medium, page 2, row 1, column 1");
+        e.draft
+            .move_item(
+                stack,
+                Position {
+                    list: List::Shelf,
+                    index: 0,
+                },
+            )
+            .unwrap();
+        e.sync_slots(cx);
+        e.show_shelf = true;
+    });
+    draw(cx);
+    // A 4 × 2 widget draws two panel cells wide and one high.
+    let tile = cx.debug_bounds("Shelf-0").unwrap();
+    assert_eq!(tile.size.width, px(2. * board::PANEL));
+    let height = f32::from(tile.size.height) - (board::PANEL * board::ROW + 2.);
+    assert!(height.abs() < 0.1, "{tile:?}");
+}

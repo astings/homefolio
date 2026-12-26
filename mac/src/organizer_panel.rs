@@ -51,6 +51,17 @@ fn load_choices(path: &Path) -> Option<Dictionary> {
 
 // GPUI decodes both the demo SVGs and phone PNGs to BGRA. Neutrals follow the hue wheel.
 fn color_key(bytes: &[u8]) -> Option<u32> {
+    let color = mean_color(bytes)?;
+    let hue = if color.s < 0.1 {
+        360
+    } else {
+        (color.h * 360.) as u32
+    };
+    Some(hue * 256 + (color.l * 255.) as u32)
+}
+
+// The average of an icon's opaque pixels. Widget cards are tinted with it too.
+pub(super) fn mean_color(bytes: &[u8]) -> Option<Hsla> {
     let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
     for pixel in bytes.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128) {
         b += u64::from(pixel[0]);
@@ -62,18 +73,12 @@ fn color_key(bytes: &[u8]) -> Option<u32> {
         return None;
     }
     let mean = |sum| sum as f32 / (255. * n as f32);
-    let color = Hsla::from(Rgba {
+    Some(Hsla::from(Rgba {
         r: mean(r),
         g: mean(g),
         b: mean(b),
         a: 1.,
-    });
-    let hue = if color.s < 0.1 {
-        360
-    } else {
-        (color.h * 360.) as u32
-    };
-    Some(hue * 256 + (color.l * 255.) as u32)
+    }))
 }
 
 impl Editor {

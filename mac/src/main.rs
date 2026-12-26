@@ -112,6 +112,8 @@ struct Editor {
     draft: Draft,
     connection: connection::Connection,
     icons: BTreeMap<PlacementId, Arc<Image>>,
+    // Average icon colour of apps that own a widget, for the widget's card.
+    tints: BTreeMap<PlacementId, Option<gpui::Hsla>>,
     status: String,
     wallpaper: Arc<Image>,
     glyphs: BTreeMap<(&'static str, u32), Arc<Image>>,
@@ -159,6 +161,7 @@ impl Editor {
             draft: sample::load(),
             connection: connection::Connection::default(),
             icons: BTreeMap::new(),
+            tints: BTreeMap::new(),
             status: String::new(),
             wallpaper: art::svg(include_str!("coast.svg")),
             glyphs: board::glyphs(),
@@ -203,6 +206,7 @@ impl Editor {
     fn install(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.draft = draft;
         self.icons.clear();
+        self.tints.clear();
         self.start(window, cx);
     }
 
