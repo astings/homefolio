@@ -83,6 +83,8 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [ ] **Deliver a protected CI release rehearsal and operator notes.** Build on S02–S03 with the bundled app and MCP entry point from S08. Confirm distribution targets, bundle identity, release host and Apple account roles. Automate versioning, release notes, build, Developer ID signing with hardened runtime, packaging, notarization, stapling and verification. Stage the results privately for S10.
 
+**Partial** — The [workflow](../../../.github/workflows/rehearsal.yml) and [operator guide](../../RELEASE.md) target Apple silicon, macOS 26+ and `com.homefolio.app`. Local packaging and simulated failure checks passed. The private copy, Apple team access, signed rehearsal and installed checks remain open. Keep signing disabled on the public repository.
+
 **Pass when** a clean Mac accepts a downloaded candidate through Gatekeeper and the installed app can read an authorized phone and start MCP. Demonstrate that failed checks or missing signing credentials halt publication. Keep the one-time account setup separate from repeatable CI tasks. Document only credential names and purpose.
 
 ## S10 — Ship automatic updates and rehearse release

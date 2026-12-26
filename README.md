@@ -97,8 +97,11 @@ The [Mac CI workflow](.github/workflows/ci.yml) runs on pull requests and pushes
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo build --locked -p homefolio-mac
+./mac/package.sh
+./mac/check-mcp.sh target/Homefolio.app
 ```
+
+The bundle check uses `jq` to verify the MCP version and both tools without sharing a draft. The [private Mac rehearsal](docs/RELEASE.md) covers Developer ID signing, notarization and clean installation. The public repository only builds the development app.
 
 ## Project documents
 

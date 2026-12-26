@@ -5,14 +5,14 @@
 | State | Details |
 | --- | --- |
 | Last completed | [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09 — Automate signing and notarization](superpowers/plans/2026-12-25-homefolio.md#s09--automate-signing-and-notarization) · prepare a private rehearsal for Apple silicon, macOS 26+ and `com.homefolio.app` |
-| Active owner | Codex · S09 on main · private workflow, packaging, operator notes, verification and public source repository |
-| Open input | Confirm Apple team, account access and staging protections before signing. No device write or restore authorization. |
+| Partial | [S09](#2026-12-26--s09) · private rehearsal prepared. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Next | [S09](RELEASE.md#one-time-setup) · confirm team access and a protected private copy before the first signed run. Test the download on a clean Mac. |
+| Active owner | Unclaimed |
+| Open input | Owner chose public source and private candidates. No private copy or credentials configured. No device write or restore authorization. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Resume S09. Keep candidates in a private copy. Verify the signed editor and its bundled --mcp entry point. Leave S02 listening and S05 hardware work separate.
+> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the private setup check with the owner. Leave signing disabled in the public repo. Confirm the protected environment before dispatching. Check the installed download, authorized USB read, separate sample and Work example. Record the evidence before checking off S09.
 
 ## How to hand off
 
@@ -207,6 +207,18 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 
 **For S09** — Use the [S08 checks](#2026-12-25--s08-sample-access) on the installed candidate. The USB fixes were tested with invented responses only.
 
+### 2026-12-26 — S09
+
+**Codex · partial · main** — The owner selected Apple silicon, macOS 26+, `com.homefolio.app`, [public source](https://github.com/astings/homefolio) and private Actions artifacts in a separate copy. Reattributed the local history to the owner's personal GitHub profile before the initial push. All prior file trees matched. The original history stays in a local Git bundle. Only main was pushed.
+
+**Rehearsal** — The [operator guide](RELEASE.md) separates Apple and GitHub setup from [repeatable CI](../.github/workflows/rehearsal.yml). A protected private main runs checks and builds without credentials. A fresh runner imports one Developer ID Application identity, signs, submits, checks the notary log and staples the app. A separate step verifies a fresh extraction, tests the bundled MCP server and stages the ZIP, notes and checksum. Public CI checks the development bundle without signing secrets.
+
+**Local checks** — macOS 27.2.1, Xcode 27.3. Ran `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (66 passed with local socket access), the [locked CI commands](../README.md#check-the-workspace) and [local rehearsal](RELEASE.md#check-packaging-locally). Verified arm64, macOS 26.0 minimum, hardened runtime and both MCP tools on the ad hoc build and its extracted ZIP. An empty environment failed before signing. With Launch Services access, `xcrun stapler validate` rejected the unstapled app with exit 65. No candidate reached `dist/`. Bash syntax, Ruby YAML assertions, relative links, local commit references and Git whitespace checks passed.
+
+**Simulation** — A temporary shell harness used fake keychain, signing, Apple service and policy responses alongside real packaging, signature and MCP checks. Each missing secret, a different team, changed plist, rejected submission, warning or policy failure stopped the affected check. Simulated success produced notes and a ZIP that passed `shasum -a 256 -c SHA256SUMS`. No real Developer ID signature, Apple submission, private CI run, clean Mac or phone access.
+
+**For S09** — The [S08 installation checks](#2026-12-25--s08-sample-access) remain open. The owner requested preparation only for the private copy. Confirm the Apple team and account role, arrange the protected environment with the owner, then follow the [download checklist](RELEASE.md#check-the-downloaded-candidate). S10 still needs a verified signed candidate.
+
 ### 2026-12-26 — UI1 Phase 1 canvas
 
 **Claude · committed as `4891954` · `ui/phase1-canvas` in `.claude/worktrees/ui-phase1`** — The owner asked for a design review, chose the continuous strip from three [prototypes](https://claude.ai/artifact/FpxaMKHNApg7BvwnpxCWQG) and asked for a zoom slider, the dock in every page and bare screens. The [board](../mac/src/board.rs) now draws every page as an iPhone-shaped screen in one horizontally scrolling strip, with page dots and zoom in a footer, a single toolbar in the title bar, shared colour tokens and a floating status message. The status bar, second navigation bar and page-group paging are gone. **Discard all…** moved into the review. A [local wallpaper](../README.md#try-the-mac-prototype) can be chosen or dropped. No model, USB, MCP or packaging change.
@@ -229,10 +241,10 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 
 ### 2026-12-26 — UI1 Phase 3 menus, sheets, search field and motion
 
-**Claude · complete locally, uncommitted · `ui/phase1-canvas` in `.claude/worktrees/ui-phase1`** — The owner asked for Phase 3 after Phase 2. The [app](../mac/src/main.rs) now installs a native menu bar and key bindings. Each command replays the keystroke the key handler already accepts, so menus, bindings and keys share one rule set. Profiles, Organize and the MCP panel open as sheets over the dimmed pages. The review is a sheet under the live toolbar with one scrolling list in place of pages. The [board](../mac/src/board.rs) gained a search field with a caret, match count, clear and step buttons, a right-click menu on icons and page captions, and a 260 ms slide for icons that an edit moves within their list. Reordering inside the App Library or the shelf no longer counts as a [change](../src/lib.rs).
+**Claude · committed as `230e9d7` · `ui/phase1-canvas` in `.claude/worktrees/ui-phase1`** — The owner asked for Phase 3 after Phase 2. The [app](../mac/src/main.rs) now installs a native menu bar and key bindings. Each command replays the keystroke the key handler already accepts, so menus, bindings and keys share one rule set. Profiles, Organize and the MCP panel open as sheets over the dimmed pages. The review is a sheet under the live toolbar with one scrolling list in place of pages. The [board](../mac/src/board.rs) gained a search field with a caret, match count, clear and step buttons, a right-click menu on icons and page captions, and a 260 ms slide for icons that an edit moves within their list. Reordering inside the App Library or the shelf no longer counts as a [change](../src/lib.rs).
 
 **Checks** — `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace` (69 passed with local socket access) and `git diff --check` passed. A temporary main-thread harness rendered the review, three panels, the search field and the icon menu offscreen at 1100 × 760 in light and dark appearance. The harness was removed. Not run: `./mac/package.sh`, a real window, the real menu bar, a real secondary click, the slide in motion and any phone.
 
 **Limits** — Icons slide after an edit lands. They do not yet make room while a drag hovers. The search field is key-driven with the caret fixed at the end and no input method editor. An edit made during a slide starts the next slide from the resting cell. The menu bar has no Hide, Services or Window menu. Menu items are not disabled when a command cannot run.
 
-**For S09** — The packaged app now has a menu bar. Recheck Quit, Close Window and the shortcuts in the signed bundle after merging. The owner has not asked for a merge yet.
+**For S09** — The packaged app now has a menu bar. Recheck Quit, Close Window and the shortcuts in the signed bundle. The owner asked for a merge into main after Phase 3, and main was merged into this branch first.
