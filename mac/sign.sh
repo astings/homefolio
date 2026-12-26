@@ -8,7 +8,7 @@ if [[ $# == 1 && $1 == --local ]]; then
         exit 1
     fi
     codesign --verify --strict "$app"
-    [[ $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") == com.homefolio.app ]]
+    [[ $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") == com.homefolio.app ]] || exit 1
     identity=$(security find-identity -v -p codesigning |
         awk '/"Developer ID Application: / {print $2}' | sort -u)
     if ! [[ $identity =~ ^[[:xdigit:]]{40}$ ]]; then

@@ -13,7 +13,7 @@ owner=${repo%%/*}
 export GH_HOST=github.com
 GH_TOKEN=$(gh auth token --hostname github.com --user "$owner")
 export GH_TOKEN
-[[ $(gh api user --jq .login) == "$owner" ]]
+[[ $(gh api user --jq .login) == "$owner" ]] || exit 1
 
 metadata=$(gh api "$api")
 if ! jq -e --arg sha "$sha" --arg repo "$repo" '
@@ -31,7 +31,7 @@ artifact=$(gh api "$api/artifacts" | jq -ce --arg name "unsigned-$attempt" '
     [.artifacts[] | select(.name == $name and .expired == false)] | select(length == 1) | .[0]')
 id=$(jq -er .id <<< "$artifact")
 digest=$(jq -er .digest <<< "$artifact")
-[[ $id =~ ^[0-9]+$ && $attempt =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+[[ $id =~ ^[0-9]+$ && $attempt =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
 work="target/rehearsals/$run-$attempt"
 mkdir -p target/rehearsals
 mkdir -m 700 "$work"
