@@ -1,0 +1,58 @@
+name: Private Mac rehearsal
+
+"on": workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency: mac-rehearsal
+
+jobs:
+  build:
+    if: github.event.repository.visibility == 'private' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --release --locked -p homefolio-mac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ github.run_attempt }}
+          path: target/release/homefolio-mac
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: macos-26
+    environment: macos-rehearsal
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-${{ github.run_attempt }}
+          path: target/release
+      - run: ./mac/package.sh --candidate "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+      - name: Sign, notarize and staple
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: ./mac/sign.sh
+      - run: ./mac/stage.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Homefolio-${{ github.run_number }}.${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

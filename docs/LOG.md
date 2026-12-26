@@ -5,14 +5,14 @@
 | State | Details |
 | --- | --- |
 | Last completed | [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09 — Automate signing and notarization](superpowers/plans/2026-12-25-homefolio.md#s09--automate-signing-and-notarization) · prepare a private rehearsal for Apple silicon, macOS 26+ and `com.homefolio.app` |
-| Active owner | Codex · S09 on main · private workflow, packaging, operator notes, verification and public source repository |
-| Open input | Confirm Apple team, account access and staging protections before signing. No device write or restore authorization. |
+| Partial | [S09](#2026-12-26--s09) · private rehearsal prepared. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Next | [S09](RELEASE.md#one-time-setup) · confirm team access and a protected private copy before the first signed run. Test the download on a clean Mac. |
+| Active owner | Unclaimed |
+| Open input | Owner chose public source and private candidates. No private copy or credentials configured. No device write or restore authorization. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Resume S09. Keep candidates in a private copy. Verify the signed editor and its bundled --mcp entry point. Leave S02 listening and S05 hardware work separate.
+> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the private setup check with the owner. Leave signing disabled in the public repo. Confirm the protected environment before dispatching. Check the installed download, authorized USB read, separate sample and Work example. Record the evidence before checking off S09.
 
 ## How to hand off
 
@@ -206,3 +206,15 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (66 passed with local socket access), `cargo build --locked -p homefolio-mac` and `cargo run --locked --offline --bin probe` passed. The sandbox initially denied socket binding in six MCP tests. A temporary `cargo test --locked --offline -p homefolio-mac label_across_rechecks` substituted two reads of the same fixture with different OS labels. The second label appeared, both changed dock positions survived and undo restored the layout. Rebuilt and checked the test list after removing the temporary harness from the build. No phone access.
 
 **For S09** — Use the [S08 checks](#2026-12-25--s08-sample-access) on the installed candidate. The USB fixes were tested with invented responses only.
+
+### 2026-12-26 — S09
+
+**Codex · partial · main** — The owner selected Apple silicon, macOS 26+, `com.homefolio.app`, [public source](https://github.com/astings/homefolio) and private Actions artifacts in a separate copy. Reattributed the local history to the owner's personal GitHub profile before the initial push. All prior file trees matched. The original history stays in a local Git bundle. Only main was pushed.
+
+**Rehearsal** — The [operator guide](RELEASE.md) separates Apple and GitHub setup from [repeatable CI](../.github/workflows/rehearsal.yml). A protected private main runs checks and builds without credentials. A fresh runner imports one Developer ID Application identity, signs, submits, checks the notary log and staples the app. A separate step verifies a fresh extraction, tests the bundled MCP server and stages the ZIP, notes and checksum. Public CI checks the development bundle without signing secrets.
+
+**Local checks** — macOS 27.2.1, Xcode 27.3. Ran `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (66 passed with local socket access), the [locked CI commands](../README.md#check-the-workspace) and [local rehearsal](RELEASE.md#check-packaging-locally). Verified arm64, macOS 26.0 minimum, hardened runtime and both MCP tools on the ad hoc build and its extracted ZIP. An empty environment failed before signing. With Launch Services access, `xcrun stapler validate` rejected the unstapled app with exit 65. No candidate reached `dist/`. Bash syntax, Ruby YAML assertions, relative links, local commit references and Git whitespace checks passed.
+
+**Simulation** — A temporary shell harness used fake keychain, signing, Apple service and policy responses alongside real packaging, signature and MCP checks. Each missing secret, a different team, changed plist, rejected submission, warning or policy failure stopped the affected check. Simulated success produced notes and a ZIP that passed `shasum -a 256 -c SHA256SUMS`. No real Developer ID signature, Apple submission, private CI run, clean Mac or phone access.
+
+**For S09** — The [S08 installation checks](#2026-12-25--s08-sample-access) remain open. The owner requested preparation only for the private copy. Confirm the Apple team and account role, arrange the protected environment with the owner, then follow the [download checklist](RELEASE.md#check-the-downloaded-candidate). S10 still needs a verified signed candidate.
