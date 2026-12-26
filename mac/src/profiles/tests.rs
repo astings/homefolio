@@ -90,19 +90,23 @@ fn incompatible_phones_snapshots_and_damaged_files_are_isolated() {
     }
 
     fs::write(dir.join("profiles/Broken.plist"), "broken").unwrap();
-    let mut invalid = Value::from_file(path).unwrap();
-    let lists = invalid.as_dictionary_mut().unwrap()["lists"]
-        .as_array_mut()
-        .unwrap();
-    lists[0].as_array_mut().unwrap()[0] = 1u64.into();
-    invalid
-        .to_file_binary(dir.join("profiles/Duplicate.plist"))
-        .unwrap();
+    // The dock's first entry, then a number that is neither a placement nor a gap.
+    for (name, number) in [("Duplicate", 1i64), ("Negative", -2)] {
+        let mut invalid = Value::from_file(&path).unwrap();
+        let lists = invalid.as_dictionary_mut().unwrap()["lists"]
+            .as_array_mut()
+            .unwrap();
+        lists[0].as_dictionary_mut().unwrap()["items"]
+            .as_array_mut()
+            .unwrap()[0] = number.into();
+        invalid
+            .to_file_binary(dir.join(format!("profiles/{name}.plist")))
+            .unwrap();
+    }
     let entries = files::load(dir, &draft).unwrap();
-    assert_eq!(entries.len(), 3);
-    assert!(entries[0].layout.is_err());
-    assert!(entries[1].layout.is_err());
-    assert_eq!(entries[2].layout.as_ref().unwrap(), draft.layout());
+    assert_eq!(entries.len(), 4);
+    assert!(entries[..3].iter().all(|entry| entry.layout.is_err()));
+    assert_eq!(entries[3].layout.as_ref().unwrap(), draft.layout());
 }
 
 #[cfg(debug_assertions)]
@@ -174,4 +178,68 @@ fn keyboard_selects_and_opens_a_profile() {
     editor.read_with(cx, |e, _| {
         assert!(e.profiles.is_none() && e.draft.preview().is_empty())
     });
+}
+
+#[test]
+fn gaps_round_trip_and_version_1_files_open_packed() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = &root.path().join("demo");
+    let mut draft = sample::load();
+    let page = List::Page(0);
+    let ids = &draft.layout()[&page];
+    let late = ids.len() - 2;
+    assert!(ids[late].is_gap());
+    draft
+        .move_item(
+            ids[3],
+            Position {
+                list: page,
+                index: late,
+            },
+        )
+        .unwrap();
+    files::save(dir, &draft, draft.layout(), "Gaps", None).unwrap();
+    let mut fresh = sample::load();
+    let saved = files::load(dir, &fresh).unwrap().remove(0).layout.unwrap();
+    assert_eq!(&saved, draft.layout());
+    fresh.replace_layout(saved).unwrap();
+    assert_eq!(fresh.layout(), draft.layout());
+
+    // Written the way version 1 did: placements numbered in original order, no gaps.
+    let original = fresh.snapshot().original();
+    let slots: Vec<_> = original
+        .values()
+        .flatten()
+        .filter(|id| !id.is_gap())
+        .collect();
+    let mut old = original.clone();
+    old.get_mut(&List::Dock).unwrap().reverse();
+    let rows = old
+        .values()
+        .map(|ids| {
+            let numbers = ids.iter().filter(|id| !id.is_gap());
+            Value::Array(
+                numbers
+                    .map(|id| (slots.iter().position(|s| *s == id).unwrap() as u64).into())
+                    .collect(),
+            )
+        })
+        .collect();
+    let file = Dictionary::from_iter([
+        ("version", Value::from(1u64)),
+        ("phone", "demo".into()),
+        ("source", fresh.snapshot().source().clone()),
+        ("lists", Value::Array(rows)),
+    ]);
+    Value::from(file)
+        .to_file_binary(dir.join("profiles/Old.plist"))
+        .unwrap();
+    let mut legacy = sample::load();
+    let entries = files::load(dir, &legacy).unwrap();
+    assert_eq!(entries[1].name, "Old");
+    legacy
+        .replace_layout(entries[1].layout.clone().unwrap())
+        .unwrap();
+    assert_eq!(legacy.layout(), &old);
+    assert_eq!(legacy.preview().len(), 2);
 }

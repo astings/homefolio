@@ -291,6 +291,7 @@ impl Editor {
                                 row().gap_1().children(
                                     layout[&list]
                                         .iter()
+                                        .filter(|id| !id.is_gap())
                                         .take(4)
                                         .map(|id| picture(self.name(*id), self.icons.get(id), 20.)),
                                 )

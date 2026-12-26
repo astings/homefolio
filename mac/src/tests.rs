@@ -233,14 +233,20 @@ fn right_click_parks_an_icon_neighbours_slide_and_panels_open_as_sheets() {
     let park = cx.debug_bounds("popup-shelf").unwrap().center();
     cx.simulate_click(park, Default::default());
     draw(cx);
-    editor.read_with(cx, |e, _| {
+    editor.update_in(cx, |e, window, cx| {
         assert!(e.popup.is_none());
         assert_eq!(e.draft.shelf(), [id]);
-        // Icons after the gap move up one cell and animate from where they were.
-        assert!(!e.slides.is_empty());
+        // The icon leaves a gap. Nothing else moves.
+        assert!(e.draft.layout()[&List::Page(0)][index].is_gap());
+        assert!(e.slides.is_empty());
         let menu = e.popup_entries(board::Popup::Page(0));
-        assert_eq!(menu.len(), 1);
-        assert_eq!(menu[0].0, "popup-right");
+        let ids: Vec<_> = menu.iter().map(|entry| entry.0).collect();
+        assert_eq!(ids, ["popup-right", "popup-close-gaps"]);
+        // Closing the gap moves the icons after it up one cell, animated from where they were.
+        (menu[1].2)(e, window, cx);
+        assert!(!e.draft.layout()[&List::Page(0)][index].is_gap());
+        assert!(!e.slides.is_empty());
+        assert_eq!(e.status, "Closed the gaps on page 1");
     });
     cx.simulate_keystrokes("cmd-f");
     cx.simulate_input("ma");
@@ -254,6 +260,88 @@ fn right_click_parks_an_icon_neighbours_slide_and_panels_open_as_sheets() {
     cx.simulate_keystrokes("escape cmd-p");
     draw(cx);
     assert!(cx.debug_bounds("close-panel").is_some());
-    cx.simulate_keystrokes("escape cmd-z");
+    cx.simulate_keystrokes("escape cmd-z cmd-z");
     assert!(editor.read_with(cx, |e, _| e.draft.preview().is_empty()));
+}
+
+fn found(e: &Editor, label: &str) -> Position {
+    matches(&e.draft, label)[0]
+}
+
+fn cell_of(e: &Editor, id: PlacementId) -> homefolio::Cell {
+    let pos = locate(&e.draft, id);
+    e.draft.slots(pos.list)[pos.index]
+}
+
+#[test]
+fn activating_an_app_swaps_it_with_the_selection_and_one_undo_restores_both() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        let original = e.draft.layout().clone();
+        let cells = e.draft.slots(List::Page(0));
+        let (camera, weather) = (found(e, "Camera"), found(e, "Weather"));
+        let (a, b) = (e.item(camera).unwrap(), e.item(weather).unwrap());
+        e.select(a, cx);
+        e.activate(weather, false, false, window, cx);
+        assert_eq!(cell_of(e, a), cells[weather.index]);
+        assert_eq!(cell_of(e, b), cells[camera.index]);
+        assert_eq!(e.draft.preview().len(), 2);
+        assert_eq!(e.status, "Camera moved to Page 1, row 3, column 2");
+        e.history(false, window, cx);
+        assert_eq!(e.draft.layout(), &original);
+    });
+}
+
+#[test]
+fn activating_a_gap_places_the_selection_there_and_moves_nothing_else() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        let page = List::Page(0);
+        let cells = e.draft.slots(page);
+        let index = e.draft.layout()[&page]
+            .iter()
+            .rposition(|id| id.is_gap())
+            .unwrap();
+        let gap = Position { list: page, index };
+        assert_eq!(e.item(gap), None);
+        let camera = e.item(found(e, "Camera")).unwrap();
+        e.select(camera, cx);
+        e.activate(gap, false, false, window, cx);
+        let changes = e.draft.preview();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].id, camera);
+        assert_eq!(cell_of(e, camera), cells[index]);
+    });
+}
+
+#[test]
+fn command_down_nudges_the_selected_widget_one_row_and_keeps_focus_on_it() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    let (widget, row) = editor.update(cx, |e, cx| {
+        let widget = *e.draft.layout()[&List::Page(0)]
+            .iter()
+            .find(|id| e.draft.snapshot().widget(**id))
+            .unwrap();
+        e.select(widget, cx);
+        (widget, cell_of(e, widget).row)
+    });
+    cx.simulate_keystrokes("cmd-down");
+    editor.update_in(cx, |e, window, cx| {
+        assert_eq!(cell_of(e, widget).row, row + 1);
+        assert_eq!(e.focused(window), Some(locate(&e.draft, widget)));
+        assert_eq!(e.selected, [widget]);
+        let camera = e.item(found(e, "Camera")).unwrap();
+        e.select(camera, cx);
+    });
+    cx.simulate_keystrokes("cmd-up");
+    editor.read_with(cx, |e, _| {
+        assert_eq!(cell_of(e, widget).row, row + 1);
+        assert_eq!(e.status, "Select one item on a page to nudge it");
+    });
 }

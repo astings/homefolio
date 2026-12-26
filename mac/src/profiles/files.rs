@@ -57,22 +57,41 @@ fn differences(saved: &Value, current: &Value) -> String {
     issues.join(" · ")
 }
 
-// Version 1 numbers placements by original list and slot, including folder pages.
-fn encode(dir: &Path, draft: &Draft, layout: &Layout) -> Value {
-    let slots: BTreeMap<_, _> = draft
-        .snapshot()
-        .original()
+// Placements are numbered by original list and slot, including folder pages. Gaps are not
+// numbered.
+fn placements(draft: &Draft) -> Vec<PlacementId> {
+    let original = draft.snapshot().original();
+    original
         .values()
         .flatten()
+        .copied()
+        .filter(|id| !id.is_gap())
+        .collect()
+}
+
+// Version 2 stores each list with its key. A gap is -1.
+fn encode(dir: &Path, draft: &Draft, layout: &Layout) -> Value {
+    let slots: BTreeMap<_, _> = placements(draft)
+        .into_iter()
         .enumerate()
-        .map(|(slot, id)| (*id, slot as u64))
+        .map(|(slot, id)| (id, slot as i64))
         .collect();
     let rows = layout
-        .values()
-        .map(|ids| Value::Array(ids.iter().map(|id| slots[id].into()).collect()))
+        .iter()
+        .map(|(list, ids)| {
+            let items = ids
+                .iter()
+                .map(|id| if id.is_gap() { -1 } else { slots[id] }.into())
+                .collect();
+            Dictionary::from_iter([
+                ("list", plist::to_value(list).expect("list key")),
+                ("items", Value::Array(items)),
+            ])
+            .into()
+        })
         .collect();
     Dictionary::from_iter([
-        ("version", 1u64.into()),
+        ("version", 2u64.into()),
         ("phone", device(dir).into()),
         ("source", draft.snapshot().source().clone()),
         ("lists", Value::Array(rows)),
@@ -82,7 +101,8 @@ fn encode(dir: &Path, draft: &Draft, layout: &Layout) -> Value {
 
 fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<Layout, String> {
     let data = value.as_dictionary().ok_or(DAMAGED)?;
-    if data.get("version").and_then(Value::as_unsigned_integer) != Some(1) {
+    let version = data.get("version").and_then(Value::as_unsigned_integer);
+    if !matches!(version, Some(1 | 2)) {
         return Err("Unsupported profile version".into());
     }
     if data.get("phone").and_then(Value::as_string) != Some(device(dir)) {
@@ -94,23 +114,43 @@ fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<Layout, String> {
     }
     let rows = data.get("lists").and_then(Value::as_array).ok_or(DAMAGED)?;
     let original = draft.snapshot().original();
-    // Profiles saved before the App Library and shelf existed end at the last folder page.
-    if rows.len() != original.len() && rows.len() + 2 != original.len() {
-        return Err(DAMAGED.into());
-    }
-    let slots: Vec<_> = original.values().flatten().copied().collect();
-    let mut target = Layout::new();
-    for (&list, row) in original.keys().zip(rows) {
+    let slots = placements(draft);
+    let ids = |row: &Value| -> Result<Vec<PlacementId>, String> {
         let mut ids = Vec::new();
         for index in row.as_array().ok_or(DAMAGED)? {
-            let slot = usize::try_from(index.as_unsigned_integer().ok_or(DAMAGED)?)
-                .map_err(|_| DAMAGED)?;
-            ids.push(*slots.get(slot).ok_or(DAMAGED)?);
+            let id = match index.as_signed_integer().ok_or(DAMAGED)? {
+                -1 if version == Some(2) => PlacementId::GAP,
+                slot => *usize::try_from(slot)
+                    .ok()
+                    .and_then(|slot| slots.get(slot))
+                    .ok_or(DAMAGED)?,
+            };
+            ids.push(id);
         }
-        target.insert(list, ids);
-    }
-    for (&list, ids) in original {
-        target.entry(list).or_insert_with(|| ids.clone());
+        Ok(ids)
+    };
+    let mut target = Layout::new();
+    if version == Some(2) {
+        for row in rows {
+            let row = row.as_dictionary().ok_or(DAMAGED)?;
+            let list = plist::from_value(row.get("list").ok_or(DAMAGED)?).map_err(|_| DAMAGED)?;
+            let items = ids(row.get("items").ok_or(DAMAGED)?)?;
+            if target.insert(list, items).is_some() {
+                return Err(DAMAGED.into());
+            }
+        }
+    } else {
+        // Version 1 lists follow the original key order without gaps. Opening pads them.
+        // Profiles saved before the App Library and shelf existed end at the last folder page.
+        if rows.len() != original.len() && rows.len() + 2 != original.len() {
+            return Err(DAMAGED.into());
+        }
+        for (&list, row) in original.keys().zip(rows) {
+            target.insert(list, ids(row)?);
+        }
+        for (&list, ids) in original {
+            target.entry(list).or_insert_with(|| ids.clone());
+        }
     }
     draft.preview_layout(&target).map_err(|_| DAMAGED)?;
     Ok(target)
@@ -173,7 +213,9 @@ pub(super) fn save(
     })?;
     if let Some(old) = rename {
         let previous = path(dir, old);
-        if Value::from_file(&previous).ok().as_ref() != Some(&data)
+        // The old file may be version 1, so compare what it opens as.
+        let kept = Value::from_file(&previous).map_err(|_| DAMAGED.to_owned());
+        if kept.and_then(|old| decode(dir, draft, &old)).as_ref() != Ok(layout)
             || fs::remove_file(previous).is_err()
         {
             return Err("Saved a copy. The previous profile was kept.".into());

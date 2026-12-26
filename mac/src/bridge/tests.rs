@@ -95,7 +95,8 @@ fn shared_sample_round_trips_through_the_editor_and_work_profile() {
             (4, 7, ["Files", "Messages", "Focus"]),
             (5, 9, ["Photos", "Podcasts", "Books"]),
         ] {
-            let names: Vec<_> = layout[&List::Page(page)][start..]
+            // Gaps follow the grouped apps.
+            let names: Vec<_> = layout[&List::Page(page)][start..start + 3]
                 .iter()
                 .map(|&id| e.name(id))
                 .collect();

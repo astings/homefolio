@@ -168,7 +168,7 @@ fn artwork(draft: &Draft) -> Vec<(String, Vec<PlacementId>)> {
         .filter_map(|item| item.as_dictionary()?.get("CFBundleIdentifier")?.as_string())
         .collect();
     let mut requests = BTreeMap::<_, Vec<_>>::new();
-    for &id in draft.layout().values().flatten() {
+    for &id in draft.layout().values().flatten().filter(|id| !id.is_gap()) {
         let item = snapshot.record(id).unwrap().as_dictionary().unwrap();
         if item.contains_key("gridSize") {
             continue;

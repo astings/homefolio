@@ -15,6 +15,9 @@ pub fn locate(draft: &Draft, id: PlacementId) -> Position {
 }
 
 pub fn name(draft: &Draft, id: PlacementId) -> &str {
+    if id.is_gap() {
+        return "Empty";
+    }
     let record = draft
         .snapshot()
         .record(id)
@@ -55,18 +58,21 @@ pub fn matches(draft: &Draft, query: &str) -> Vec<Position> {
                 .enumerate()
                 .map(move |(index, &id)| (Position { list, index }, id))
         })
-        .filter(|&(_, id)| name(draft, id).to_lowercase().contains(&query))
+        .filter(|&(_, id)| !id.is_gap() && name(draft, id).to_lowercase().contains(&query))
         .map(|(pos, _)| pos)
         .collect()
 }
 
-// The target is a final index. Clamp clicks on the trailing slots and the append button
-// to the actual end after removing any selected items on the destination page.
+// Every page entry is a cell, so page targets pass through. In ordered lists the append
+// slot is the end: the full length for one item moving to the dock or a folder, which the
+// model appends, otherwise the length after the selection leaves.
 pub fn destination(draft: &Draft, selected: &[PlacementId], mut pos: Position) -> Position {
-    let end = draft.layout()[&pos.list]
-        .iter()
-        .filter(|id| !selected.contains(id))
-        .count();
+    let ids = &draft.layout()[&pos.list];
+    let end = match (pos.list, selected) {
+        (List::Page(_), _) => return pos,
+        (List::Dock | List::Folder(..), [_]) => ids.len(),
+        _ => ids.iter().filter(|id| !selected.contains(id)).count(),
+    };
     pos.index = pos.index.min(end);
     pos
 }
@@ -136,20 +142,29 @@ mod tests {
         draft.move_items(&[lantern], end).unwrap();
         assert_eq!(locate(&draft, lantern), end);
         let calls = find(&draft, "Calls");
-        let dock_end = destination(
-            &draft,
-            &[calls],
-            Position {
-                list: List::Dock,
-                index: 2,
-            },
-        );
-        assert_eq!(dock_end.index, 1);
+        let maps = draft.layout()[&List::Dock][1];
+        let dock_end = Position {
+            list: List::Dock,
+            index: 2,
+        };
+        // One item appends at the full length. A selection lands after what stays.
+        assert_eq!(destination(&draft, &[calls], dock_end), dock_end);
+        assert_eq!(destination(&draft, &[calls, maps], dock_end).index, 0);
         draft.move_items(&[calls], dock_end).unwrap();
         assert!(draft.undo() && draft.undo());
         assert!(draft.preview().is_empty());
         assert!(draft.redo() && draft.redo());
-        assert_eq!(locate(&draft, calls), dock_end);
+        let at_end = Position {
+            list: List::Dock,
+            index: 1,
+        };
+        assert_eq!(locate(&draft, calls), at_end);
+        // Page targets are cells and pass through.
+        let late = Position {
+            list: List::Page(0),
+            index: 20,
+        };
+        assert_eq!(destination(&draft, &[calls], late), late);
     }
 
     #[test]
@@ -180,24 +195,34 @@ mod tests {
     }
 
     #[test]
-    fn only_actual_free_space_gets_an_append_target() {
+    fn pages_target_every_cell_and_only_ordered_lists_get_an_append_target() {
         let mut draft = sample::load();
         let page = List::Page(0);
         let source = List::Page(3);
-        let free = 24
-            - draft
-                .slots(page)
-                .into_iter()
-                .take(draft.layout()[&page].len())
-                .map(|cell| cell.width * cell.height)
-                .sum::<usize>();
+        let (columns, rows) = draft.snapshot().grid(page);
+        let slots = draft.slots(page);
+        assert_eq!(slots.len(), draft.layout()[&page].len());
+        let area: usize = slots.iter().map(|cell| cell.width * cell.height).sum();
+        assert_eq!(area, columns * rows);
+        let ids = &draft.layout()[&page];
+        let first = ids.iter().position(|id| id.is_gap()).unwrap();
+        let free = ids.iter().filter(|id| id.is_gap()).count();
         let incoming = draft.layout()[&source][..free].to_vec();
         let target = Position {
             list: page,
-            index: draft.layout()[&page].len(),
+            index: first,
         };
         draft.move_items(&incoming, target).unwrap();
-        assert_eq!(draft.slots(page).len(), draft.layout()[&page].len());
+        assert!(draft.layout()[&page].iter().all(|id| !id.is_gap()));
+        let end = Position {
+            list: page,
+            index: draft.layout()[&page].len(),
+        };
+        let extra = draft.layout()[&source][free];
+        assert_eq!(
+            draft.preview_move(&[extra], end),
+            Err(Error::Overflow(page))
+        );
         let dock = draft.layout()[&List::Dock].clone();
         draft
             .move_items(

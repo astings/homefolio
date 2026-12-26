@@ -84,7 +84,8 @@ pub fn load_icons(cx: &mut Context<Editor>) {
                     .into_iter()
                     .chain(editor.draft.layout().values().flatten().copied())
                     .find(|id| {
-                        !editor.icons.contains_key(id)
+                        !id.is_gap()
+                            && !editor.icons.contains_key(id)
                             && (editor.draft.snapshot().movable(*id)
                                 || editor.name(*id) == "Timetable")
                             && !editor.is_folder(*id)

@@ -322,12 +322,14 @@ impl Editor {
             return;
         }
         let Ok(next) = self.organized() else { return };
-        if &next == self.draft.layout() {
-            return;
-        }
+        // Organized pages come back without gaps, so compare after the draft settles them.
+        let revision = self.draft.revision();
         if let Err(error) = self.draft.replace_layout(next) {
             self.organizer.as_mut().unwrap().message = self.explain(error);
             cx.notify();
+            return;
+        }
+        if self.draft.revision() == revision {
             return;
         }
         self.clear(w, cx);
@@ -606,7 +608,8 @@ mod tests {
         expected.swap(0, 2);
         editor.update(cx, |e, _| {
             e.icons.insert(before[1], art::icon("Music"));
-            assert_eq!(e.organized().unwrap()[&page], expected);
+            let sorted = &e.organized().unwrap()[&page];
+            assert!(sorted.iter().eq(expected.iter().filter(|id| !id.is_gap())));
             assert!(e.draft.preview().is_empty());
         });
         cx.simulate_keystrokes("cmd-enter");

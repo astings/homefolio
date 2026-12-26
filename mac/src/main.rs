@@ -17,7 +17,7 @@ use gpui::{
     App, Bounds, Context, FocusHandle, Image, KeyDownEvent, TitlebarOptions, Window, WindowBounds,
     WindowOptions, prelude::*, px, size,
 };
-use homefolio::{Draft, Error, List, PlacementId, Position};
+use homefolio::{Draft, Error, Layout, List, PlacementId, Position};
 use layout::{canvas, destination, locate, matches, page_number, pages};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -67,6 +67,10 @@ commands! {
     "Edit" "Redo" "cmd-shift-z" Redo,
     "Edit" "Find…" "cmd-f" Find,
     "Edit" "Organize…" "cmd-o" Organize,
+    "Edit" "Nudge Left" "cmd-left" NudgeLeft,
+    "Edit" "Nudge Right" "cmd-right" NudgeRight,
+    "Edit" "Nudge Up" "cmd-up" NudgeUp,
+    "Edit" "Nudge Down" "cmd-down" NudgeDown,
     "View" "App Library" "cmd-l" ToggleLibrary,
     "View" "Shelf" "cmd-shift-l" ToggleShelf,
     "View" "Review Changes" "cmd-i" Review,
@@ -285,8 +289,10 @@ impl Editor {
         self.draft.layout().contains_key(&List::Folder(id, 0))
     }
 
+    // None for a gap or an append slot.
     fn item(&self, pos: Position) -> Option<PlacementId> {
-        self.draft.layout()[&pos.list].get(pos.index).copied()
+        let id = self.draft.layout()[&pos.list].get(pos.index).copied();
+        id.filter(|id| !id.is_gap())
     }
 
     fn title(&self, list: List) -> String {
@@ -300,7 +306,24 @@ impl Editor {
     }
 
     fn location(&self, pos: Position) -> String {
-        format!("{} · #{}", self.title(pos.list), pos.index + 1)
+        self.location_in(self.draft.layout(), pos)
+    }
+
+    // Pages by one-based cell, other lists by order. `layout` is the one `pos` indexes.
+    fn location_in(&self, layout: &Layout, pos: Position) -> String {
+        let cell = layout
+            .get(&pos.list)
+            .and_then(|ids| self.draft.cells(pos.list, ids).get(pos.index).copied());
+        match (pos.list, cell) {
+            (List::Page(n), Some(cell)) => format!(
+                "Page {}, row {}, column {}",
+                n + 1,
+                cell.row + 1,
+                cell.column + 1
+            ),
+            (List::Page(n), None) => format!("Page {}", n + 1),
+            (list, _) => format!("{} · #{}", self.title(list), pos.index + 1),
+        }
     }
 
     fn visible(&self) -> Vec<PlacementId> {
@@ -322,6 +345,7 @@ impl Editor {
                     .take(self.columns + 2),
             )
             .flat_map(|list| layout[&list].iter().copied())
+            .filter(|id| !id.is_gap())
             .collect();
         let thumbnails: Vec<_> = ids
             .iter()
@@ -346,7 +370,9 @@ impl Editor {
             handles.resize_with(ids.len() + 1, || cx.focus_handle().tab_stop(true));
             if canvas(list) || list == List::Dock {
                 for (&id, cell) in ids.iter().zip(self.draft.slots(list)) {
-                    cells.insert(id, (list, cell.column as isize, cell.row as isize));
+                    if !id.is_gap() {
+                        cells.insert(id, (list, cell.column as isize, cell.row as isize));
+                    }
                 }
             }
         }
@@ -421,6 +447,9 @@ impl Editor {
             ),
             Error::EmptyFolder(id) => format!("Keep at least one item in {}", self.name(id)),
             Error::NestedFolder(_) => "Folders can only move to pages or the dock".into(),
+            Error::UnsupportedWidget(pos) if matches!(pos.list, List::Page(_)) => {
+                "Widgets cannot be swapped under. Move the widget instead.".into()
+            }
             Error::UnsupportedWidget(_) => "Widgets can only sit on a page or the shelf".into(),
             Error::InvalidPosition(pos) if pos.list == List::Library => {
                 "Only apps can go back to the App Library".into()
@@ -476,16 +505,71 @@ impl Editor {
         }
         let to = destination(&self.draft, &self.selected, pos);
         let label = self.selection_label();
+        let first = self.selected[0];
         match self.draft.move_items(&self.selected, to) {
             Ok(()) => {
+                // A swap or a displacing widget can leave the item at another index.
+                let at = locate(&self.draft, first);
                 self.clear(window, cx);
                 self.sync_slots(cx);
-                self.go(to, window, cx);
-                self.status = format!("{label} moved to {}", self.location(to));
+                self.go(at, window, cx);
+                self.status = format!("{label} moved to {}", self.location(at));
             }
             Err(error) => {
                 self.status = self.explain(error);
                 self.hover = None;
+                cx.notify();
+            }
+        }
+    }
+
+    // Move one page item by a cell under the move rule. Focus and selection follow it.
+    fn nudge(&mut self, rows: isize, columns: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let id = match self.selected.as_slice() {
+            [id] => Some(*id),
+            [] => self.focused(window).and_then(|pos| self.item(pos)),
+            _ => None,
+        };
+        let Some(id) = id.filter(|&id| matches!(locate(&self.draft, id).list, List::Page(_)))
+        else {
+            self.status = "Select one item on a page to nudge it".into();
+            cx.notify();
+            return;
+        };
+        match self.draft.nudge(id, rows, columns) {
+            Ok(()) => {
+                self.sync_slots(cx);
+                let at = locate(&self.draft, id);
+                self.go(at, window, cx);
+                self.status = format!("{} moved to {}", self.name(id), self.location(at));
+            }
+            Err(Error::InvalidPosition(_)) => {
+                self.status = format!("{} is already at the edge", self.name(id));
+                cx.notify();
+            }
+            Err(error) => {
+                self.status = self.explain(error);
+                cx.notify();
+            }
+        }
+    }
+
+    // Repack one page as a single undoable edit.
+    fn close_gaps(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let revision = self.draft.revision();
+        match self.draft.close_gaps(page) {
+            Ok(()) => {
+                self.clear(window, cx);
+                self.sync_slots(cx);
+                self.jump(List::Page(page), window, cx);
+                self.status = if self.draft.revision() == revision {
+                    format!("Page {} has no gaps to close", page + 1)
+                } else {
+                    format!("Closed the gaps on page {}", page + 1)
+                };
+            }
+            Err(error) => {
+                self.status = self.explain(error);
                 cx.notify();
             }
         }
@@ -635,6 +719,10 @@ impl Editor {
                         self.move_page(page, to, window, cx);
                     }
                 }
+                "left" => self.nudge(0, -1, window, cx),
+                "right" => self.nudge(0, 1, window, cx),
+                "up" => self.nudge(-1, 0, window, cx),
+                "down" => self.nudge(1, 0, window, cx),
                 "r" if !self.connection.busy() => self.read_usb(window, cx),
                 "v" if self.query.is_some() => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {

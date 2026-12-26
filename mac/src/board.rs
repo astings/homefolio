@@ -323,31 +323,30 @@ impl Editor {
                 let folder = self.item(pos).is_some_and(|id| self.is_folder(id));
                 let target = if dragging { self.drop_at(pos) } else { pos };
                 let to = destination(&self.draft, &self.selected, target);
-                let action = if folder && !dragging {
-                    "Return opens · Shift + Return inserts"
+                let prefix = if folder && !dragging {
+                    "Return opens folder · Shift + Return: "
                 } else {
-                    "Insert"
+                    ""
                 };
                 match self.draft.preview_move(&self.selected, to) {
-                    Err(error) if folder && !dragging => {
-                        return format!("Return opens folder · {}", self.explain(error));
-                    }
-                    Err(error) => return self.explain(error),
+                    Err(error) => return format!("{prefix}{}", self.explain(error)),
                     Ok(changes) if !changes.is_empty() => {
                         board.shifted = changes
                             .into_iter()
                             .map(|c| c.id)
                             .filter(|id| !self.selected.contains(id))
                             .collect();
-                        let count = board.shifted.len();
-                        let shifts = match count {
-                            0 => "No other changes".into(),
-                            1 => format!("Shifts {}", self.name(board.shifted[0])),
-                            _ => {
-                                format!("Shifts {count} including {}", self.name(board.shifted[0]))
+                        let snapshot = self.draft.snapshot();
+                        let widget = self.selected.iter().any(|&id| snapshot.widget(id));
+                        let action = match board.shifted.as_slice() {
+                            [] => format!("Place {selection} at {}", self.location(to)),
+                            [other] if !widget => {
+                                format!("Swap {selection} with {}", self.name(*other))
                             }
+                            [_] => format!("Move {selection} · moves 1 other"),
+                            others => format!("Move {selection} · moves {} others", others.len()),
                         };
-                        return format!("{action} {selection} at {} · {shifts}", self.location(to));
+                        return format!("{prefix}{action}");
                     }
                     Ok(_) => {}
                 }
@@ -488,12 +487,22 @@ impl Editor {
         } else {
             ""
         };
-        let location = format!(
-            "{name}{kind}, {}, row {}, column {}",
-            self.location(pos),
-            cell.row + 1,
-            cell.column + 1
-        );
+        // Page locations already name the cell.
+        let location = match (pos.list, id) {
+            (List::Page(n), None) => format!(
+                "Empty, page {}, row {}, column {}",
+                n + 1,
+                cell.row + 1,
+                cell.column + 1
+            ),
+            (List::Page(_), Some(_)) => format!("{name}{kind}, {}", self.location(pos)),
+            _ => format!(
+                "{name}{kind}, {}, row {}, column {}",
+                self.location(pos),
+                cell.row + 1,
+                cell.column + 1
+            ),
+        };
         let host = frame.host;
         let element_id = match (pos.list, host) {
             (List::Dock, Some(host)) => format!("Dock@{}-{}", page_number(host), pos.index),
@@ -507,7 +516,9 @@ impl Editor {
             .accessibility_id(element_id)
             .role(Role::Button)
             .aria_label(location)
-            .aria_description("Space toggles selection. Return selects, inserts or opens a folder.")
+            .aria_description(
+                "Space toggles selection. Return selects, places, swaps or opens a folder. Command arrows nudge.",
+            )
             // Only the active page's dock takes keyboard focus. The copies stay clickable.
             .when(host.is_none() && !board.inert, |tile| {
                 tile.track_focus(&self.focus[&pos.list][pos.index])
@@ -532,7 +543,10 @@ impl Editor {
             .text_color(rgb(WHITE))
             .text_size(px(label_size))
             .line_height(px(label_size * 1.25))
-            .hover(|s| s.bg(rgba(0xffffff24)))
+            // An empty cell stays invisible until something is waiting to be placed.
+            .when(id.is_some() || !self.selected.is_empty(), |tile| {
+                tile.hover(|s| s.bg(rgba(0xffffff24)))
+            })
             .focus(|s| s.border_color(rgb(WHITE)))
             .cursor_pointer()
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -548,19 +562,7 @@ impl Editor {
                 );
             }));
         if board.target == Some(pos) && !self.selected.is_empty() {
-            let after = self.draft.layout()[&pos.list][..pos.index]
-                .iter()
-                .any(|id| self.selected.contains(id));
-            tile = tile.bg(rgba(0xffffff33)).child(
-                div()
-                    .absolute()
-                    .top(px(side * 0.12))
-                    .bottom(px(side * 0.12))
-                    .map(|s| if after { s.right_0() } else { s.left_0() })
-                    .w(px(3.))
-                    .rounded_full()
-                    .bg(rgb(WHITE)),
-            );
+            tile = tile.bg(rgba(0xffffff33));
         }
         let tile = self.target(tile, pos, cx);
         let icon_size = side * ICON;
@@ -1091,6 +1093,11 @@ impl Editor {
                         Box::new(move |this, w, cx| this.move_page(n, n + 1, w, cx)),
                     ));
                 }
+                entries.push((
+                    "popup-close-gaps",
+                    "Close gaps on this page".into(),
+                    Box::new(move |this, w, cx| this.close_gaps(n, w, cx)),
+                ));
             }
             Popup::Item(pos) => {
                 let Some(id) = self.item(pos) else {
@@ -1393,7 +1400,14 @@ impl Editor {
     }
 
     // Every changed position in one scrolling list. Drawing it marks the changes as reviewed.
-    pub(super) fn details(&mut self, changes: &[Change], cx: &mut Context<Self>) -> Div {
+    // `before` and `after` are the layouts the changes' positions index.
+    pub(super) fn details(
+        &mut self,
+        changes: &[Change],
+        before: &Layout,
+        after: &Layout,
+        cx: &mut Context<Self>,
+    ) -> Div {
         self.review = true;
         let discard = self.confirm_reset;
         let scope = changed_lists(changes)
@@ -1414,7 +1428,11 @@ impl Editor {
             .children(changes.iter().enumerate().map(|(i, c)| {
                 let pos = c.to;
                 let title = self.name(c.id).to_owned();
-                let route = format!("{} → {}", self.location(c.from), self.location(pos));
+                let route = format!(
+                    "{} → {}",
+                    self.location_in(before, c.from),
+                    self.location_in(after, pos)
+                );
                 let item = row()
                     .id(("change", i))
                     .debug_selector(move || format!("change-{i}"))
@@ -1564,7 +1582,13 @@ impl Render for Editor {
                     .min_h_0()
                     .w_full()
                     .p_5()
-                    .child(self.details(&changes, cx)),
+                    .child({
+                        let (before, after) = (
+                            self.draft.snapshot().original().clone(),
+                            self.draft.layout().clone(),
+                        );
+                        self.details(&changes, &before, &after, cx)
+                    }),
             ))
         } else {
             None
@@ -1629,7 +1653,10 @@ impl Render for Editor {
                 }))
                 .children(lists.iter().map(|&list| {
                     let title = self.title(list);
-                    let count = self.draft.layout()[&list].len();
+                    let count = self.draft.layout()[&list]
+                        .iter()
+                        .filter(|id| !id.is_gap())
+                        .count();
                     let n = page_number(list);
                     let page = matches!(list, List::Page(_));
                     div()

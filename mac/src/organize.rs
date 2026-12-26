@@ -39,6 +39,7 @@ pub(super) fn candidates(draft: &Draft, scope: Scope) -> Vec<PlacementId> {
 }
 
 /// Unclassified apps and missing artwork reserve their slots in the relevant mode.
+/// Pages the result touches come back without gaps, so organizing closes them.
 pub(super) fn propose(draft: &Draft, scope: Scope, order: Order) -> Result<Layout, Error> {
     let mut apps = candidates(draft, scope);
     match order {
@@ -52,6 +53,18 @@ pub(super) fn propose(draft: &Draft, scope: Scope, order: Order) -> Result<Layou
 
     let mut layout = draft.layout().clone();
     let included: BTreeSet<_> = apps.iter().copied().collect();
+    let targets = match order {
+        Order::Category(targets) => targets.values().copied().collect(),
+        _ => BTreeSet::new(),
+    };
+    for (list, items) in &mut layout {
+        if matches!(list, List::Page(_))
+            && (targets.contains(list) || items.iter().any(|id| included.contains(id)))
+        {
+            items.retain(|id| !id.is_gap());
+        }
+    }
+    let before = layout.clone();
     if let Order::Category(targets) = order {
         let mut groups = Layout::new();
         for id in apps {
@@ -64,7 +77,7 @@ pub(super) fn propose(draft: &Draft, scope: Scope, order: Order) -> Result<Layou
         for (&list, items) in &mut layout {
             let mut group = groups.remove(&list).unwrap_or_default().into_iter();
             items.clear();
-            for (index, &id) in draft.layout()[&list].iter().enumerate() {
+            for (index, &id) in before[&list].iter().enumerate() {
                 if included.contains(&id) {
                     items.extend(group.next());
                 } else {
@@ -94,6 +107,16 @@ pub(super) fn propose(draft: &Draft, scope: Scope, order: Order) -> Result<Layou
 mod tests {
     use super::*;
     use crate::sample;
+
+    // Organizing returns touched pages without gaps. The sample's gaps all trail, so
+    // dropping them compares the arrangement.
+    fn packed(layout: &Layout) -> Layout {
+        let mut layout = layout.clone();
+        layout
+            .values_mut()
+            .for_each(|ids| ids.retain(|id| !id.is_gap()));
+        layout
+    }
 
     fn named(draft: &Draft, label: &str) -> PlacementId {
         draft
@@ -137,7 +160,7 @@ mod tests {
             assert_eq!(draft.layout(), &original);
             draft.replace_layout(next).unwrap();
             let repeated = propose(&draft, Scope::All, order).unwrap();
-            assert_eq!(&repeated, draft.layout());
+            assert_eq!(packed(&repeated), packed(draft.layout()));
             draft.replace_layout(repeated).unwrap();
             assert!(draft.undo());
             assert_eq!(draft.layout(), &original);
@@ -206,7 +229,7 @@ mod tests {
                 assert_eq!(&next[&list], items);
             }
             for (index, &id) in items.iter().enumerate() {
-                if !draft.snapshot().movable(id)
+                if !id.is_gap() && !draft.snapshot().movable(id)
                     || draft.layout().contains_key(&List::Folder(id, 0))
                 {
                     assert_eq!(next[&list][index], id);
@@ -221,9 +244,37 @@ mod tests {
                 .is_sorted()
         );
         assert_eq!(
-            &propose(&draft, Scope::All, Order::Name).unwrap(),
-            draft.layout()
+            packed(&propose(&draft, Scope::All, Order::Name).unwrap()),
+            packed(draft.layout())
         );
+    }
+
+    #[test]
+    fn sorting_a_page_closes_its_gaps_and_leaves_other_pages_alone() {
+        let mut draft = sample::load();
+        let page = List::Page(7);
+        let late = draft.layout()[&page].len() - 2;
+        let orbit = named(&draft, "Orbit");
+        draft
+            .move_item(
+                orbit,
+                homefolio::Position {
+                    list: page,
+                    index: late,
+                },
+            )
+            .unwrap();
+        assert!(draft.layout()[&page][0].is_gap());
+        let next = propose(&draft, Scope::Page(page), Order::Name).unwrap();
+        let sorted = &next[&page];
+        let last = sorted.iter().rposition(|id| !id.is_gap()).unwrap();
+        assert!(sorted[..last].iter().all(|id| !id.is_gap()));
+        assert_eq!(sorted[0], named(&draft, "Constellations"));
+        for (list, ids) in draft.layout() {
+            if *list != page {
+                assert_eq!(&next[list], ids);
+            }
+        }
     }
 
     #[test]
@@ -241,8 +292,9 @@ mod tests {
         expected.get_mut(&page).unwrap()[..3].rotate_left(1);
         let sort =
             |draft: &Draft| propose(draft, Scope::Page(page), Order::Color(&colors)).unwrap();
-        assert_eq!(sort(&draft), expected);
-        draft.replace_layout(expected).unwrap();
-        assert_eq!(&sort(&draft), draft.layout());
+        assert_eq!(packed(&sort(&draft)), packed(&expected));
+        draft.replace_layout(expected.clone()).unwrap();
+        assert_eq!(draft.layout(), &expected);
+        assert_eq!(packed(&sort(&draft)), packed(draft.layout()));
     }
 }

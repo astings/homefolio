@@ -146,8 +146,10 @@ impl Editor {
                 .child(row().child(test));
         };
         let changes = pending.changes().to_vec();
+        // ponytail: targets are read against the current draft, exact unless the proposal moves a widget. Task 6 moves MCP to cell numbers.
+        let layout = self.draft.layout().clone();
         body.child("Review all proposed changes, including items shifted by other moves.")
-            .child(self.details(&changes, cx))
+            .child(self.details(&changes, &layout, &layout, cx))
             .child(
                 row()
                     .gap_2()
