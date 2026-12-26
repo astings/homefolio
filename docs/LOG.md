@@ -8,7 +8,7 @@
 | Partial | [UI2](#2026-12-26--ui2-free-placement-pages-and-the-phone-wallpaper) · code complete on `ui/free-grid`, simulated only, not merged. Awaits the owner's review. [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
 | Next | [S09](RELEASE.md#check-the-downloaded-candidate) · check the [hosted run](https://github.com/astings/homefolio/actions/runs/51989910987) before any retry, then test the verified draft download on a clean Apple silicon Mac running macOS 26. |
 | Active owner | Unclaimed |
-| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2: the owner looked at it in a real window and did a read-only USB read on 2026-12-26; [round 2](#2026-12-26--ui2-owner-round-2) fixes await their second look and a merge decision. |
+| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2: the owner looked at it in a real window and did a read-only USB read on 2026-12-26; [round 2](#2026-12-26--ui2-owner-round-2) and [round 3](#2026-12-26--ui2-owner-round-3) fixes await their next look and a merge decision. |
 
 **Starter prompt for the next session**
 
@@ -320,3 +320,15 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Checks** — `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace` and `git diff --check` passed. A temporary offscreen render harness checked the insert bar, the widget drag card, the page menu, the blurred wallpaper (from an invented picture), the loading state and the read prompt; it was removed. Not run: a real window, a real read, the packaged app.
 
 **Next** — The owner tries the branch again in a real window and decides on a merge. S09 is unaffected.
+
+### 2026-12-26 — UI2 owner round 3
+
+**Claude · complete, simulated only · `ui/free-grid` · not merged** — The blurred Home Screen preview from round 2 showed colours only. With the owner's authorization, a temporary read-only probe asked their iPhone (iOS 27.2.1) for five wallpaper images over SpringBoard. It was not run by this agent, wrote nothing to the phone, and was deleted without being committed.
+
+**Result of the probe** — Only the Lock Screen preview (`getWallpaperPreviewImage` with `lockscreen`) is the current wallpaper photo: sharp, no icons, with the status bar, date, clock and home indicator drawn in. The direct wallpaper data is a stale stock image, and `getLockScreenWallpaperPNGData` closed the connection. See the [table in research](RESEARCH.md#observed-on-hardware-2026-12-26-one-phone).
+
+**Change** — `Phone::wallpaper` in the [USB module](../src/usb.rs) asks for the Lock Screen preview first and falls back to the Home Screen one, with the same timeout, bounds, error mapping and reconnect; a fresh request after a reconnect never reads the old stream. The [board](../mac/src/board.rs) keeps one preview per phone. A Lock Screen preview shows sharp, with the existing blur from [art](../mac/src/art.rs) over the top 26 % (fading out by 34 %) and the bottom 3 %, behind **Use iPhone wallpaper**. The Home Screen fallback stays fully blurred, behind **Use iPhone colours**. A phone with different Lock Screen and Home Screen wallpapers shows its Lock Screen one; the editor cannot tell.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace` and `git diff --check` passed. The fake SpringBoard test covers lock first, the fallback, timeouts and broken streams. A GPUI test checks an invented striped picture: no edge at 10 % of the height, full contrast at 60 %. A temporary test rendered an invented 1206 × 2622 picture with a bright clock block to check the look, and was removed. No agent accessed a phone. Not run: the new read on hardware, a real window.
+
+**Next** — The owner reads their phone again in a real window, checks that the clock is hidden on their Lock Screen, and decides on a merge. S09 is unaffected.

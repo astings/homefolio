@@ -63,6 +63,7 @@ Keyboard: arrow keys with **⌘** move the selection one cell in that direction 
 
 - After each successful read, ask SpringBoard for the Home Screen wallpaper preview (`getWallpaperPreviewImage`, already in the locked `idevice` crate). It is a read. No new dependency.
 - The image SpringBoard returns is a Home Screen preview with the icons and labels drawn in. It is never shown sharp: the editor shrinks it to 14 pixels wide, blurs it and stretches it back, so only its colours and light remain. A picture chosen on the Mac takes priority and is shown sharp. The footer's Wallpaper control gains **Use iPhone colours** and **Choose picture…**.
+- Owner round 3: the editor asks for the Lock Screen preview first. It shows sharp, with that same blur over its top 26 % (fading out by 34 %) and bottom 3 %, behind **Use iPhone wallpaper**. The Home Screen preview above is the fallback.
 - Cache the image in the app's per-phone data directory, beside the icon cache and outside the repository. The offline sample has no phone wallpaper.
 - If the phone refuses or returns no image, keep the current background and report it once in the status message. A failure never blocks the layout read.
 - Tested first against a fake reply. A hardware read needs the owner's go-ahead in that session.
