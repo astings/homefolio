@@ -283,15 +283,15 @@ fn right_click_parks_an_icon_neighbours_slide_and_panels_open_as_sheets() {
         assert_eq!(
             ids,
             [
-                "popup-right",
-                "popup-close-gaps",
                 "popup-add-before",
                 "popup-add-after",
-                "popup-delete"
+                "popup-close-gaps",
+                "popup-delete",
+                "popup-right"
             ]
         );
         // Closing the gap moves the icons after it up one cell, animated from where they were.
-        (menu[1].2)(e, window, cx);
+        (menu[2].2)(e, window, cx);
         assert!(!e.draft.layout()[&List::Page(0)][index].is_gap());
         assert!(!e.slides.is_empty());
         assert_eq!(e.status, "Closed the gaps on page 1");
@@ -429,7 +429,10 @@ fn the_plus_tile_adds_a_page_and_the_caption_menu_adds_and_deletes_pages() {
             .iter()
             .find(|entry| entry.0 == "popup-delete-protected")
             .unwrap();
-        assert!(label.ends_with("Holds a protected item"));
+        assert_eq!(
+            label,
+            "Delete page · This page holds an item Homefolio cannot move"
+        );
         let revision = e.draft.revision();
         run(e, window, cx);
         assert_eq!(e.draft.revision(), revision);
@@ -440,14 +443,14 @@ fn the_plus_tile_adds_a_page_and_the_caption_menu_adds_and_deletes_pages() {
         assert_eq!(
             ids,
             [
-                "popup-left",
-                "popup-close-gaps",
                 "popup-add-before",
                 "popup-add-after",
-                "popup-delete"
+                "popup-close-gaps",
+                "popup-delete",
+                "popup-left"
             ]
         );
-        (menu[4].2)(e, window, cx);
+        (menu[3].2)(e, window, cx);
         assert_eq!(e.draft.page_count(), count);
         let at = Position {
             list: List::Page(count - 1),
@@ -457,14 +460,20 @@ fn the_plus_tile_adds_a_page_and_the_caption_menu_adds_and_deletes_pages() {
 
         // Add before the first page, then delete it: focus stays at that index.
         let menu = e.popup_entries(board::Popup::Page(0));
-        (menu[2].2)(e, window, cx);
+        (menu[0].2)(e, window, cx);
         assert!(
             e.draft.layout()[&List::Page(0)]
                 .iter()
                 .all(|id| id.is_gap())
         );
-        let menu = e.popup_entries(board::Popup::Page(0));
-        (menu.last().unwrap().2)(e, window, cx);
+        let delete = |e: &Editor, n| {
+            let menu = e.popup_entries(board::Popup::Page(n));
+            menu.into_iter()
+                .find(|entry| entry.0 == "popup-delete")
+                .unwrap()
+                .2
+        };
+        delete(e, 0)(e, window, cx);
         assert_eq!(e.draft.page_count(), count);
         let at = Position {
             list: List::Page(0),
@@ -477,8 +486,7 @@ fn the_plus_tile_adds_a_page_and_the_caption_menu_adds_and_deletes_pages() {
             .filter(|id| !id.is_gap())
             .count();
         let before = e.draft.layout().clone();
-        let menu = e.popup_entries(board::Popup::Page(0));
-        (menu.last().unwrap().2)(e, window, cx);
+        delete(e, 0)(e, window, cx);
         assert_eq!(e.draft.shelf().len(), items);
         e.history(false, window, cx);
         assert_eq!(e.draft.layout(), &before);
@@ -561,7 +569,8 @@ fn a_dragged_widget_outlines_its_landing_footprint_and_a_refused_cell_shows_a_lo
         tile.size.width / from.width as f32,
         tile.size.height / from.height as f32,
     );
-    let start = tile.center();
+    // Grabbed in its top-left cell, so the card's top-left cell follows the pointer's cell.
+    let start = tile.origin + point(pitch * 0.5, cell_h * 0.5);
     cx.simulate_mouse_move(start, None, mods);
     cx.simulate_mouse_down(start, left, mods);
     cx.simulate_mouse_move(start + point(px(15.), px(2.)), Some(left), mods);
@@ -920,4 +929,83 @@ fn option_return_inserts_the_selection_before_the_focused_item() {
         assert_eq!((c.row, c.column), (2, 1));
         assert_eq!(e.draft.preview().len(), 6);
     });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_dragged_widget_shows_its_card_under_the_pointer_where_it_was_grabbed() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    // The medium widget on page 2, grabbed near its bottom-right corner.
+    let at = editor.read_with(cx, |e, _| {
+        e.draft.layout()[&List::Page(1)]
+            .iter()
+            .position(|id| e.draft.snapshot().size(*id) == (4, 2))
+            .unwrap()
+    });
+    let tile = cx.debug_bounds(format!("Page(1)-{at}").leak()).unwrap();
+    let start = tile.origin + point(tile.size.width * 0.9, tile.size.height * 0.8);
+    cx.simulate_mouse_move(start, None, mods);
+    cx.simulate_mouse_down(start, left, mods);
+    let moved = start + point(px(5.), px(3.));
+    cx.simulate_mouse_move(moved, Some(left), mods);
+    draw(cx);
+    let grab = editor.read_with(cx, |e, _| e.grab);
+    let over = moved + point(px(-120.), px(40.));
+    cx.simulate_mouse_move(over, Some(left), mods);
+    draw(cx);
+    let preview = cx.debug_bounds("drag-preview").expect("drag preview");
+    let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+    assert!(near(preview.size.width, tile.size.width), "{preview:?}");
+    assert!(near(preview.size.height, tile.size.height), "{preview:?}");
+    assert!(near(preview.origin.x, over.x - grab.x), "{preview:?}");
+    assert!(near(preview.origin.y, over.y - grab.y), "{preview:?}");
+    // One row down from where it was grabbed aims the card's top-left cell one row down, not
+    // the cell under the pointer.
+    let down = moved + point(px(0.), tile.size.height / 2.);
+    cx.simulate_mouse_move(down, Some(left), mods);
+    draw(cx);
+    let anchor = editor.read_with(cx, |e, _| e.anchor);
+    assert_eq!(anchor, Some((List::Page(1), 1, 0)));
+    cx.simulate_mouse_up(over, left, mods);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_caption_button_opens_the_page_menu_and_command_delete_deletes_the_page() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    let button = cx
+        .debug_bounds("page-menu-1")
+        .expect("visible page menu button");
+    cx.simulate_click(button.center(), Default::default());
+    draw(cx);
+    assert!(cx.debug_bounds("popup-delete-protected").is_some());
+    assert!(cx.debug_bounds("popup-add-after").is_some());
+    cx.simulate_keystrokes("escape");
+    // Page 2 holds protected records: Command-Delete explains and keeps it.
+    cx.simulate_keystrokes("2 cmd-backspace");
+    let count = editor.read_with(cx, |e, _| {
+        assert_eq!(e.status, board::PROTECTED_PAGE);
+        e.draft.page_count()
+    });
+    // With an item selected, Command-Delete does nothing.
+    cx.simulate_keystrokes("1 space cmd-backspace");
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.draft.page_count(), count);
+        assert_eq!(e.selected.len(), 1);
+    });
+    cx.simulate_keystrokes("escape cmd-backspace");
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.draft.page_count(), count - 1);
+        assert!(e.status.starts_with("Deleted page 1"));
+    });
+    cx.simulate_keystrokes("cmd-z");
+    editor.read_with(cx, |e, _| assert_eq!(e.draft.page_count(), count));
 }

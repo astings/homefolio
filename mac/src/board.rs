@@ -177,16 +177,40 @@ pub(super) fn picture(name: &str, image: Option<&Arc<Image>>, side: f32) -> Div 
     }
 }
 
+// What follows the pointer: the dragged tile at its size on screen, drawn as on the page.
+// GPUI keeps it at the offset where it was grabbed.
 struct Drag {
-    name: String,
-    image: Option<Arc<Image>>,
+    editor: gpui::Entity<Editor>,
+    id: PlacementId,
+    // Tile width and height, and the page pitch, in points.
+    size: (f32, f32),
+    side: f32,
     count: usize,
 }
 
 impl Render for Drag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        picture(&self.name, self.image.as_ref(), 52.)
-            .shadow_lg()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor = self.editor.read(cx);
+        let (id, side, (width, height)) = (self.id, self.side, self.size);
+        let icon = side * ICON;
+        let body = if editor.draft.snapshot().widget(id) {
+            div()
+                .size_full()
+                .p(px((side - icon) / 2.))
+                .child(editor.widget(id, width > height, side))
+        } else if editor.is_folder(id) {
+            editor.folder(id, icon).shadow_lg()
+        } else {
+            picture(editor.name(id), editor.icons.get(&id), icon).shadow_lg()
+        };
+        row()
+            .w(px(width))
+            .h(px(height))
+            .flex_col()
+            .justify_center()
+            .opacity(0.8)
+            .debug_selector(|| "drag-preview".into())
+            .child(body)
             .when(self.count > 1, |el| el.child(badge(self.count)))
     }
 }
@@ -243,6 +267,8 @@ pub(super) const PANEL: f32 = 68.;
 // Shown in the review while a page has an empty cell. Gaps are not written to the phone.
 const EMPTY_CELLS: &str = "Empty cells and empty pages exist in this editor only. \
     Whether iOS keeps them over USB is untested.";
+pub(super) const PROTECTED_PAGE: &str = "This page holds an item Homefolio cannot move";
+pub(super) const ONLY_PAGE: &str = "Keep at least one page";
 const SLIDE: std::time::Duration = std::time::Duration::from_millis(260);
 
 fn panel_width() -> f32 {
@@ -718,7 +744,40 @@ impl Editor {
         if board.target == Some(pos) && !self.selected.is_empty() {
             tile = tile.bg(rgba(0xffffff33));
         }
-        let tile = self.target(tile, pos, cx);
+        let mut tile = self.target(tile, pos, cx);
+        // A dragged widget lands with its top-left cell where the card's top-left cell is,
+        // wherever it was grabbed. The tile under the pointer measures the cells.
+        let snapshot = self.draft.snapshot();
+        if matches!(self.selected.as_slice(), [one] if snapshot.widget(*one))
+            && matches!(pos.list, List::Page(_))
+            && !frame.flow
+        {
+            let (cell, cell_h) = (*cell, frame.cell_h);
+            tile = tile.on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<PlacementId>, _, cx| {
+                    let (at, bounds) = (event.event.position, event.bounds);
+                    if !bounds.contains(&at) {
+                        return;
+                    }
+                    let corner = at - this.grab - bounds.origin;
+                    let cells = |offset: gpui::Pixels, size: f32, from: usize, count: usize| {
+                        let step = (f32::from(offset) / size + 0.5).floor() as isize;
+                        from.saturating_add_signed(step).min(count - 1)
+                    };
+                    let (columns, rows) = this.draft.snapshot().grid(pos.list);
+                    let anchor = Some((
+                        pos.list,
+                        cells(corner.y, cell_h, cell.row, rows),
+                        cells(corner.x, side, cell.column, columns),
+                    ));
+                    if this.anchor != anchor || this.hover != Some(pos) {
+                        this.anchor = anchor;
+                        this.hover = Some(pos);
+                        cx.notify();
+                    }
+                },
+            ));
+        }
         let icon_size = side * ICON;
         let Some(id) = id else {
             // The free slot only shows while something is waiting to be placed: a faint plus,
@@ -769,33 +828,6 @@ impl Editor {
                 .aria_selected(true)
                 .when(board.moving, |tile| tile.opacity(0.35))
                 .when(self.selected.len() > 1, |tile| tile.child(badge(order + 1)));
-            // Over its own tile, the entry under the pointer is the item itself. Aim at the
-            // cell under the pointer instead, as the top-left of a widget.
-            if self.selected == [id] && matches!(pos.list, List::Page(_)) && !frame.flow {
-                let (cell, cell_h) = (*cell, frame.cell_h);
-                tile = tile.on_drag_move(cx.listener(
-                    move |this, event: &DragMoveEvent<PlacementId>, _, cx| {
-                        let (at, bounds) = (event.event.position, event.bounds);
-                        let anchor = bounds.contains(&at).then(|| {
-                            let offset = at - bounds.origin;
-                            let row = (f32::from(offset.y) / cell_h) as usize;
-                            let column = (f32::from(offset.x) / side) as usize;
-                            (
-                                pos.list,
-                                cell.row + row.min(cell.height - 1),
-                                cell.column + column.min(cell.width - 1),
-                            )
-                        });
-                        if this.anchor != anchor {
-                            this.anchor = anchor;
-                            if anchor.is_some() {
-                                this.hover = Some(pos);
-                            }
-                            cx.notify();
-                        }
-                    },
-                ));
-            }
         } else if board.shifted.contains(&id) {
             tile = tile.child(
                 marker(row())
@@ -833,17 +865,18 @@ impl Editor {
             tile = tile.child(
                 div()
                     .absolute()
-                    .top(px(side * 0.1))
-                    .bottom(px(side * 0.1))
-                    .w(px(4.))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(5.))
                     .rounded_full()
-                    .bg(rgb(WHITE))
-                    .shadow_md()
+                    .bg(rgb(ACCENT))
+                    .border_1()
+                    .border_color(rgb(WHITE))
                     .map(|bar| {
                         if after {
-                            bar.right(px(-3.))
+                            bar.right(px(-4.))
                         } else {
-                            bar.left(px(-3.))
+                            bar.left(px(-4.))
                         }
                     })
                     .debug_selector(|| "insert-bar".into()),
@@ -865,8 +898,10 @@ impl Editor {
             );
         }
         let editor = cx.entity();
-        tile.cursor_move().on_drag(id, move |id, _, window, cx| {
+        let (size, side) = ((width * side, height * frame.cell_h), side);
+        tile.cursor_move().on_drag(id, move |id, grab, window, cx| {
             let drag = editor.update(cx, |this, cx| {
+                this.grab = grab;
                 this.query = None;
                 this.hover = None;
                 this.anchor = None;
@@ -879,8 +914,10 @@ impl Editor {
                 window.focus(&this.focus[&pos.list][pos.index], cx);
                 cx.notify();
                 Drag {
-                    name: this.name(*id).to_owned(),
-                    image: this.icons.get(id).cloned(),
+                    editor: cx.entity(),
+                    id: *id,
+                    size,
+                    side,
                     count: this.selected.len(),
                 }
             });
@@ -1444,6 +1481,41 @@ impl Editor {
             }
             Popup::Page(n) => {
                 let last = pages(&self.draft, List::Page(0)).len().saturating_sub(1);
+                entries.push((
+                    "popup-add-before",
+                    "Add page before".into(),
+                    Box::new(move |this, w, cx| this.add_page(n, w, cx)),
+                ));
+                entries.push((
+                    "popup-add-after",
+                    "Add page after".into(),
+                    Box::new(move |this, w, cx| this.add_page(n + 1, w, cx)),
+                ));
+                entries.push((
+                    "popup-close-gaps",
+                    "Close gaps on this page".into(),
+                    Box::new(move |this, w, cx| this.close_gaps(n, w, cx)),
+                ));
+                // The same rules as `Draft::delete_page`, said in plain words.
+                let snapshot = self.draft.snapshot();
+                let protected = self.draft.layout()[&List::Page(n)]
+                    .iter()
+                    .any(|&id| !id.is_gap() && !snapshot.movable(id));
+                let (id, label): (_, String) = if last == 0 {
+                    ("popup-delete-last", format!("Delete page · {ONLY_PAGE}"))
+                } else if protected {
+                    (
+                        "popup-delete-protected",
+                        format!("Delete page · {PROTECTED_PAGE}"),
+                    )
+                } else {
+                    ("popup-delete", "Delete page".into())
+                };
+                entries.push((
+                    id,
+                    label,
+                    Box::new(move |this, w, cx| this.delete_page(n, w, cx)),
+                ));
                 if n > 0 {
                     entries.push((
                         "popup-left",
@@ -1456,38 +1528,6 @@ impl Editor {
                         "popup-right",
                         "Move Page Right".into(),
                         Box::new(move |this, w, cx| this.move_page(n, n + 1, w, cx)),
-                    ));
-                }
-                entries.push((
-                    "popup-close-gaps",
-                    "Close gaps on this page".into(),
-                    Box::new(move |this, w, cx| this.close_gaps(n, w, cx)),
-                ));
-                entries.push((
-                    "popup-add-before",
-                    "Add page before".into(),
-                    Box::new(move |this, w, cx| this.add_page(n, w, cx)),
-                ));
-                entries.push((
-                    "popup-add-after",
-                    "Add page after".into(),
-                    Box::new(move |this, w, cx| this.add_page(n + 1, w, cx)),
-                ));
-                let snapshot = self.draft.snapshot();
-                let protected = self.draft.layout()[&List::Page(n)]
-                    .iter()
-                    .any(|&id| !id.is_gap() && !snapshot.movable(id));
-                if protected {
-                    entries.push((
-                        "popup-delete-protected",
-                        "Delete page · Holds a protected item".into(),
-                        Box::new(|_, _, _| {}),
-                    ));
-                } else {
-                    entries.push((
-                        "popup-delete",
-                        "Delete page".into(),
-                        Box::new(move |this, w, cx| this.delete_page(n, w, cx)),
                     ));
                 }
             }
@@ -2177,11 +2217,13 @@ impl Render for Editor {
                                             cx.new(|_| Chip(format!("Page {}", n + 1)))
                                         })
                                 })
+                                .max_w(px(screen))
                                 .gap(px(8.))
                                 .text_size(px(12.))
                                 .child(
                                     div()
                                         .id(format!("title-{list:?}"))
+                                        .flex_none()
                                         .role(Role::Heading)
                                         .aria_label(title.clone())
                                         .font_weight(FontWeight::SEMIBOLD)
@@ -2189,6 +2231,8 @@ impl Render for Editor {
                                 )
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .truncate()
                                         .text_color(rgb(t.muted))
                                         .child(format!("{count} items")),
                                 )
@@ -2197,6 +2241,8 @@ impl Render for Editor {
                                     |el| {
                                         el.child(
                                             div()
+                                                .min_w_0()
+                                                .truncate()
                                                 .text_color(rgb(t.warn))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .child(if changed.contains(&list) {
@@ -2206,7 +2252,27 @@ impl Render for Editor {
                                                 }),
                                         )
                                     },
-                                ),
+                                )
+                                // Always visible, so deleting a page is findable without a
+                                // right-click.
+                                .when(page, |el| {
+                                    el.child(
+                                        control(format!("page-menu-{n}"), "Page actions")
+                                            .w(px(24.))
+                                            .h(px(18.))
+                                            .text_color(rgb(t.muted))
+                                            .font_weight(FontWeight::BOLD)
+                                            .hover(|s| s.bg(rgba(FILL_HOVER)))
+                                            .child("…")
+                                            .on_click(cx.listener(
+                                                move |this, event: &ClickEvent, _, cx| {
+                                                    this.popup =
+                                                        Some((event.position(), Popup::Page(n)));
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    )
+                                }),
                         )
                 }))
                 .when(adds, |strip| {
@@ -2296,8 +2362,10 @@ impl Render for Editor {
             if let Some((at, target)) = self.popup {
                 let entries = self.popup_entries(target);
                 let left = f32::from(at.x).min(width - 232.).max(8.);
+                // A reason wraps to a second line.
+                let lines = entries.len() + entries.iter().filter(|e| e.1.contains(" · ")).count();
                 let top = f32::from(at.y)
-                    .min(height - entries.len() as f32 * 26. - 20.)
+                    .min(height - lines as f32 * 26. - 20.)
                     .max(8.);
                 let mut card = div()
                     .id("popup")
@@ -2319,7 +2387,10 @@ impl Render for Editor {
                     }));
                 for (id, label, run) in entries {
                     // Entries that only explain why nothing can be done look disabled.
-                    let inert = matches!(id, "popup-fixed" | "popup-delete-protected");
+                    let inert = matches!(
+                        id,
+                        "popup-fixed" | "popup-delete-protected" | "popup-delete-last"
+                    );
                     card = card.child(
                         control(id, label.clone())
                             .flex_none()
@@ -2327,11 +2398,23 @@ impl Render for Editor {
                             .px(px(8.))
                             .justify_start()
                             .rounded(px(5.))
-                            .when(inert, |el| el.text_color(rgb(t.muted)).cursor_default())
+                            // A reason wraps instead of being cut off.
+                            .when(inert, |el| {
+                                el.h_auto()
+                                    .min_h(px(26.))
+                                    .py(px(4.))
+                                    .text_color(rgb(t.muted))
+                                    .cursor_default()
+                            })
                             .when(!inert, |el| {
                                 el.hover(|s| s.bg(rgb(ACCENT)).text_color(rgb(WHITE)))
                             })
-                            .child(div().truncate().child(label))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .when(!inert, |el| el.truncate())
+                                    .child(label),
+                            )
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 this.popup = None;
                                 run(this, w, cx);

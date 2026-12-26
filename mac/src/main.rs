@@ -80,6 +80,7 @@ commands! {
     "View" "Actual Size" "cmd-0" ActualSize,
     "Page" "Move Page Left" "alt-cmd-left" PageLeft,
     "Page" "Move Page Right" "alt-cmd-right" PageRight,
+    "Page" "Delete Page" "cmd-backspace" DeletePage,
 }
 
 struct Installed;
@@ -142,6 +143,8 @@ struct Editor {
     // An app or folder dragged over the outer quarter of another inserts before it, or after
     // it on the right edge, instead of swapping.
     edge: Option<(Position, bool)>,
+    // The pointer's offset from the dragged tile's top-left when the drag started.
+    grab: gpui::Point<gpui::Pixels>,
     popup: Option<(gpui::Point<gpui::Pixels>, board::Popup)>,
     // Where a dragged page caption would land, as an insertion index between pages.
     page_drop: Option<usize>,
@@ -190,6 +193,7 @@ impl Editor {
             hover: None,
             anchor: None,
             edge: None,
+            grab: gpui::Point::default(),
             popup: None,
             page_drop: None,
             query: None,
@@ -693,7 +697,11 @@ impl Editor {
                 };
             }
             Err(Error::InvalidList(_)) => {
-                self.status = "Keep at least one page".into();
+                self.status = board::ONLY_PAGE.into();
+                cx.notify();
+            }
+            Err(Error::Fixed(_)) => {
+                self.status = board::PROTECTED_PAGE.into();
                 cx.notify();
             }
             Err(error) => {
@@ -828,6 +836,13 @@ impl Editor {
                             page + 1
                         };
                         self.move_page(page, to, window, cx);
+                    }
+                }
+                // Delete the active page when nothing is selected or being typed.
+                "backspace" if self.selected.is_empty() && self.query.is_none() && !self.review => {
+                    match self.active {
+                        List::Page(page) => self.delete_page(page, window, cx),
+                        _ => return,
                     }
                 }
                 "left" => self.nudge(0, -1, window, cx),
