@@ -162,6 +162,15 @@ fn a_widget_moves_one_row_down_and_displaced_apps_take_the_cells_it_left() {
     assert_eq!(place(&draft, widget), (Page(0), 1, 1));
     assert_eq!(place(&draft, calls), (Page(0), 0, 1));
     assert_eq!(place(&draft, maps), (Page(0), 0, 2));
+    // Only the widget and the two displaced apps changed cell.
+    let moved = |changes: Vec<homefolio::Change>| -> Vec<_> {
+        let mut ids: Vec<_> = changes.into_iter().map(|change| change.id).collect();
+        ids.sort();
+        ids
+    };
+    let mut expected = vec![widget, calls, maps];
+    expected.sort();
+    assert_eq!(moved(draft.preview_layout(&before).unwrap()), expected);
     for (id, cell) in cells {
         if ![widget, calls, maps].contains(&id) {
             assert_eq!(place(&draft, id), cell, "{id:?} stayed");
@@ -177,6 +186,20 @@ fn a_widget_moves_one_row_down_and_displaced_apps_take_the_cells_it_left() {
     let folder = page[0];
     draft.nudge(folder, 0, -1).unwrap_err();
     unchanged(&draft, &before, revision);
+    // A widget two rows down, or on another page, shifts the indexes of items after it in
+    // reading order. Those items keep their cells and are not reported.
+    let mut fresh = Draft::new(Snapshot::parse(fixture()).unwrap());
+    fresh.nudge(widget, 2, 0).unwrap();
+    assert_eq!(moved(fresh.preview()), [widget]);
+    let mut fresh = Draft::new(Snapshot::parse(fixture()).unwrap());
+    let low = at(Page(1), entry(&fresh, Page(1), 3, 0));
+    fresh.move_item(widget, low).unwrap();
+    assert_eq!(moved(fresh.preview()), [widget]);
+    assert_eq!(
+        moved(fresh.preview_move(&[widget], at(Page(0), 1)).unwrap()),
+        [widget]
+    );
+
     draft.nudge(calls, 1, 3).unwrap();
     assert_eq!(place(&draft, calls), (Page(1), 3, 0));
     assert!(!draft.preview().is_empty());

@@ -236,7 +236,11 @@ impl Draft {
 
     /// Preview only the difference from the current draft. No history is changed.
     pub fn preview_move(&self, ids: &[PlacementId], to: Position) -> Result<Vec<Change>, Error> {
-        Ok(changes(&self.layout, &self.proposed(ids, to)?))
+        Ok(changes(
+            &self.snapshot,
+            &self.layout,
+            &self.proposed(ids, to)?,
+        ))
     }
 
     /// Move the selection under the move rule, as a single undoable change.
@@ -321,7 +325,11 @@ impl Draft {
     /// Validate a proposed arrangement of this snapshot's placements without changing history.
     /// Page lists may be unpadded or sparsely padded. They are compared padded.
     pub fn preview_layout(&self, next: &Layout) -> Result<Vec<Change>, Error> {
-        Ok(changes(&self.layout, &self.snapshot.settle(next)?))
+        Ok(changes(
+            &self.snapshot,
+            &self.layout,
+            &self.snapshot.settle(next)?,
+        ))
     }
 
     /// Commit the complete arrangement as one undoable edit.
@@ -392,7 +400,7 @@ impl Draft {
 
     /// Net moves from the original, including shifts caused by other insertions or removals.
     pub fn preview(&self) -> Vec<Change> {
-        changes(&self.snapshot.original, &self.layout)
+        changes(&self.snapshot, &self.snapshot.original, &self.layout)
     }
 
     /// Reassemble the decoded offline fixture. This does not establish write compatibility.
@@ -561,14 +569,28 @@ impl<'a> Work<'a> {
     }
 }
 
-fn changes(before: &Layout, after: &Layout) -> Vec<Change> {
+fn changes(snapshot: &Snapshot, before: &Layout, after: &Layout) -> Vec<Change> {
+    // A page item's index shifts when a widget moves before it. Compare its cell instead.
+    let cells = |layout: &Layout| -> BTreeMap<_, _> {
+        layout
+            .iter()
+            .filter(|(list, _)| matches!(list, List::Page(_)))
+            .flat_map(|(&list, ids)| ids.iter().copied().zip(snapshot.cells(list, ids)))
+            .map(|(id, cell)| (id, (cell.row, cell.column)))
+            .collect()
+    };
+    let (start, end) = (cells(before), cells(after));
     let original: BTreeMap<_, _> = positions(before).collect();
     positions(after)
         .filter_map(|(id, to)| {
             let from = original[&id];
-            // Order inside the App Library and the shelf is not part of the phone layout.
-            let side = from.list == to.list && matches!(to.list, List::Library | List::Shelf);
-            (from != to && !side).then_some(Change { id, from, to })
+            let same = match (from.list, to.list) {
+                (List::Page(_), List::Page(_)) => from.list == to.list && start[&id] == end[&id],
+                // Order inside the App Library and the shelf is not part of the phone layout.
+                (List::Library, List::Library) | (List::Shelf, List::Shelf) => true,
+                _ => from == to,
+            };
+            (!same).then_some(Change { id, from, to })
         })
         .collect()
 }
