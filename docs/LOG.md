@@ -74,7 +74,7 @@ Kept GPUI 0.3.0 after the [Mac trial](RESEARCH.md#s02-results). Built the [offli
 
 ### 2026-12-25 — Session close
 
-**Codex · handoff complete · main** — S01 is complete at `e447827`. S02 is partial at `b9556a8`. The owner deferred the VoiceOver listening check. S03 is unclaimed. No parallel work has started.
+**Codex · handoff complete · main** — S01 is complete at `7cfe6e3`. S02 is partial at `aa61b76`. The owner deferred the VoiceOver listening check. S03 is unclaimed. No parallel work has started.
 
 **For S03–S10** — Suggested split if the owner requests parallel work. The [roadmap](superpowers/plans/2026-12-25-homefolio.md) still defines completion for each slice.
 
@@ -91,7 +91,7 @@ Kept GPUI 0.3.0 after the [Mac trial](RESEARCH.md#s02-results). Built the [offli
 
 ### 2026-12-25 — S07 category research
 
-**Codex categories · partial · s07/categories · `344212e`**
+**Codex categories · partial · s07/categories · `e14461d`**
 
 Following the [parallel handoff](#2026-12-25--session-close), compared [category sources](RESEARCH.md#s07-category-sources) with the S01 observations. Folder names suggested a label for three of five invented apps, including both apps named Tickets. They gave no hint for Maps outside the dock. Prefer confirmed local corrections and keep unresolved apps in place. No organizer was built.
 
@@ -101,7 +101,7 @@ Following the [parallel handoff](#2026-12-25--session-close), compared [category
 
 ### 2026-12-25 — S03
 
-**Codex integrator, model and CI · complete · main · model `bb23fcd` · CI `7a592e8`**
+**Codex integrator, model and CI · complete · main · model `481f269` · CI `2de8385`**
 
 Following the [parallel handoff](#2026-12-25--session-close), the model and CI agents worked on separate branches alongside [S07 research](#2026-12-25--s07-category-research). The [draft](../src/lib.rs) uses placement IDs within one immutable [snapshot](../src/snapshot.rs). A move targets a final index in the dock, a page or a folder page. Review shows every net change, including displaced items. The [fixture tests](../tests/draft.rs) retain both Maps placements, two Tickets labels, two widgets from one app, unknown records and inventory-only entries.
 
@@ -115,9 +115,9 @@ Following the [parallel handoff](#2026-12-25--session-close), the model and CI a
 
 ### 2026-12-25 — S04
 
-**Codex integrator, USB and editor · complete · main · integration `baca29a`**
+**Codex integrator, USB and editor · complete · main · integration `284c961`**
 
-Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [GPUI editor](../mac/src/main.rs) (`18c616b`) were developed in parallel. The [connection](../mac/src/connection.rs) loads a snapshot before its icons, keeps an editable draft across disconnects and compares device, layout, metrics and inventory on recheck. The shared [draft](../src/lib.rs) supplies geometry, previews and one-step undo for multi-selection. See the [walkthrough](../README.md#try-the-mac-prototype).
+Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [GPUI editor](../mac/src/main.rs) (`af87a30`) were developed in parallel. The [connection](../mac/src/connection.rs) loads a snapshot before its icons, keeps an editable draft across disconnects and compares device, layout, metrics and inventory on recheck. The shared [draft](../src/lib.rs) supplies geometry, previews and one-step undo for multi-selection. See the [walkthrough](../README.md#try-the-mac-prototype).
 
 **Hardware** — The owner authorized read-only USB checks and handled unplug, lock, reconnect and unlock. Ran `target/debug/probe --usb` for the baseline, then temporary read-only checks of the adapter, GPUI connection and integrated offscreen editor. The trusted phone permitted a locked read. All 207 app images were available. Pending edits survived the reconnect and a fresh read, and undo restored the original decoded layout. See [measurements and limits](RESEARCH.md#s04-results). No writes, restores or personal captures.
 
@@ -133,15 +133,15 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 
 **Checks** — `cargo test --workspace --locked --offline` passed 28 tests. A temporary `cargo test --locked --offline -p homefolio --test s04_recheck -- --nocapture` tried every ordered pair of fixture placements at every insertion index through the end and at `usize::MAX`. All 183 changes matched the preview and passed undo and redo. All 2,978 rejections and seven no-ops left the draft intact. No hardware access.
 
-**For S04** — Review `s04/check-usb` (`c5090a7`), `s04/check-editor` (`8144c62`) and `s04/check-connection` (`088c1eb`) before bringing these fixes into a later editor pass. Their targeted offline checks passed. They were not merged or tested together.
+**For S04** — Review `s04/check-usb` (`e043842`), `s04/check-editor` (`1c5de1b`) and `s04/check-connection` (`bd45bf8`) before bringing these fixes into a later editor pass. Their targeted offline checks passed. They were not merged or tested together.
 
 ### 2026-12-25 — S05–S07
 
-**Codex integrator and three parallel agents · S05 partial, S06 and S07 complete locally · main · integration `b6a9c24`** — The owner selected the [three-way split](#2026-12-25--session-close). All checks used invented data. No phone access.
+**Codex integrator and three parallel agents · S05 partial, S06 and S07 complete locally · main · integration `41be81f`** — The owner selected the [three-way split](#2026-12-25--session-close). All checks used invented data. No phone access.
 
-- **S05 · USB agent · `s05/simulation` · `be765fa`** — The [tests](../tests/recovery.rs) rehearse the [smallest inspected layout](RESEARCH.md#s05-recovery-simulation), including separate recovery files and a reverse-draft check before sending. Only the fake receives changes. No real confirmation flow, transport or hardware verification.
-- **S06 · editor agent · `s06/profiles` · `5b4a770`** — The [picker](../mac/src/profiles.rs) saves named local profiles, displays previews, renames, duplicates and confirms opening as an undoable draft. Version 1 binds saved slots to the exact original source and phone. [Tests](../mac/src/profiles/tests.rs) cover changed inventory and grid, wrong phone, damaged files and unsaved edits.
-- **S07 · connection agent · `s07/organizers` · `13dd3be`** — The [organizers](../mac/src/organize.rs) group by category into existing destinations or sort by name and local icon color. The [GPUI panel](../mac/src/organizer_panel.rs) previews overflow and retains category corrections separately from layout undo. See [sources and limits](RESEARCH.md#s07-category-sources).
+- **S05 · USB agent · `s05/simulation` · `aedf876`** — The [tests](../tests/recovery.rs) rehearse the [smallest inspected layout](RESEARCH.md#s05-recovery-simulation), including separate recovery files and a reverse-draft check before sending. Only the fake receives changes. No real confirmation flow, transport or hardware verification.
+- **S06 · editor agent · `s06/profiles` · `232d7e3`** — The [picker](../mac/src/profiles.rs) saves named local profiles, displays previews, renames, duplicates and confirms opening as an undoable draft. Version 1 binds saved slots to the exact original source and phone. [Tests](../mac/src/profiles/tests.rs) cover changed inventory and grid, wrong phone, damaged files and unsaved edits.
+- **S07 · connection agent · `s07/organizers` · `84d6536`** — The [organizers](../mac/src/organize.rs) group by category into existing destinations or sort by name and local icon color. The [GPUI panel](../mac/src/organizer_panel.rs) previews overflow and retains category corrections separately from layout undo. See [sources and limits](RESEARCH.md#s07-category-sources).
 
 **Integration** — The [draft](../src/lib.rs) validates both previews and complete replacements. Manual moves use the same path. The already locked `ring` crate derives a stable directory name without the raw device ID. `tempfile` provides private atomic profile and category saves and isolates recovery tests. Profile files contain local layout and inventory data. See the [walkthrough](../README.md#try-work-and-weekend-offline).
 
@@ -153,7 +153,7 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 
 ### 2026-12-25 — S08 planning
 
-**Codex · planning complete · main at `99a9219` · S08 unstarted** — The owner tried the packaged app, reported it working well and quit. [S06 and S07](#2026-12-25--s05s07) are merged. S08 can proceed offline while S05 remains open.
+**Codex · planning complete · main at `2189860` · S08 unstarted** — The owner tried the packaged app, reported it working well and quit. [S06 and S07](#2026-12-25--s05s07) are merged. S08 can proceed offline while S05 remains open.
 
 **For S08** — First agree on one example request and response for the [six moves](../README.md#try-work-and-weekend-offline). Define how the running editor shares one draft with the [local subprocess](RESEARCH.md#packaging-implications), including a share identifier, revision, placement IDs, minimal labels and locations, proposed moves, validation errors and preview. Then use three separate branches and worktrees.
 
@@ -171,11 +171,11 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 
 ### 2026-12-25 — S08
 
-**Codex integrator and three parallel agents · complete offline · main · integration `82add8f`** — Following [S08 planning](#2026-12-25--s08-planning), the team agreed on the share, revision, placements and six final positions at `88d40a4`. Each branch used its own worktree and Cargo target. The [setup guide](MCP.md) includes the example request and client configuration.
+**Codex integrator and three parallel agents · complete offline · main · integration `2848998`** — Following [S08 planning](#2026-12-25--s08-planning), the team agreed on the share, revision, placements and six final positions at `d9878c1`. Each branch used its own worktree and Cargo target. The [setup guide](MCP.md) includes the example request and client configuration.
 
-- **Proposals · `s08/proposals` · `d8d81db`** — The [Rust proposal code](../src/proposals.rs) filters labels and positions, builds one validated layout and previews displaced items. It checks the share and revision again before one undoable replacement.
-- **Server · `s08/server` · `9f4a23a`** — The [stdio server](../mac/src/mcp.rs) exposes only `read_draft` and `propose_moves`. The app executable handles `--mcp` before starting GPUI.
-- **Editor · `s08/editor` · `09e0de3`** — The [panel](../mac/src/sharing.rs) starts with sharing off. It explains forwarding, shows the same changes and lets the reviewer accept, dismiss or revoke. The [local socket](../mac/src/bridge.rs) serves only the shared offline draft. Serde and serde_json handle the payloads and ring generates a fresh share ID. All were already locked.
+- **Proposals · `s08/proposals` · `c40e453`** — The [Rust proposal code](../src/proposals.rs) filters labels and positions, builds one validated layout and previews displaced items. It checks the share and revision again before one undoable replacement.
+- **Server · `s08/server` · `1d5ef9b`** — The [stdio server](../mac/src/mcp.rs) exposes only `read_draft` and `propose_moves`. The app executable handles `--mcp` before starting GPUI.
+- **Editor · `s08/editor` · `953f200`** — The [panel](../mac/src/sharing.rs) starts with sharing off. It explains forwarding, shows the same changes and lets the reviewer accept, dismiss or revoke. The [local socket](../mac/src/bridge.rs) serves only the shared offline draft. Serde and serde_json handle the payloads and ring generates a fresh share ID. All were already locked.
 
 **Client check** — A temporary `cargo test --locked --offline -p homefolio-mac packaged_python_mcp -- --nocapture` harness paired the packaged executable with Python MCP SDK 1.29.0 and a GPUI test window. The [recorded results](RESEARCH.md#s08-results) cover malformed requests, a fabricated item, instruction-like text, a simultaneous manual edit, direct Apply refusal, revocation, the six changes, saving Work and one undo. The [retained tests](../mac/src/bridge/tests.rs) exercise the local socket and reopening Work without Python. Run `cargo test --locked --offline -p homefolio-mac bridge::` with local Unix socket access. The sandbox blocked binding. The first socket test also waited for the full response before reading and stopped at 8 KiB. Running the client concurrently resolved that failure.
 
@@ -201,7 +201,7 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 
 ### 2026-12-26 — S04 follow-ups
 
-**Codex · complete · main · integration `cd00529`** — Reviewed and merged all three branches from the [offline recheck](#2026-12-25--s04-offline-recheck). A lost USB attachment reports a disconnect. Missing icons leave placeholders and the next image still loads. Vertical arrows use the displayed cells beside widgets. A matching recheck refreshes the OS label while retaining the draft.
+**Codex · complete · main · integration `f7574d8`** — Reviewed and merged all three branches from the [offline recheck](#2026-12-25--s04-offline-recheck). A lost USB attachment reports a disconnect. Missing icons leave placeholders and the next image still loads. Vertical arrows use the displayed cells beside widgets. A matching recheck refreshes the OS label while retaining the draft.
 
 **Checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (66 passed with local socket access), `cargo build --locked -p homefolio-mac` and `cargo run --locked --offline --bin probe` passed. The sandbox initially denied socket binding in six MCP tests. A temporary `cargo test --locked --offline -p homefolio-mac label_across_rechecks` substituted two reads of the same fixture with different OS labels. The second label appeared, both changed dock positions survived and undo restored the layout. Rebuilt and checked the test list after removing the temporary harness from the build. No phone access.
 
