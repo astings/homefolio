@@ -332,3 +332,13 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Checks** — `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace` and `git diff --check` passed. The fake SpringBoard test covers lock first, the fallback, timeouts and broken streams. A GPUI test checks an invented striped picture: no edge at 10 % of the height, full contrast at 60 %. A temporary test rendered an invented 1206 × 2622 picture with a bright clock block to check the look, and was removed. No agent accessed a phone. Not run: the new read on hardware, a real window.
 
 **Next** — The owner reads their phone again in a real window, checks that the clock is hidden on their Lock Screen, and decides on a merge. S09 is unaffected.
+
+### 2026-12-26 — ICON1 app icon in the bundle
+
+**Claude · partial · `ui/free-grid` in `.claude/worktrees/ui-grid` · not merged** — The owner asked to include the approved icon in the build, following the handover note in [`mac/icon`](../mac/icon/HANDOVER.md). The assets were copied from the main checkout, where they were untracked, and are now tracked on this branch. [`Info.plist`](../mac/Info.plist) names `AppIcon`, and [`package.sh`](../mac/package.sh) copies `AppIcon.icns` into `Contents/Resources` before signing, for every build. The artwork and PNGs are unchanged.
+
+**Checks** — Ran on the development Mac: `iconutil -c icns` rebuilt the file from the iconset and `iconutil -c iconset` read all ten sizes back. `./mac/package.sh`, the resource file test, `plutil -extract CFBundleIconFile raw`, `codesign --verify --strict target/Homefolio.app` and `./mac/check-mcp.sh target/Homefolio.app` passed, and `open target/Homefolio.app` started the app. No Rust changed since the round 3 checks. Not seen by the agent: the icon in the Dock, Finder icon and list views and Get Info, in light and dark appearance. Not run: `package.sh --candidate`, signing, notarization or any release step. The S09 draft, `dist/` and `target/candidate/` were not touched.
+
+**Decision or blocker** — The owner needs to look at the Dock and Finder. A shrunken icon on a grey plate, cropping or a double border means macOS treats the file as non-conforming, and the Icon Composer route needs the owner's decision. The untracked copy of `mac/icon/` in the main checkout will block a merge of this branch until it is removed there.
+
+**For S10** — `s10/updates` rewrites the same part of `package.sh`. The icon copy sits right after the executable is installed and outside any conditional. Keep it there when the two are merged.
