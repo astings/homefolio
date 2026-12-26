@@ -648,7 +648,7 @@ fn a_widget_reads_as_its_app_and_keeps_its_shape_on_the_shelf() {
         };
         let label = e.label(pos, &e.draft.slots(page)[0]);
         assert!(label.contains("widget, Medium"), "{label}");
-        assert_eq!(label, "Tickets widget, Medium, page 2, row 1, column 1");
+        assert_eq!(label, "Tickets widget, Medium, Page 2, row 1, column 1");
         // Camera takes the stack's cell, so the protected records after it keep their place
         // in the page's list.
         let mut next = e.draft.layout().clone();
@@ -667,4 +667,171 @@ fn a_widget_reads_as_its_app_and_keeps_its_shape_on_the_shelf() {
     assert_eq!(tile.size.width, px(2. * board::PANEL));
     let height = f32::from(tile.size.height) - (board::PANEL * board::ROW + 2.);
     assert!(height.abs() < 0.1, "{tile:?}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_widget_dragged_one_row_or_one_column_within_its_own_tile_moves_there() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let page = List::Page(0);
+    let widget = editor.read_with(cx, |e, _| {
+        *e.draft.layout()[&page]
+            .iter()
+            .find(|id| e.draft.snapshot().widget(**id))
+            .unwrap()
+    });
+    let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+    for (rows, columns) in [(1, 0), (0, 1)] {
+        // Measure the tile where it rests, not mid-slide from the last move.
+        editor.update(cx, |e, _| e.slides.clear());
+        draw(cx);
+        let (from, at) = editor.read_with(cx, |e, _| {
+            (cell_of(e, widget), locate(&e.draft, widget).index)
+        });
+        let tile = cx.debug_bounds(format!("Page(0)-{at}").leak()).unwrap();
+        let pitch = tile.size.width / from.width as f32;
+        let cell_h = tile.size.height / from.height as f32;
+        // Grab the top-left cell, then point at the next cell down or right, still inside the
+        // widget's own tile.
+        let start = tile.origin + point(pitch * 0.3, cell_h * 0.3);
+        let over = start + point(pitch * columns as f32, cell_h * rows as f32);
+        cx.simulate_mouse_move(start, None, mods);
+        cx.simulate_mouse_down(start, left, mods);
+        cx.simulate_mouse_move(start + point(px(4.), px(2.)), Some(left), mods);
+        draw(cx);
+        cx.simulate_mouse_move(over, Some(left), mods);
+        draw(cx);
+        let outline = cx
+            .debug_bounds(format!("outline-{widget:?}").leak())
+            .expect("landing outline over its own tile");
+        assert!(near(
+            outline.origin.x,
+            tile.origin.x + pitch * columns as f32
+        ));
+        assert!(near(outline.origin.y, tile.origin.y + cell_h * rows as f32));
+        cx.simulate_mouse_up(over, left, mods);
+        draw(cx);
+        editor.read_with(cx, |e, _| {
+            let to = cell_of(e, widget);
+            assert_eq!(
+                (to.row, to.column),
+                (from.row + rows, from.column + columns)
+            );
+            assert_eq!(e.anchor, None);
+        });
+    }
+}
+
+#[test]
+fn a_widget_on_a_widget_and_an_app_on_a_widget_explain_themselves() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        let widget = |e: &Editor, page| {
+            let list = List::Page(page);
+            let index = e.draft.layout()[&list]
+                .iter()
+                .position(|id| e.draft.snapshot().widget(*id))
+                .unwrap();
+            (e.draft.layout()[&list][index], Position { list, index })
+        };
+        let (small, _) = widget(e, 0);
+        let (_, medium) = widget(e, 1);
+        e.select(small, cx);
+        e.place(medium, window, cx);
+        assert_eq!(
+            e.status,
+            "Widgets cannot overlap. Choose cells without a widget."
+        );
+        let camera = e.item(found(e, "Camera")).unwrap();
+        e.selected = vec![camera];
+        e.place(medium, window, cx);
+        assert_eq!(
+            e.status,
+            "Widgets cannot be swapped under. Move the widget instead."
+        );
+    });
+}
+
+#[test]
+fn command_arrows_do_nothing_while_find_or_the_review_is_open() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    let (widget, before) = editor.read_with(cx, |e, _| {
+        let widget = *e.draft.layout()[&List::Page(0)]
+            .iter()
+            .find(|id| e.draft.snapshot().widget(**id))
+            .unwrap();
+        (widget, e.draft.layout().clone())
+    });
+    for open in ["find", "review"] {
+        editor.update(cx, |e, _| {
+            e.selected = vec![widget];
+            match open {
+                "find" => e.query = Some(String::new()),
+                _ => e.review = true,
+            }
+        });
+        cx.simulate_keystrokes("cmd-down cmd-right cmd-alt-right");
+        editor.update(cx, |e, _| {
+            assert_eq!(e.draft.layout(), &before, "{open}");
+            e.query = None;
+            e.review = false;
+        });
+    }
+    cx.simulate_keystrokes("cmd-down");
+    editor.read_with(cx, |e, _| assert_ne!(e.draft.layout(), &before));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_caption_dropped_outside_the_strip_leaves_no_insertion_bar() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1200.), px(786.)));
+    editor.update(cx, |e, cx| e.set_zoom(0., cx));
+    draw(cx);
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let from = cx.debug_bounds("caption-0").unwrap().center();
+    cx.simulate_mouse_move(from, None, mods);
+    cx.simulate_mouse_down(from, left, mods);
+    cx.simulate_mouse_move(from + point(px(15.), px(0.)), Some(left), mods);
+    draw(cx);
+    let over = cx.debug_bounds("caption-2").unwrap().center();
+    cx.simulate_mouse_move(over, Some(left), mods);
+    draw(cx);
+    assert!(cx.debug_bounds("page-drop").is_some());
+    // Over the toolbar, outside the strip.
+    let outside = point(px(600.), px(8.));
+    cx.simulate_mouse_move(outside, Some(left), mods);
+    cx.simulate_mouse_up(outside, left, mods);
+    draw(cx);
+    assert!(!cx.update(|_, app| app.has_active_drag()));
+    assert!(cx.debug_bounds("page-drop").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_wallpaper_control_opens_the_picker_when_it_has_one_choice() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    let control = cx.debug_bounds("wallpaper").unwrap().center();
+    cx.simulate_click(control, Default::default());
+    assert!(cx.did_prompt_for_paths());
+    assert!(editor.read_with(cx, |e, _| e.popup.is_none()));
+    editor.update(cx, |e, _| {
+        e.save_phone_wallpaper(b"\x89PNG\r\n\x1a\nphone".to_vec())
+    });
+    draw(cx);
+    cx.simulate_click(control, Default::default());
+    assert!(editor.read_with(cx, |e, _| e.popup.is_some()));
 }

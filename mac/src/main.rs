@@ -136,6 +136,9 @@ struct Editor {
     columns: usize,
     selected: Vec<PlacementId>,
     hover: Option<Position>,
+    // The page cell under the pointer while a dragged item is over its own tile. The entry
+    // there is the item itself, so the cell is the target.
+    anchor: Option<(List, usize, usize)>,
     popup: Option<(gpui::Point<gpui::Pixels>, board::Popup)>,
     // Where a dragged page caption would land, as an insertion index between pages.
     page_drop: Option<usize>,
@@ -182,6 +185,7 @@ impl Editor {
             columns: 1,
             selected: Vec::new(),
             hover: None,
+            anchor: None,
             popup: None,
             page_drop: None,
             query: None,
@@ -233,6 +237,7 @@ impl Editor {
         cx.stop_active_drag(window);
         self.selected.clear();
         self.hover = None;
+        self.anchor = None;
         self.popup = None;
         self.page_drop = None;
         self.query = None;
@@ -451,6 +456,12 @@ impl Editor {
     }
 
     fn explain(&self, error: Error) -> String {
+        self.explain_for(&self.selected, error)
+    }
+
+    // `movers` are the items being moved.
+    fn explain_for(&self, movers: &[PlacementId], error: Error) -> String {
+        let widget = movers.iter().any(|&id| self.draft.snapshot().widget(id));
         match error {
             Error::Overflow(list) => {
                 format!("{} is full · Move something out first", self.title(list))
@@ -461,6 +472,9 @@ impl Editor {
             ),
             Error::EmptyFolder(id) => format!("Keep at least one item in {}", self.name(id)),
             Error::NestedFolder(_) => "Folders can only move to pages or the dock".into(),
+            Error::UnsupportedWidget(pos) if matches!(pos.list, List::Page(_)) && widget => {
+                "Widgets cannot overlap. Choose cells without a widget.".into()
+            }
             Error::UnsupportedWidget(pos) if matches!(pos.list, List::Page(_)) => {
                 "Widgets cannot be swapped under. Move the widget instead.".into()
             }
@@ -514,13 +528,37 @@ impl Editor {
     }
 
     fn place(&mut self, pos: Position, window: &mut Window, cx: &mut Context<Self>) {
+        let to = destination(&self.draft, &self.selected, pos);
+        self.commit_move(|draft, ids| draft.move_items(ids, to), window, cx);
+    }
+
+    // Place the selection with its top-left at a page cell.
+    fn place_at_cell(
+        &mut self,
+        (list, row, column): (List, usize, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_move(
+            |draft, ids| draft.move_to_cell(ids, list, row, column),
+            window,
+            cx,
+        );
+    }
+
+    fn commit_move(
+        &mut self,
+        edit: impl FnOnce(&mut Draft, &[PlacementId]) -> Result<(), Error>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.selected.is_empty() {
             return;
         }
-        let to = destination(&self.draft, &self.selected, pos);
         let label = self.selection_label();
         let first = self.selected[0];
-        match self.draft.move_items(&self.selected, to) {
+        let selected = self.selected.clone();
+        match edit(&mut self.draft, &selected) {
             Ok(()) => {
                 // A swap or a displacing widget can leave the item at another index.
                 let at = locate(&self.draft, first);
@@ -562,7 +600,7 @@ impl Editor {
                 cx.notify();
             }
             Err(error) => {
-                self.status = self.explain(error);
+                self.status = self.explain_for(&[id], error);
                 cx.notify();
             }
         }
@@ -766,6 +804,8 @@ impl Editor {
                     }
                     cx.notify();
                 }
+                // The find field and the review keep the pages still.
+                "left" | "right" | "up" | "down" if self.query.is_some() || self.review => {}
                 "left" | "right" if key.modifiers.alt => {
                     if let List::Page(page) = self.active {
                         let to = if k == "left" {

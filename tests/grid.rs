@@ -546,3 +546,34 @@ fn packing_a_page_keeps_protected_records_in_cell_and_order() {
     assert_eq!(place(&draft, calls), (Page(1), 2, 2));
     assert_eq!(draft.packed_page(9, &[]), Err(Error::InvalidList(Page(9))));
 }
+
+#[test]
+fn a_widget_moves_to_a_cell_under_its_own_footprint() {
+    let mut draft = draft();
+    let page = draft.layout()[&Page(0)].clone();
+    let (widget, maps) = (page[1], page[2]);
+    let before = draft.layout().clone();
+    assert_eq!(place(&draft, widget), (Page(0), 0, 1));
+    // Row 1, column 1 is covered by the widget itself.
+    let down = draft.proposed_at(&[widget], Page(0), 1, 1).unwrap();
+    assert_eq!(draft.layout(), &before);
+    draft.move_to_cell(&[widget], Page(0), 1, 1).unwrap();
+    assert_eq!(draft.layout(), &down);
+    assert_eq!(place(&draft, widget), (Page(0), 1, 1));
+    assert!(draft.undo());
+    // One column right covers Maps, which takes the first cell the widget left.
+    draft.move_to_cell(&[widget], Page(0), 0, 2).unwrap();
+    assert_eq!(place(&draft, widget), (Page(0), 0, 2));
+    assert_eq!(place(&draft, maps), (Page(0), 0, 1));
+    assert!(draft.undo());
+    // Past the bottom edge it is clamped. Only page cells are targets.
+    draft.move_to_cell(&[widget], Page(0), 9, 1).unwrap_err();
+    draft.move_to_cell(&[widget], Page(0), 5, 1).unwrap();
+    assert_eq!(place(&draft, widget), (Page(0), 4, 1));
+    assert!(draft.undo());
+    assert_eq!(
+        draft.proposed_at(&[widget], Dock, 0, 0),
+        Err(Error::InvalidList(Dock))
+    );
+    assert_eq!(draft.layout(), &before);
+}

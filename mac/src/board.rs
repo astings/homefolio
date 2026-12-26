@@ -278,6 +278,10 @@ struct Board {
     // Where the selection would go, and the layout it would make. No layout means refused.
     to: Option<Position>,
     next: Option<Layout>,
+    // The page cell a dragged item is aimed at, when it is over its own tile.
+    anchor: Option<(usize, usize)>,
+    // The selection would move. Its own tiles fade so the outlines read.
+    moving: bool,
     // A sheet covers the pages, so their icons leave the tab order.
     inert: bool,
 }
@@ -336,8 +340,17 @@ impl Editor {
                 } else {
                     ""
                 };
+                let anchor = self.anchor.filter(|_| dragging);
+                let proposed = match anchor {
+                    Some((list, row, column)) => {
+                        board.anchor = Some((row, column));
+                        self.draft.proposed_at(&self.selected, list, row, column)
+                    }
+                    None => self.draft.proposed(&self.selected, to),
+                };
+                let to = if anchor.is_some() { pos } else { to };
                 board.to = Some(to);
-                let preview = self.draft.proposed(&self.selected, to).and_then(|next| {
+                let preview = proposed.and_then(|next| {
                     let changes = self.draft.preview_layout(&next);
                     board.next = Some(next);
                     changes
@@ -345,6 +358,7 @@ impl Editor {
                 match preview {
                     Err(error) => return format!("{prefix}{}", self.explain(error)),
                     Ok(changes) if !changes.is_empty() => {
+                        board.moving = true;
                         board.shifted = changes
                             .into_iter()
                             .map(|c| c.id)
@@ -353,7 +367,12 @@ impl Editor {
                         let snapshot = self.draft.snapshot();
                         let widget = self.selected.iter().any(|&id| snapshot.widget(id));
                         let action = match board.shifted.as_slice() {
-                            [] => format!("Place {selection} at {}", self.location(to)),
+                            [] => {
+                                // Where it lands, which a widget clamps inside the page.
+                                let next = board.next.as_ref().expect("next");
+                                let landing = positions(next, self.selected[0]).unwrap_or(to);
+                                format!("Place {selection} at {}", self.location_in(next, landing))
+                            }
                             [other] if !widget => {
                                 format!("Swap {selection} with {}", self.name(*other))
                             }
@@ -388,9 +407,12 @@ impl Editor {
             }),
         )
         .drag_over::<PlacementId>(|s, _, _, _| s.bg(rgba(0xffffff38)).border_color(rgb(WHITE)))
-        .on_drop(cx.listener(move |this, _: &PlacementId, window, cx| {
-            this.place(this.drop_at(pos), window, cx);
-        }))
+        .on_drop(cx.listener(
+            move |this, _: &PlacementId, window, cx| match this.anchor.take() {
+                Some(cell) => this.place_at_cell(cell, window, cx),
+                None => this.place(this.drop_at(pos), window, cx),
+            },
+        ))
     }
 
     fn folder(&self, id: PlacementId, side: f32) -> Div {
@@ -558,17 +580,12 @@ impl Editor {
         if let Some(id) = id
             && self.draft.snapshot().widget(id)
         {
-            let place = match pos.list {
-                List::Page(n) => format!(
-                    "page {}, row {}, column {}",
-                    n + 1,
-                    cell.row + 1,
-                    cell.column + 1
-                ),
-                _ => self.location(pos),
-            };
             let size = size_name(self.draft.snapshot().size(id));
-            return format!("{} widget, {size}, {place}", self.widget_name(id));
+            return format!(
+                "{} widget, {size}, {}",
+                self.widget_name(id),
+                self.location(pos)
+            );
         }
         let movable = id.is_some_and(|id| self.draft.snapshot().movable(id));
         let folder = id.is_some_and(|id| self.is_folder(id));
@@ -581,12 +598,7 @@ impl Editor {
         };
         // Page locations already name the cell.
         match (pos.list, id) {
-            (List::Page(n), None) => format!(
-                "Empty, page {}, row {}, column {}",
-                n + 1,
-                cell.row + 1,
-                cell.column + 1
-            ),
+            (List::Page(_), None) => format!("Empty, {}", self.location(pos)),
             (List::Page(_), Some(_)) => format!("{name}{kind}, {}", self.location(pos)),
             _ => format!(
                 "{name}{kind}, {}, row {}, column {}",
@@ -666,7 +678,10 @@ impl Editor {
             .when(id.is_some() || !self.selected.is_empty(), |tile| {
                 tile.hover(|s| s.bg(rgba(0xffffff24)))
             })
-            .focus(|s| s.border_color(rgb(WHITE)))
+            // The focus ring would read as a second target while the pointer drags.
+            .when(!cx.has_active_drag(), |tile| {
+                tile.focus(|s| s.border_color(rgb(WHITE)))
+            })
             .cursor_pointer()
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if let Some(host) = host {
@@ -686,18 +701,25 @@ impl Editor {
         let tile = self.target(tile, pos, cx);
         let icon_size = side * ICON;
         let Some(id) = id else {
-            // The free slot only shows while something is waiting to be placed.
+            // The free slot only shows while something is waiting to be placed: a faint plus,
+            // boxed when it is the target.
+            let plus = img(self.glyph("plus", WHITE)).size(px(icon_size * 0.4));
             return tile.when(!self.selected.is_empty(), |tile| {
-                tile.child(
-                    row()
-                        .size(px(icon_size))
-                        .rounded(px(icon_size * 0.23))
-                        .justify_center()
-                        .bg(rgba(0xffffff1f))
-                        .border_1()
-                        .border_color(rgba(0xffffff80))
-                        .child(img(self.glyph("plus", WHITE)).size(px(icon_size * 0.4))),
-                )
+                if board.target == Some(pos) {
+                    tile.child(
+                        row()
+                            .size(px(icon_size))
+                            .rounded(px(icon_size * 0.23))
+                            .justify_center()
+                            .bg(rgba(0xffffff1f))
+                            .border_1()
+                            .border_dashed()
+                            .border_color(rgba(0xffffffb3))
+                            .child(plus),
+                    )
+                } else {
+                    tile.child(plus.opacity(0.25))
+                }
             });
         };
         let mut tile = if widget {
@@ -725,7 +747,35 @@ impl Editor {
                 .bg(rgba(0xffffff3d))
                 .border_color(rgb(WHITE))
                 .aria_selected(true)
+                .when(board.moving, |tile| tile.opacity(0.35))
                 .when(self.selected.len() > 1, |tile| tile.child(badge(order + 1)));
+            // Over its own tile, the entry under the pointer is the item itself. Aim at the
+            // cell under the pointer instead, as the top-left of a widget.
+            if self.selected == [id] && matches!(pos.list, List::Page(_)) && !frame.flow {
+                let (cell, cell_h) = (*cell, frame.cell_h);
+                tile = tile.on_drag_move(cx.listener(
+                    move |this, event: &DragMoveEvent<PlacementId>, _, cx| {
+                        let (at, bounds) = (event.event.position, event.bounds);
+                        let anchor = bounds.contains(&at).then(|| {
+                            let offset = at - bounds.origin;
+                            let row = (f32::from(offset.y) / cell_h) as usize;
+                            let column = (f32::from(offset.x) / side) as usize;
+                            (
+                                pos.list,
+                                cell.row + row.min(cell.height - 1),
+                                cell.column + column.min(cell.width - 1),
+                            )
+                        });
+                        if this.anchor != anchor {
+                            this.anchor = anchor;
+                            if anchor.is_some() {
+                                this.hover = Some(pos);
+                            }
+                            cx.notify();
+                        }
+                    },
+                ));
+            }
         } else if board.shifted.contains(&id) {
             tile = tile.child(
                 marker(row())
@@ -754,6 +804,7 @@ impl Editor {
             let drag = editor.update(cx, |this, cx| {
                 this.query = None;
                 this.hover = None;
+                this.anchor = None;
                 this.confirm_reset = false;
                 this.status.clear();
                 if !this.selected.contains(id) {
@@ -929,12 +980,18 @@ impl Editor {
             let &[id] = self.selected.as_slice() else {
                 return None;
             };
-            let target = self.draft.slots(list).get(to.index).copied()?;
+            let (row, column) = match board.anchor {
+                Some(anchor) => anchor,
+                None => {
+                    let target = self.draft.slots(list).get(to.index).copied()?;
+                    (target.row, target.column)
+                }
+            };
             let (columns, rows) = snapshot.grid(list);
             let (width, height) = snapshot.size(id);
             snapshot.widget(id).then(|| homefolio::Cell {
-                row: target.row.min(rows.saturating_sub(height)),
-                column: target.column.min(columns.saturating_sub(width)),
+                row: row.min(rows.saturating_sub(height)),
+                column: column.min(columns.saturating_sub(width)),
                 width,
                 height,
             })
@@ -961,6 +1018,14 @@ impl Editor {
             .into_iter()
             .collect()
     }
+}
+
+// Where `id` sits in `layout`.
+fn positions(layout: &Layout, id: PlacementId) -> Option<Position> {
+    layout.iter().find_map(|(&list, ids)| {
+        let index = ids.iter().position(|&other| other == id)?;
+        Some(Position { list, index })
+    })
 }
 
 fn size_name((width, height): (usize, usize)) -> String {
@@ -1538,8 +1603,13 @@ impl Editor {
                     .gap(px(4.))
                     .child(
                         self.tool("wallpaper", "photo", "Wallpaper", parent.is_none(), t)
-                            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                                this.popup = Some((event.position(), Popup::Wallpaper));
+                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                                // A menu of one entry would only add a click.
+                                if let [(_, _, run)] = &this.popup_entries(Popup::Wallpaper)[..] {
+                                    run(this, window, cx);
+                                } else {
+                                    this.popup = Some((event.position(), Popup::Wallpaper));
+                                }
                                 cx.notify();
                             })),
                     )
@@ -1840,6 +1910,8 @@ impl Render for Editor {
             shifted: Vec::new(),
             to: None,
             next: None,
+            anchor: None,
+            moving: false,
             inert: false,
         };
         let status = self.feedback(&mut board, cx.has_active_drag());
@@ -1925,7 +1997,8 @@ impl Render for Editor {
             let adds = matches!(self.active, List::Page(_));
             let fits = (lists.len() + usize::from(adds)) as f32 * self.span - gap + 80. <= room;
             let total = lists.len();
-            let page_drop = self.page_drop;
+            // A caption dropped outside the strip leaves `page_drop` set. Draw it only mid-drag.
+            let page_drop = self.page_drop.filter(|_| cx.has_active_drag());
             let strip = row()
                 .id("strip")
                 .flex_1()

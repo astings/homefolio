@@ -279,28 +279,57 @@ impl Draft {
             Some(column) if column + width > grid_columns => (page + 1, 0),
             Some(column) => (page, column),
         };
-        let target = List::Page(page);
+        self.move_to_cell(&[id], List::Page(page), row, column)
+    }
+
+    /// The layout `move_to_cell` would commit.
+    pub fn proposed_at(
+        &self,
+        ids: &[PlacementId],
+        page: List,
+        row: usize,
+        column: usize,
+    ) -> Result<Layout, Error> {
+        self.snapshot
+            .settle(&self.proposal_at(ids, page, row, column)?)
+    }
+
+    /// Move the selection to a page cell under the move rule. A single widget puts its top-left
+    /// there, clamped inside the page, even when the cell is under the widget itself.
+    pub fn move_to_cell(
+        &mut self,
+        ids: &[PlacementId],
+        page: List,
+        row: usize,
+        column: usize,
+    ) -> Result<(), Error> {
+        self.replace_layout(self.proposal_at(ids, page, row, column)?)
+    }
+
+    fn proposal_at(
+        &self,
+        ids: &[PlacementId],
+        page: List,
+        row: usize,
+        column: usize,
+    ) -> Result<Layout, Error> {
+        if !matches!(page, List::Page(_)) {
+            return Err(Error::InvalidList(page));
+        }
         // The entry whose footprint holds the cell: a gap, an item's top-left or a cover.
-        let index = self
-            .slots(target)
-            .iter()
-            .position(|c| {
-                grid::overlaps(
-                    c,
-                    &Cell {
-                        row,
-                        column,
-                        width: 1,
-                        height: 1,
-                    },
-                )
-            })
-            .ok_or(Error::InvalidList(target))?;
-        let to = Position {
-            list: target,
-            index,
+        let unit = Cell {
+            row,
+            column,
+            width: 1,
+            height: 1,
         };
-        self.replace_layout(self.proposal(&[id], to, Some((row, column)))?)
+        let index = self
+            .slots(page)
+            .iter()
+            .position(|c| grid::overlaps(c, &unit))
+            .ok_or(Error::InvalidList(page))?;
+        let to = Position { list: page, index };
+        self.proposal(ids, to, Some((row, column)))
     }
 
     /// Repack one page first-fit in reading order. Protected records keep their cells and order.
