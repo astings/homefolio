@@ -4,16 +4,15 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [S08 sample access](#2026-12-25--s08-sample-access) · [Open the offline sample](MCP.md#check-the-server) without replacing a phone draft |
+| Last completed | [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
 | Partial | [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09 — Automate signing and notarization](superpowers/plans/2026-12-25-homefolio.md#s09--automate-signing-and-notarization) · confirm bundle identity, release destination, supported targets and signing access |
-| Follow-up | [S04 offline recheck](#2026-12-25--s04-offline-recheck) · three fixes remain on separate branches for review. |
-| Active owner | Unclaimed |
-| Open input | No remote or release destination configured. Developer ID signing and notarization access remain unverified. No device write or restore authorization. |
+| Next | [S09 — Automate signing and notarization](superpowers/plans/2026-12-25-homefolio.md#s09--automate-signing-and-notarization) · prepare a private rehearsal for Apple silicon, macOS 26+ and `com.homefolio.app` |
+| Active owner | Codex · S09 on main · private workflow, packaging, operator notes, verification and public source repository |
+| Open input | Confirm Apple team, account access and staging protections before signing. No device write or restore authorization. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md and docs/LOG.md. Take S09 only. Review the S08 bundle check and confirm release targets, bundle identity, destination and signing access with the owner. Keep the rehearsal private. Verify the signed editor and its bundled --mcp entry point. Leave S02 listening, S05 hardware work and the S04 follow-ups separate.
+> Read AGENTS.md and docs/LOG.md. Resume S09. Keep candidates in a private copy. Verify the signed editor and its bundled --mcp entry point. Leave S02 listening and S05 hardware work separate.
 
 ## How to hand off
 
@@ -199,3 +198,11 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`888cc25`) and [
 **Checks** — The [GPUI regression test](../mac/src/connection.rs) reproduced the missing action during a simulated read at 610 × 650. After the fix, the sample started unshared, could be shared separately and closed without losing the source window’s two changed positions. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (64 passed with local socket access), `cargo build --locked --offline -p homefolio-mac`, relative Markdown links and Git whitespace checks passed. Staged and verified the ad hoc bundle, replaced only the executable and ran `codesign --verify --strict target/Homefolio.app`. No phone access. Codex discovered both tools. Test server alone leaves sharing off.
 
 **For S09** — In the installed app, check that closing the sample revokes its share and leaves the other window's edits intact.
+
+### 2026-12-26 — S04 follow-ups
+
+**Codex · complete · main · integration `cd00529`** — Reviewed and merged all three branches from the [offline recheck](#2026-12-25--s04-offline-recheck). A lost USB attachment reports a disconnect. Missing icons leave placeholders and the next image still loads. Vertical arrows use the displayed cells beside widgets. A matching recheck refreshes the OS label while retaining the draft.
+
+**Checks** — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (66 passed with local socket access), `cargo build --locked -p homefolio-mac` and `cargo run --locked --offline --bin probe` passed. The sandbox initially denied socket binding in six MCP tests. A temporary `cargo test --locked --offline -p homefolio-mac label_across_rechecks` substituted two reads of the same fixture with different OS labels. The second label appeared, both changed dock positions survived and undo restored the layout. Rebuilt and checked the test list after removing the temporary harness from the build. No phone access.
+
+**For S09** — Use the [S08 checks](#2026-12-25--s08-sample-access) on the installed candidate. The USB fixes were tested with invented responses only.
