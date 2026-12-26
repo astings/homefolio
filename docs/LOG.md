@@ -7,7 +7,7 @@
 | Last completed | [UI1](#2026-12-26--ui1-phase-3-menus-sheets-search-field-and-motion) · canvas redesign, shelf, App Library, menus and sheets merged into main. Simulated only. [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
 | Partial | [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
 | Next | [S09](RELEASE.md#check-the-downloaded-candidate) · check the [hosted run](https://github.com/astings/homefolio/actions/runs/51989910987) before any retry, then test the verified draft download on a clean Apple silicon Mac running macOS 26. |
-| Active owner | Unclaimed |
+| Active owner | UI2 · Claude · `ui/free-grid` in `.claude/worktrees/ui-grid` · page grid with gaps, swaps, widget moves and cards, phone wallpaper, add and delete pages. Owns `src/lib.rs`, `src/snapshot.rs`, `mac/src/board.rs` and `mac/src/layout.rs`. [Design](superpowers/specs/2026-12-26-free-grid-design.md) approved, not yet built. S09 is unaffected. |
 | Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. |
 
 **Starter prompt for the next session**
