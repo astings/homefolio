@@ -181,8 +181,8 @@ async fn read_and_watch(
     let wallpaper = wallpaper?;
     this.update(cx, |editor, cx| {
         match wallpaper {
-            Some(png) => editor.save_phone_wallpaper(png, cx),
-            None => editor.status = "The iPhone did not provide its wallpaper colours".into(),
+            Some((kind, png)) => editor.save_phone_wallpaper(kind, png, cx),
+            None => editor.status = "The iPhone did not provide its wallpaper".into(),
         }
         cx.notify();
     })

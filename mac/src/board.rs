@@ -4,8 +4,16 @@ use gpui::{
     MouseDownEvent, ObjectFit, PathPromptOptions, Role, Stateful, WindowAppearance, div, img, rgb,
     rgba,
 };
-use homefolio::Change;
+use homefolio::{Change, usb::Backdrop};
 use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt, path::Path};
+
+// Where the phone's latest preview is kept, by kind. Only one is kept at a time.
+fn phone_wallpaper(kind: Backdrop) -> &'static str {
+    match kind {
+        Backdrop::Lock => "phone-lockscreen",
+        Backdrop::Home => "phone-wallpaper",
+    }
+}
 
 // Design tokens. Neutral fills are translucent so they work on light and dark surfaces.
 pub(super) const ACCENT: u32 = 0x0a7aff;
@@ -1175,23 +1183,28 @@ impl Editor {
     }
 
     pub(super) fn load_wallpaper(&mut self, cx: &App) {
-        // The picture chosen on the Mac wins, shown sharp. The phone's preview has its icons
-        // drawn in, so only its colours show.
+        // The picture chosen on the Mac wins, shown sharp. Else the phone's preview, without
+        // what SpringBoard drew on it.
         let dir = self.data_dir();
         let read = |name| art::photo(std::fs::read(dir.join(name)).ok()?);
+        let phone = |kind| art::backdrop(&*read(phone_wallpaper(kind))?, kind, cx.svg_renderer());
         self.wallpaper = read("wallpaper")
-            .or_else(|| art::backdrop(&*read("phone-wallpaper")?, cx.svg_renderer()))
+            .or_else(|| phone(Backdrop::Lock))
+            .or_else(|| phone(Backdrop::Home))
             .unwrap_or_else(|| art::svg(include_str!("coast.svg")));
     }
 
-    // Keep the phone's preview for later reads. It shows unless a Mac picture was chosen.
-    pub(super) fn save_phone_wallpaper(&mut self, bytes: Vec<u8>, cx: &App) {
+    // Keep the phone's latest preview for later reads. It shows unless a Mac picture was chosen.
+    pub(super) fn save_phone_wallpaper(&mut self, kind: Backdrop, bytes: Vec<u8>, cx: &App) {
         let dir = self.data_dir();
+        for old in [Backdrop::Lock, Backdrop::Home] {
+            let _ = std::fs::remove_file(dir.join(phone_wallpaper(old)));
+        }
         let _ = std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&dir)
-            .and_then(|()| std::fs::write(dir.join("phone-wallpaper"), bytes));
+            .and_then(|()| std::fs::write(dir.join(phone_wallpaper(kind)), bytes));
         self.load_wallpaper(cx);
     }
 
@@ -1471,14 +1484,25 @@ impl Editor {
                     "Choose picture…".into(),
                     Box::new(|this, w, cx| this.choose_wallpaper(w, cx)),
                 ));
-                if self.data_dir().join("phone-wallpaper").is_file() {
+                let saved = |kind| self.data_dir().join(phone_wallpaper(kind)).is_file();
+                let shown = if saved(Backdrop::Lock) {
+                    Some(("Use iPhone wallpaper", "Showing the iPhone wallpaper"))
+                } else if saved(Backdrop::Home) {
+                    Some((
+                        "Use iPhone colours",
+                        "Showing the iPhone wallpaper's colours",
+                    ))
+                } else {
+                    None
+                };
+                if let Some((label, status)) = shown {
                     entries.push((
                         "popup-phone-wallpaper",
-                        "Use iPhone colours".into(),
-                        Box::new(|this, _, cx| {
+                        label.into(),
+                        Box::new(move |this, _, cx| {
                             let _ = std::fs::remove_file(this.data_dir().join("wallpaper"));
                             this.load_wallpaper(cx);
-                            this.status = "Showing the iPhone wallpaper's colours".into();
+                            this.status = status.into();
                             cx.notify();
                         }),
                     ));

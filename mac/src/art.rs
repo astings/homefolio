@@ -1,4 +1,5 @@
 use gpui::{Image, ImageFormat, SvgRenderer};
+use homefolio::usb::Backdrop;
 use std::sync::Arc;
 
 // A picture chosen by the user, recognized by its leading bytes instead of its file name.
@@ -28,18 +29,48 @@ pub fn photo(bytes: Vec<u8>) -> Option<Arc<Image>> {
     Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
-// Only the colours and light of a picture: no shape or text survives. The phone's wallpaper
-// preview has its icons and labels drawn in.
+// The phone's wallpaper preview, without what SpringBoard drew on it. The Home Screen
+// preview has its icons and labels drawn in, so only its colours and light show. The Lock
+// Screen preview stays sharp except its status bar, date, clock and home indicator.
 // ponytail: decodes and blurs on the main thread at each load; cache the result if a large preview stalls the window.
-pub fn backdrop(picture: &Image, renderer: SvgRenderer) -> Option<Arc<Image>> {
+pub fn backdrop(picture: &Image, kind: Backdrop, renderer: SvgRenderer) -> Option<Arc<Image>> {
     let data = picture.to_image_data(renderer).ok()?;
     let size = data.size(0);
     let (width, height) = (size.width.0 as usize, size.height.0 as usize);
-    let (pixels, width, height) = soften(data.as_bytes(0)?, width, height)?;
+    let pixels = data.as_bytes(0)?;
+    let (pixels, width, height) = match kind {
+        Backdrop::Lock => (hide_overlays(pixels, width, height)?, width, height),
+        Backdrop::Home => soften(pixels, width, height)?,
+    };
     Some(Arc::new(Image::from_bytes(
         ImageFormat::Bmp,
         bmp(&pixels, width, height),
     )))
+}
+
+// Blend the soft copy over the top band, fully to 26 % of the height then fading out by
+// 34 %, and over the bottom 3 %, fading in over the 3 % above. Seen on one phone: the
+// date and clock sit between 8 % and 22 %, the home indicator in the bottom 2 %.
+pub fn hide_overlays(pixels: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    let (soft, soft_w, soft_h) = soften(pixels, width, height)?;
+    let mut out = pixels[..width * height * 4].to_vec();
+    for y in 0..height {
+        let at = y as f32 / height as f32;
+        let veil = ((0.34 - at) / 0.08).max((at - 0.94) / 0.03).clamp(0., 1.);
+        if veil == 0. {
+            continue;
+        }
+        let row = y * soft_h / height * soft_w;
+        for x in 0..width {
+            let from = (row + x * soft_w / width) * 4;
+            for c in 0..4 {
+                let i = (y * width + x) * 4 + c;
+                let blend = f32::from(out[i]) * (1. - veil) + f32::from(soft[from + c]) * veil;
+                out[i] = blend.round() as u8;
+            }
+        }
+    }
+    Some(out)
 }
 
 const SMALL: usize = 14;

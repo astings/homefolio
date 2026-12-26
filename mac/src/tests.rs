@@ -1,5 +1,6 @@
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
+use homefolio::usb::Backdrop::{Home, Lock};
 
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
@@ -141,7 +142,7 @@ fn the_phone_wallpaper_shows_blurred_so_no_edge_survives() {
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
     editor.update(cx, |e, cx| {
-        e.save_phone_wallpaper(sharp_edge(), cx);
+        e.save_phone_wallpaper(Home, sharp_edge(), cx);
         let shown = e.wallpaper.to_image_data(cx.svg_renderer()).unwrap();
         let size = shown.size(0);
         let (width, height) = (size.width.0 as usize, size.height.0 as usize);
@@ -163,6 +164,50 @@ fn the_phone_wallpaper_shows_blurred_so_no_edge_survives() {
         e.load_wallpaper(cx);
         let mac = e.wallpaper.to_image_data(cx.svg_renderer()).unwrap();
         assert_eq!(mac.size(0).width.0, 120);
+    });
+}
+
+// An invented picture of sharp black and white vertical stripes, two pixels wide, as a BMP.
+fn stripes() -> Vec<u8> {
+    let (width, height) = (240, 520);
+    let pixels: Vec<u8> = (0..width * height)
+        .flat_map(|i| {
+            let v = if i % width / 2 % 2 == 0 { 0 } else { 255 };
+            [v, v, v, 255]
+        })
+        .collect();
+    art::bmp(&pixels, width, height)
+}
+
+#[test]
+fn the_lock_screen_wallpaper_stays_sharp_except_its_clock_and_home_bar() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    editor.update(cx, |e, cx| {
+        e.save_phone_wallpaper(Lock, stripes(), cx);
+        let shown = e.wallpaper.to_image_data(cx.svg_renderer()).unwrap();
+        let size = shown.size(0);
+        let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+        assert_eq!((width, height), (240, 520), "full size, not the soft copy");
+        let pixels = shown.as_bytes(0).unwrap();
+        let steepest = |row: usize| {
+            let value = |x: usize| i32::from(pixels[(row * width + x) * 4]);
+            (1..width)
+                .map(|x| (value(x) - value(x - 1)).abs())
+                .max()
+                .unwrap()
+        };
+        // Status bar, date and clock: no edge survives.
+        assert!(steepest(height / 10) <= 16, "{}", steepest(height / 10));
+        assert!(steepest(height * 25 / 100) <= 16);
+        // The home indicator too.
+        assert!(steepest(height - 2) <= 16);
+        // The picture itself stays sharp.
+        assert_eq!(steepest(height * 6 / 10), 255);
+        assert_eq!(steepest(height * 40 / 100), 255);
+        // Between, the sharp picture fades in.
+        let fade = steepest(height * 30 / 100);
+        assert!(16 < fade && fade < 255, "{fade}");
     });
 }
 
@@ -205,7 +250,7 @@ fn the_mac_picture_beats_the_phones_until_use_iphone_colours_removes_it() {
         let bundled = e.wallpaper.id();
         assert_eq!(ids(e), ["popup-choose-wallpaper"]);
         // A phone read saves its preview. With no Mac picture it shows.
-        e.save_phone_wallpaper(sharp_edge(), cx);
+        e.save_phone_wallpaper(Home, sharp_edge(), cx);
         let phone = e.wallpaper.id();
         assert_ne!(phone, bundled);
         assert_eq!(ids(e), ["popup-choose-wallpaper", "popup-phone-wallpaper"]);
@@ -216,7 +261,7 @@ fn the_mac_picture_beats_the_phones_until_use_iphone_colours_removes_it() {
         e.load_wallpaper(cx);
         let mac = e.wallpaper.id();
         assert!(mac != phone && mac != bundled);
-        e.save_phone_wallpaper(sharp_edge(), cx);
+        e.save_phone_wallpaper(Home, sharp_edge(), cx);
         assert_eq!(e.wallpaper.id(), mac);
         // Use iPhone colours deletes only the Mac picture.
         let entries = e.popup_entries(board::Popup::Wallpaper);
@@ -227,6 +272,19 @@ fn the_mac_picture_beats_the_phones_until_use_iphone_colours_removes_it() {
             .2)(e, window, cx);
         assert_eq!(e.wallpaper.id(), phone);
         assert!(!dir.join("wallpaper").exists() && dir.join("phone-wallpaper").is_file());
+        let label = |e: &Editor| {
+            let entries = e.popup_entries(board::Popup::Wallpaper);
+            entries[1].1.clone()
+        };
+        assert_eq!(label(e), "Use iPhone colours");
+        // A Lock Screen preview replaces the blurred Home Screen one.
+        e.save_phone_wallpaper(Lock, sharp_edge(), cx);
+        assert_ne!(e.wallpaper.id(), phone);
+        assert!(dir.join("phone-lockscreen").is_file() && !dir.join("phone-wallpaper").exists());
+        assert_eq!(label(e), "Use iPhone wallpaper");
+        e.save_phone_wallpaper(Home, sharp_edge(), cx);
+        assert!(!dir.join("phone-lockscreen").exists() && dir.join("phone-wallpaper").is_file());
+        assert_eq!(label(e), "Use iPhone colours");
     });
 }
 
@@ -879,7 +937,7 @@ fn the_wallpaper_control_opens_the_picker_when_it_has_one_choice() {
     cx.simulate_click(control, Default::default());
     assert!(cx.did_prompt_for_paths());
     assert!(editor.read_with(cx, |e, _| e.popup.is_none()));
-    editor.update(cx, |e, cx| e.save_phone_wallpaper(sharp_edge(), cx));
+    editor.update(cx, |e, cx| e.save_phone_wallpaper(Home, sharp_edge(), cx));
     draw(cx);
     cx.simulate_click(control, Default::default());
     assert!(editor.read_with(cx, |e, _| e.popup.is_some()));

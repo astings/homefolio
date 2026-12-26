@@ -287,10 +287,11 @@ impl Phone {
         Ok(result)
     }
 
-    /// The Home Screen wallpaper preview. Missing, refused or unreadable is `Ok(None)`.
-    /// After a timeout or a broken stream it opens a fresh SpringBoard client so the icon
-    /// reads can go on. `Err` only when that fails.
-    pub fn wallpaper(&mut self) -> Result<Option<Vec<u8>>> {
+    /// The Lock Screen wallpaper preview, else the Home Screen one. Missing, refused or
+    /// unreadable is `Ok(None)`. After a timeout or a broken stream it opens a fresh
+    /// SpringBoard client, so the next preview and the icon reads can go on. `Err` only
+    /// when that fails.
+    pub fn wallpaper(&mut self) -> Result<Option<(Backdrop, Vec<u8>)>> {
         self.wallpaper_within(Duration::from_secs(3), |phone| {
             wait(&phone.runtime, Duration::from_secs(12), async {
                 let device = phone.current().await?;
@@ -307,29 +308,41 @@ impl Phone {
     fn wallpaper_within(
         &mut self,
         limit: Duration,
-        reconnect: impl FnOnce(&Self) -> Result<SpringBoardServicesClient>,
-    ) -> Result<Option<Vec<u8>>> {
-        let mut board = self.board.take().ok_or(LOST)?;
-        let reply = wait(&self.runtime, limit, async {
-            Ok(board.get_home_screen_wallpaper_preview_pngdata().await)
-        });
-        match reply {
-            Ok(Ok(bytes)) => {
-                self.board = Some(board);
-                Ok(png_within(&bytes, SCREEN_SIDE, SCREEN_BYTES).map(|_| bytes))
-            }
-            Ok(Err(error)) if !transport(&error) => {
-                self.board = Some(board);
-                Ok(None)
-            }
-            // A late reply on this stream could be mistaken for the next icon. Drop it.
-            _ => {
-                drop(board);
-                self.board = Some(reconnect(self)?);
-                Ok(None)
+        mut reconnect: impl FnMut(&Self) -> Result<SpringBoardServicesClient>,
+    ) -> Result<Option<(Backdrop, Vec<u8>)>> {
+        for backdrop in [Backdrop::Lock, Backdrop::Home] {
+            let mut board = self.board.take().ok_or(LOST)?;
+            let reply = wait(&self.runtime, limit, async {
+                Ok(match backdrop {
+                    Backdrop::Lock => board.get_lock_screen_wallpaper_preview_pngdata().await,
+                    Backdrop::Home => board.get_home_screen_wallpaper_preview_pngdata().await,
+                })
+            });
+            match reply {
+                Ok(Ok(bytes)) => {
+                    self.board = Some(board);
+                    if png_within(&bytes, SCREEN_SIDE, SCREEN_BYTES).is_some() {
+                        return Ok(Some((backdrop, bytes)));
+                    }
+                }
+                Ok(Err(error)) if !transport(&error) => self.board = Some(board),
+                // A late reply on this stream could be mistaken for the next request. Drop it.
+                _ => {
+                    drop(board);
+                    self.board = Some(reconnect(self)?);
+                }
             }
         }
+        Ok(None)
     }
+}
+
+/// Which preview the phone gave. The Lock Screen one is the wallpaper photo with only the
+/// clock and bars drawn in. The Home Screen one has the icons and labels drawn in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backdrop {
+    Lock,
+    Home,
 }
 
 const WALLPAPER: &str = "Cannot read the wallpaper. Unlock the iPhone and retry";
@@ -486,8 +499,25 @@ mod tests {
         });
     }
 
+    // The wallpaper names of the requests the fake SpringBoard has received so far.
+    fn asked(runtime: &Runtime, server: &mut tokio::io::DuplexStream, count: usize) -> Vec<String> {
+        use tokio::io::AsyncReadExt;
+        (0..count)
+            .map(|_| {
+                let bytes = runtime.block_on(async {
+                    let mut bytes = vec![0; server.read_u32().await.unwrap() as usize];
+                    server.read_exact(&mut bytes).await.unwrap();
+                    bytes
+                });
+                let request = Value::from_reader(std::io::Cursor::new(bytes)).unwrap();
+                let name = request.as_dictionary().unwrap()["wallpaperName"].clone();
+                name.into_string().unwrap()
+            })
+            .collect()
+    }
+
     #[test]
-    fn fake_springboard_wallpaper_failures_keep_the_session_for_icons() {
+    fn fake_springboard_wallpaper_asks_lock_first_and_failures_keep_the_session_for_icons() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
@@ -509,52 +539,72 @@ mod tests {
         screen[16..24].copy_from_slice(&[0, 0, 4, 146, 0, 0, 9, 228]);
         let data = |bytes: &[u8]| Dictionary::from_iter([("pngData", Value::Data(bytes.to_vec()))]);
         let icon = data(ICON);
+        let not_found = || Dictionary::from_iter([("Error", "NotFound")]);
         for answer in [
+            // The Lock Screen preview answers: the Home Screen is not asked.
             data(&screen),
+            // The Lock Screen gives nothing usable: the Home Screen is asked.
             data(b"junk"),
-            Dictionary::from_iter([("Error", "NotFound")]),
-            // Any other completed error keeps the client too.
+            data(&screen),
+            not_found(),
+            data(&screen),
+            // Neither gives anything. Any completed error keeps the client.
+            not_found(),
             Dictionary::from_iter([("Error", "PasswordProtected")]),
             Dictionary::from_iter([("Error", "Unexpected")]),
+            data(b"junk"),
             icon.clone(),
         ] {
             reply(&phone.runtime, &mut server, answer);
         }
-        assert_eq!(
-            phone.wallpaper_within(limit, unused),
-            Ok(Some(screen.clone()))
-        );
-        for _ in 0..4 {
+        let lock = Ok(Some((Backdrop::Lock, screen.clone())));
+        let home = Ok(Some((Backdrop::Home, screen.clone())));
+        assert_eq!(phone.wallpaper_within(limit, unused), lock);
+        assert_eq!(asked(&phone.runtime, &mut server, 1), ["lockscreen"]);
+        for _ in 0..2 {
+            assert_eq!(phone.wallpaper_within(limit, unused), home);
+            assert_eq!(
+                asked(&phone.runtime, &mut server, 2),
+                ["lockscreen", "homescreen"]
+            );
+        }
+        for _ in 0..2 {
             assert_eq!(phone.wallpaper_within(limit, unused), Ok(None));
         }
         assert_eq!(phone.icon("example.icon"), Ok(Some(ICON.to_vec())));
 
-        // No reply in time: the stream is dropped and a fresh client continues.
+        // No Lock Screen reply in time: the stream is dropped and the Home Screen is asked
+        // on a fresh client.
         let (fresh, mut next) = fake();
+        reply(&phone.runtime, &mut next, data(&screen));
         let mut fresh = Some(fresh);
         assert_eq!(
             phone.wallpaper_within(limit, |_| Ok(fresh.take().unwrap())),
-            Ok(None)
+            home
         );
+        assert_eq!(asked(&phone.runtime, &mut next, 1), ["homescreen"]);
         // The old stream is closed, so a late reply on it can never be read.
         let late = phone.runtime.block_on(server.write_u32(1));
         assert!(late.is_err());
         reply(&phone.runtime, &mut next, icon.clone());
         assert_eq!(phone.icon("example.icon"), Ok(Some(ICON.to_vec())));
 
-        // A broken stream reconnects the same way.
+        // A broken stream reconnects the same way, for each preview that breaks it.
         drop(next);
-        let (fresh, mut last) = fake();
-        let mut fresh = Some(fresh);
+        let (one, one_server) = fake();
+        let (two, mut two_server) = fake();
+        drop(one_server);
+        let mut fresh = vec![two, one];
         assert_eq!(
-            phone.wallpaper_within(limit, |_| Ok(fresh.take().unwrap())),
+            phone.wallpaper_within(limit, |_| Ok(fresh.pop().unwrap())),
             Ok(None)
         );
-        reply(&phone.runtime, &mut last, icon);
+        assert!(fresh.is_empty());
+        reply(&phone.runtime, &mut two_server, icon);
         assert_eq!(phone.icon("example.icon"), Ok(Some(ICON.to_vec())));
 
         // If reconnecting fails, the session ends with that error, as an icon read would.
-        drop(last);
+        drop(two_server);
         assert_eq!(phone.wallpaper_within(limit, |_| Err(LOST)), Err(LOST));
         assert!(phone.board.is_none());
         assert_eq!(phone.wallpaper(), Err(LOST));
