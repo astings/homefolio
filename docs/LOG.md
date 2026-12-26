@@ -5,14 +5,14 @@
 | State | Details |
 | --- | --- |
 | Last completed | [UI1](#2026-12-26--ui1-phase-3-menus-sheets-search-field-and-motion) · canvas redesign, shelf, App Library, menus and sheets merged into main. Simulated only. [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09](#2026-12-26--s09-hosted-keychain) · check the [Mac draft runs](https://github.com/astings/homefolio/actions/workflows/rehearsal.yml) for the keychain fix before retrying. Test the verified draft on a clean Mac. |
+| Partial | [S09](#2026-12-26--s09-verified-draft) · hosted notarization passed. Draft 6.2 passed Gatekeeper and MCP after download. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
+| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · test the existing 6.2 draft on a clean Apple silicon Mac running macOS 26. |
 | Active owner | Unclaimed |
 | Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 at the last unchecked draft release step. Preserve both local ZIPs and checksums. Leave the release unpublished. Verify the installed download, authorized USB read, separate sample and Work example before checking off S09.
+> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 with the unpublished 6.2 draft from the public repository. Keep the existing ZIPs and checksums. No new submission is needed. Verify the clean installation, UI1 menus, authorized USB read, separate sample and Work example before checking off S09.
 
 ## How to hand off
 
@@ -298,3 +298,13 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Checks** — Based on the [runner setup](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications), [signing](../mac/sign.sh) now adds the temporary keychain to the disposable runner's search list. A simulation rejected a self-hosted runner and a mismatched team, reproduced the failed lookup and passed signing, mock notarization and cleanup with the new lookup. Bash syntax, workflow assertions, relative links and whitespace checks passed.
 
 **For S09** — Use the next verified draft for the [clean Mac checklist](RELEASE.md#check-the-downloaded-candidate), including the UI1 menu checks above. Leave drafts unpublished.
+
+### 2026-12-26 — S09 verified draft
+
+**Codex · partial · main** — [Hosted run 51995056962](https://github.com/astings/homefolio/actions/runs/51995056962) at `d0fcbbf` includes the merged UI1 changes. The first attempt and both ordinary CI attempts on this commit were cancelled before a runner started. The second release attempt passed formatting, Clippy, workspace tests, release build, draft transfer, signing, Apple acceptance with a clean log, stapling and verification. [Ordinary CI on the UI1 merge](https://github.com/astings/homefolio/actions/runs/51991752124) also passed. No device access.
+
+**Download** — Downloaded the ZIP, notes and checksum for **Homefolio 0.1.0 (6.2)** from [Releases](https://github.com/astings/homefolio/releases) to `dist/draft-6.2/`. Matched all three SHA-256 digests and the source commit. Ran `shasum -a 256 -c SHA256SUMS`, extracted the ZIP with `ditto` and verified arm64, macOS 26.0, bundle ID, version, Developer ID, timestamp and hardened runtime. On the development Mac, `codesign --verify --strict`, `xcrun stapler validate`, `syspolicy_check distribution`, `spctl --assess --type execute --verbose=4` and `./mac/check-mcp.sh` all passed.
+
+**Privacy and tag** — The release run created zero Actions artifacts. GitHub returned 404 for anonymous API requests to the draft and each asset. The final draft edit initially cleared its proposed tag. Supplying the tag and commit explicitly retained `v0.1.0-build.6.2` and all verified digests on the unpublished draft. Applied the same edit to the [helper](../mac/draft.sh) and checked it with a simulated run. Removed the empty 5.2 draft. Only the verified draft remains.
+
+**For S09** — Open the draft as the owner and follow the [installation checklist](RELEASE.md#check-the-downloaded-candidate) on a clean Mac. Check the UI1 shortcuts, Quit and Close Window in the installed app. Preserve the ZIP and keep the draft unpublished.

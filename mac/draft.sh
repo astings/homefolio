@@ -51,8 +51,11 @@ case ${1:-} in
         upload dist/NOTES.md
         upload dist/SHA256SUMS
         upload "dist/Homefolio-$version-$build-arm64.zip"
-        gh api "$api/$DRAFT" --method PATCH -F draft=true -f name="Homefolio $version ($build)" \
-            -F body=@dist/NOTES.md --jq .draft | grep -Fxq true
+        # GitHub resets the proposed tag when a draft edit omits it.
+        gh api "$api/$DRAFT" --method PATCH -F draft=true -f tag_name="$tag" \
+            -f target_commitish="$GITHUB_SHA" -f name="Homefolio $version ($build)" \
+            -F body=@dist/NOTES.md --silent
+        check_draft | jq -e 'length == 3' >/dev/null
         ;;
     *) exit 2 ;;
 esac
