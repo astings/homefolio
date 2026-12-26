@@ -78,13 +78,13 @@ Keyboard: arrow keys with **⌘** move the selection one cell in that direction 
 
 ## 6. Folders
 
-Added on 2026-12-26 as [UI3](../../LOG.md#2026-12-26--ui3-folders), after the owner tried this branch in a real window and asked for more graceful folder handling. Of five propositions the owner chose four: the open folder as a panel that leaves the pages visible, create, rename and dissolve, clearer folder tiles, and an organizer that can create folders. A folders tab in the side panel was not chosen. Creating or removing folders through MCP and any device write are out of scope.
+Added on 2026-12-26 as [UI3](../../LOG.md#2026-12-26--ui3-folders), after the owner tried this branch in a real window and asked for more graceful folder handling. Of five propositions the owner chose four: the open folder as a panel that leaves the pages visible (later a drawer beside its page), create, rename and dissolve, clearer folder tiles, and an organizer that can create folders. A folders tab in the side panel was not chosen. Creating or removing folders through MCP and any device write are out of scope.
 
 | Question | Decision |
 | --- | --- |
-| How does an open folder show? | As a floating panel beside its tile, to the right when there is room and otherwise to the left. The pages stay fully visible and usable, with no scrim. The panel follows the strip when it scrolls. Only one folder is open at a time. Esc, the close button, a second click on the tile or opening another folder closes it. |
+| How does an open folder show? | As a drawer beside the page that holds it, or beside the page whose dock was clicked for a dock folder. The pages slide apart over 200 ms to make room, so no icon is covered, and the strip scrolls until the whole drawer shows. A line across the gap points from the folder's row to the drawer, and the folder tile keeps its highlighted border. The pages stay usable, with no scrim. Only one folder is open at a time. Esc, the close button, a second click on the tile, opening another folder or dragging a page caption closes it. |
 | An app is dropped on the middle of another app | A plain drop still swaps. Holding **Option** while dropping creates a folder holding both, at the target's place. |
-| An app is dropped on a closed folder | It goes inside, at the end of the folder's last page. Holding the app over the folder for 600 ms opens its panel instead, so the app can be placed exactly. |
+| An app is dropped on a closed folder | It goes inside, at the end of the folder's last page. Holding the app over the folder for 600 ms opens its drawer instead, so the app can be placed exactly. |
 | The last app leaves a folder | The folder disappears in the same edit. On a page it leaves an empty cell. |
 | A folder is ungrouped | The first app takes the folder's cell and the others go to the next empty cells on that page, then to the shelf. In the dock the apps take the folder's place while the dock has room, and the rest go to the shelf. A folder holding a protected record cannot be ungrouped. |
 | Folder names | 1 to 60 characters after trimming. A blank name for a new folder becomes "Folder". |
