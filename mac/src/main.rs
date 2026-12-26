@@ -135,10 +135,15 @@ struct Editor {
     slides: BTreeMap<PlacementId, (isize, isize)>,
     slide: (std::time::Instant, usize),
     focus: BTreeMap<List, Vec<FocusHandle>>,
-    // The Home Screen page in view. Folders open in a panel and never become active.
+    // The Home Screen page in view. Folders open in a drawer beside it and never become active.
     active: List,
-    // The folder whose panel is open, and its page.
+    // The folder whose drawer is open, and its page.
     open: Option<(PlacementId, usize)>,
+    // The drawer last drawn, the page it follows and its width with the gap, a closing one,
+    // and when one last opened or closed, until the slide ends.
+    drawn: Option<(PlacementId, usize, f32)>,
+    closing: Option<(usize, f32)>,
+    moved: Option<std::time::Instant>,
     // The open folder's name while it is edited, and whether all of it is selected.
     naming: Option<(String, bool)>,
     // A folder tile the pointer rests on, by dock copy, and the ticket of the timer that will
@@ -203,6 +208,9 @@ impl Editor {
             focus: BTreeMap::new(),
             active: List::Page(0),
             open: None,
+            drawn: None,
+            closing: None,
+            moved: None,
             naming: None,
             held: None,
             ticket: 0,
@@ -389,7 +397,8 @@ impl Editor {
                 pages(&self.draft, self.active)
                     .into_iter()
                     .skip(first.saturating_sub(1))
-                    .take(self.columns + 2),
+                    // An open drawer can push one more page into view.
+                    .take(self.columns + 2 + usize::from(self.open.is_some())),
             )
             .flat_map(|list| layout[&list].iter().copied())
             .filter(|id| !id.is_gap())
@@ -475,7 +484,7 @@ impl Editor {
                 self.active = pos.list;
                 self.scroll.scroll_to_item(page);
             }
-            // Focus in a folder opens its panel and keeps its page in view.
+            // Focus in a folder opens its drawer and keeps its page in view.
             List::Folder(id, page) => {
                 if self.open.is_none_or(|o| o.0 != id) {
                     self.naming = None;
@@ -776,7 +785,9 @@ impl Editor {
             self.draft.undo()
         };
         self.sync_slots(cx);
-        if let Some(id) = focused {
+        // Undoing a new folder removes the focused tile itself.
+        let layout = self.draft.layout();
+        if let Some(id) = focused.filter(|id| layout.values().any(|ids| ids.contains(id))) {
             self.go(locate(&self.draft, id), window, cx);
         } else {
             self.jump(self.active, window, cx);

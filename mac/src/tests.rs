@@ -7,6 +7,14 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, app| window.draw(app).clear(app));
 }
 
+// Draw once the folder drawer has finished sliding open or shut.
+fn settle(cx: &mut VisualTestContext) {
+    draw(cx);
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(250));
+    draw(cx);
+}
+
 #[test]
 fn keyboard_finds_moves_reviews_and_undoes_while_icons_load() {
     let mut app = TestAppContext::single();
@@ -41,7 +49,7 @@ fn click_to_move_between_distant_pages_and_undo_both_edits() {
     let (editor, cx) = app.add_window_view(Editor::new);
     cx.simulate_resize(size(px(940.), px(786.)));
     let mut click = |id| {
-        draw(cx);
+        settle(cx);
         let target = cx
             .debug_bounds(id)
             .unwrap_or_else(|| panic!("missing {id}"));
@@ -607,12 +615,16 @@ fn a_dragged_caption_shows_a_bar_where_it_will_land_and_drops_there() {
     draw(cx);
     let (left, mods) = (MouseButton::Left, Modifiers::default());
     let first = editor.read_with(cx, |e, _| e.draft.layout()[&List::Page(0)].clone());
+    // An open drawer closes when a caption is dragged, so the pages hold still.
+    editor.update_in(cx, |e, window, cx| e.toggle_folder(travel(e), window, cx));
+    settle(cx);
     let from = cx.debug_bounds("caption-0").unwrap().center();
     cx.simulate_mouse_move(from, None, mods);
     cx.simulate_mouse_down(from, left, mods);
     cx.simulate_mouse_move(from + point(px(15.), px(0.)), Some(left), mods);
-    draw(cx);
+    settle(cx);
     assert!(cx.update(|_, app| app.has_active_drag()));
+    assert_eq!(editor.read_with(cx, |e, _| e.open), None);
     // Right of the middle of page 3: the bar sits after it, before page 4.
     let over = cx.debug_bounds("caption-2").unwrap().center() + point(px(10.), px(0.));
     cx.simulate_mouse_move(over, Some(left), mods);
@@ -1191,7 +1203,7 @@ fn travel(e: &Editor) -> PlacementId {
 
 #[cfg(debug_assertions)]
 #[test]
-fn an_open_folder_floats_beside_its_tile_and_the_pages_stay_usable() {
+fn an_open_folder_slides_the_pages_apart_and_its_drawer_stays_usable() {
     use gpui::{Modifiers, MouseButton, point};
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
@@ -1199,8 +1211,15 @@ fn an_open_folder_floats_beside_its_tile_and_the_pages_stay_usable() {
     draw(cx);
     let (left, mods) = (MouseButton::Left, Modifiers::default());
     let tile = cx.debug_bounds("Page(0)-0").unwrap();
+    let next = cx.debug_bounds("Page(1)-0").unwrap();
     cx.simulate_click(tile.center(), mods);
     draw(cx);
+    // Halfway through the slide the next page is on its way right.
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(40));
+    draw(cx);
+    let moving = cx.debug_bounds("Page(1)-0").unwrap();
+    settle(cx);
     let (folder, bus, gap) = editor.read_with(cx, |e, _| {
         let folder = travel(e);
         assert_eq!(e.open, Some((folder, 0)));
@@ -1208,18 +1227,24 @@ fn an_open_folder_floats_beside_its_tile_and_the_pages_stay_usable() {
         let gap = page.iter().rposition(|id| id.is_gap()).unwrap();
         (folder, e.draft.layout()[&List::Folder(folder, 0)][1], gap)
     });
-    // Beside the folder, on the right, with every page still drawn under no scrim.
-    let panel = cx.debug_bounds("folder-panel").expect("panel");
-    assert!(panel.left() >= tile.right(), "{panel:?} {tile:?}");
-    assert!(cx.debug_bounds("Page(0)-3").is_some() && cx.debug_bounds("Page(1)-0").is_some());
-    assert!(panel.contains(&cx.debug_bounds("Folder(0)-0").unwrap().center()));
-    // Drag the second app out of the panel to an empty page cell.
+    let drawer = cx.debug_bounds("folder-panel").expect("drawer");
+    let shifted = cx.debug_bounds("Page(1)-0").unwrap();
+    assert!(moving.left() > next.left() && moving.left() < shifted.left());
+    // Between page 1 and page 2, linked to the folder's row, with page 1 unmoved.
+    assert_eq!(cx.debug_bounds("Page(0)-0"), Some(tile));
+    let screen_right = cx.debug_bounds("Page(0)-3").unwrap().right();
+    assert!(drawer.left() > screen_right, "{drawer:?}");
+    assert!(shifted.left() > drawer.right(), "{shifted:?} {drawer:?}");
+    let link = cx.debug_bounds("folder-link").expect("link");
+    assert!(link.right() <= drawer.left() + px(1.) && link.left() < drawer.left());
+    assert!(link.top() > tile.top() && link.bottom() < tile.bottom());
+    assert!(drawer.contains(&cx.debug_bounds("Folder(0)-0").unwrap().center()));
+    // Drag the second app out of the drawer to an empty page cell.
     let from = cx.debug_bounds("Folder(0)-1").unwrap().center();
     let to = cx
         .debug_bounds(format!("Page(0)-{gap}").leak())
         .unwrap()
         .center();
-    assert!(!panel.contains(&to));
     cx.simulate_mouse_move(from, None, mods);
     cx.simulate_mouse_down(from, left, mods);
     cx.simulate_mouse_move(from + point(px(6.), px(2.)), Some(left), mods);
@@ -1235,8 +1260,10 @@ fn an_open_folder_floats_beside_its_tile_and_the_pages_stay_usable() {
     });
     let close = cx.debug_bounds("folder-close").unwrap().center();
     cx.simulate_click(close, mods);
-    draw(cx);
+    settle(cx);
     assert!(cx.debug_bounds("folder-panel").is_none());
+    // Closing puts the pages back where they were.
+    assert_eq!(cx.debug_bounds("Page(1)-0"), Some(next));
     editor.update_in(cx, |e, window, _| {
         assert_eq!(e.open, None);
         assert_eq!(e.focused(window), Some(locate(&e.draft, folder)));
@@ -1244,8 +1271,80 @@ fn an_open_folder_floats_beside_its_tile_and_the_pages_stay_usable() {
     // A second click on the tile opens it, a third closes it.
     for open in [true, false] {
         cx.simulate_click(tile.center(), mods);
-        draw(cx);
+        settle(cx);
         assert_eq!(cx.debug_bounds("folder-panel").is_some(), open);
+    }
+}
+
+// Every tile drawn on a page or a dock copy.
+#[cfg(debug_assertions)]
+fn page_tiles(
+    editor: &gpui::Entity<Editor>,
+    cx: &mut VisualTestContext,
+) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let names = editor.read_with(cx, |e, _| {
+        let mut names = Vec::new();
+        for list in layout::pages(&e.draft, List::Page(0)) {
+            let n = layout::page_number(list);
+            names.extend((0..=e.draft.layout()[&list].len()).map(|i| format!("Page({n})-{i}")));
+            names.extend((0..e.draft.layout()[&List::Dock].len()).map(|i| format!("Dock@{n}-{i}")));
+        }
+        names.extend((0..e.draft.layout()[&List::Dock].len()).map(|i| format!("Dock-{i}")));
+        names
+    });
+    names
+        .into_iter()
+        .filter_map(|name| cx.debug_bounds(name.leak()))
+        .collect()
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn no_page_tile_overlaps_an_open_drawer_at_full_or_half_zoom() {
+    use gpui::Modifiers;
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    for zoom in [1., 0.5] {
+        editor.update(cx, |e, cx| e.set_zoom(zoom, cx));
+        settle(cx);
+        let before = page_tiles(&editor, cx);
+        let tile = cx.debug_bounds("Page(0)-0").unwrap();
+        cx.simulate_click(tile.center(), Modifiers::default());
+        settle(cx);
+        let drawer = cx.debug_bounds("folder-panel").expect("drawer");
+        let tiles = page_tiles(&editor, cx);
+        assert!(tiles.len() > 30, "{}", tiles.len());
+        for bounds in &tiles {
+            assert!(!bounds.intersects(&drawer), "{zoom}: {bounds:?} {drawer:?}");
+        }
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert_eq!(page_tiles(&editor, cx), before, "{zoom}");
+    }
+    // A dock folder opens beside the page whose dock was clicked.
+    let dock = editor.update_in(cx, |e, window, cx| {
+        let apps = vec![e.draft.layout()[&List::Dock][0]];
+        e.go(
+            Position {
+                list: List::Page(1),
+                index: 0,
+            },
+            window,
+            cx,
+        );
+        e.new_folder(apps, window, cx);
+        e.naming = None;
+        e.draft.layout()[&List::Dock][0]
+    });
+    settle(cx);
+    editor.read_with(cx, |e, _| assert_eq!(e.open.map(|o| o.0), Some(dock)));
+    let drawer = cx.debug_bounds("folder-panel").expect("drawer");
+    let page = cx.debug_bounds("Page(1)-0").unwrap();
+    assert!(drawer.left() > page.right());
+    assert!(cx.debug_bounds("Page(2)-0").unwrap().left() > drawer.right());
+    for bounds in page_tiles(&editor, cx) {
+        assert!(!bounds.intersects(&drawer), "{bounds:?} {drawer:?}");
     }
 }
 
@@ -1317,9 +1416,17 @@ fn two_selected_apps_make_a_folder_named_inline_and_listed_in_the_review() {
     assert!(
         cx.debug_bounds("folder-untested").is_some() && cx.debug_bounds("folder-edit-0").is_some()
     );
+    // Undoing a new folder while its tile has focus leaves the page in place.
+    cx.simulate_keystrokes("escape escape cmd-z cmd-z");
+    editor.read_with(cx, |e, _| assert!(!e.is_folder(e.item(at).unwrap())));
+    cx.simulate_keystrokes("cmd-shift-z cmd-shift-z");
+    editor.update_in(cx, |e, window, cx| {
+        assert_eq!(e.item(at), Some(folder));
+        e.toggle_folder(folder, window, cx);
+        e.start_naming(cx);
+        assert!(e.naming.is_some());
+    });
     // Esc cancels a rename.
-    cx.simulate_keystrokes("escape");
-    editor.update(cx, |e, cx| e.start_naming(cx));
     cx.simulate_keystrokes("x escape");
     editor.read_with(cx, |e, _| {
         assert_eq!(e.name(folder), "Daily");
@@ -1501,7 +1608,10 @@ fn resting_on_a_folder_previews_it_and_holding_a_dragged_app_over_it_opens_it() 
     cx.simulate_mouse_move(tile, Some(left), mods);
     wait(cx, 650);
     assert_eq!(editor.read_with(cx, |e, _| e.open), Some((folder, 0)));
-    // Placed precisely: on the panel's free cell.
+    wait(cx, 250);
+    // No preview while dragging or with the drawer open.
+    assert!(cx.debug_bounds("folder-peek").is_none());
+    // Placed precisely: on the drawer's free cell.
     let slot = cx.debug_bounds("Folder(0)-2").expect("panel open").center();
     cx.simulate_mouse_move(slot, Some(left), mods);
     draw(cx);

@@ -1,4 +1,4 @@
-// The open folder's panel, the hover preview, folder tiles' badge and the folder commands.
+// The open folder's drawer, the hover preview, folder tiles' badge and the folder commands.
 use super::*;
 use board::{ACCENT, Board, Frame, ROW, Run, WHITE, picture, row};
 use gpui::{
@@ -12,6 +12,7 @@ pub(super) const UNTESTED: &str =
     "New, renamed and removed folders have never been written to an iPhone. This is untested.";
 const PEEK: Duration = Duration::from_millis(500);
 const SPRING: Duration = Duration::from_millis(600);
+const OPEN: Duration = Duration::from_millis(200);
 const PEEK_APPS: usize = 12;
 const SHEET: u32 = 0x2c2c2eff;
 
@@ -111,7 +112,7 @@ impl Editor {
         }
     }
 
-    // Close the panel and focus the folder's tile.
+    // Close the drawer and focus the folder's tile.
     pub(super) fn close_folder(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some((id, _)) = self.open.take() {
             self.naming = None;
@@ -339,8 +340,8 @@ impl Editor {
         .detach();
     }
 
-    // A folder tile: marked while open or holding a search match, with its panel or preview
-    // beside it, spring-loaded while an app is dragged over its middle.
+    // A folder tile: marked while open or holding a search match, with its preview beside it,
+    // spring-loaded while an app is dragged over its middle.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn folder_tile(
         &self,
@@ -348,20 +349,19 @@ impl Editor {
         id: PlacementId,
         host: Option<List>,
         extent: (f32, f32),
-        pitch: f32,
         found: bool,
         board: &Board,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let open = self.open.filter(|open| open.0 == id);
-        if open.is_some() || found {
+        let open = self.open.is_some_and(|open| open.0 == id);
+        if open || found {
             tile = tile.border_color(rgb(ACCENT));
         }
-        if open.is_some() {
+        if open {
             tile = tile.bg(rgba(0xffffff33));
         }
         let apps = !self.selected.is_empty() && !self.selected.iter().any(|&s| self.is_folder(s));
-        if apps && open.is_none() {
+        if apps && !open {
             tile = tile.on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<PlacementId>, _, cx| {
                     let (at, bounds) = (event.event.position, event.bounds);
@@ -378,7 +378,10 @@ impl Editor {
         }
         tile = tile.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
             if *hovered {
-                if !cx.has_active_drag() && this.open.is_none_or(|open| open.0 != id) {
+                if !cx.has_active_drag()
+                    && this.popup.is_none()
+                    && this.open.is_none_or(|open| open.0 != id)
+                {
                     this.hold(id, host, PEEK, cx);
                 }
                 return;
@@ -391,23 +394,14 @@ impl Editor {
                 cx.notify();
             }
         }));
-        if board.inert {
-            return tile;
-        }
-        if let Some((_, page)) = open
-            && host.is_none()
-        {
-            let panel = self.folder_panel(id, page, pitch, board, cx);
-            let offset = point(px(10.), px(-pitch * 0.3));
-            tile = tile.child(beside(
-                extent,
-                Anchor::TopRight,
-                Anchor::TopLeft,
-                offset,
-                1,
-                panel,
-            ));
-        } else if open.is_none() && self.peek == Some((id, host)) {
+        // The preview hangs below the tile, or above it when the window ends first, so the
+        // tile itself stays visible.
+        let peek = !board.inert
+            && !open
+            && self.peek == Some((id, host))
+            && self.popup.is_none()
+            && !cx.has_active_drag();
+        if peek {
             let bubble = self.peek_bubble(id);
             let offset = point(px(0.), px(6.));
             tile = tile.child(beside(
@@ -422,19 +416,142 @@ impl Editor {
         tile
     }
 
-    // The open folder: its name, one page by the reported folder grid, and page dots. It floats
-    // beside the folder and leaves the pages visible and usable.
-    fn folder_panel(
+    // The drawer's width at page pitch `p`: the folder grid's columns, padding and border.
+    fn drawer_width(&self, id: PlacementId, p: f32) -> f32 {
+        let columns = self.draft.snapshot().grid(List::Folder(id, 0)).0;
+        columns as f32 * p + 2. * (p * 0.22).round() + 2.
+    }
+
+    // A folder page's rows in use, plus one spare, up to the folder grid.
+    fn drawer_rows(&self, list: List) -> usize {
+        let rows = self.draft.snapshot().grid(list).1;
+        let slots = self.draft.slots(list);
+        let used = slots.iter().map(|c| c.row + c.height).max().unwrap_or(1);
+        (used + 1).min(rows)
+    }
+
+    // The drawer's height as `folder_drawer` lays it out: border, padding, title, grid, dots.
+    fn drawer_height(&self, id: PlacementId, page: usize, q: f32) -> f32 {
+        let grid = self.drawer_rows(List::Folder(id, page)) as f32 * ROW * q;
+        let dots = if self.draft.folder_pages(id) > 1 {
+            6. + 18.
+        } else {
+            0.
+        };
+        2. + 2. * (q * 0.22).round() + 28. + 6. + grid + dots
+    }
+
+    // The middle of the folder's tile, from the top of the phone screen it is drawn on.
+    fn folder_row(&self, id: PlacementId, p: f32, screen_h: f32) -> Option<f32> {
+        let at = locate(&self.draft, id);
+        match at.list {
+            List::Page(_) => {
+                let cell = self.draft.slots(at.list).get(at.index).copied()?;
+                Some(0.5 * p + (cell.row as f32 + cell.height as f32 / 2.) * ROW * p)
+            }
+            // The dock bar's middle. See `screen`.
+            List::Dock => Some(screen_h - 0.2 * p - 0.65 * p),
+            _ => None,
+        }
+    }
+
+    // The open folder's drawer and a closing one, each with the page it follows, and the width
+    // they take from the strip now. The pages slide apart over `OPEN` as the drawer opens, the
+    // strip keeps the drawer in view meanwhile, and they slide back as it closes.
+    pub(super) fn drawers(
+        &mut self,
+        p: f32,
+        gap: f32,
+        screen_h: f32,
+        board: &Board,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Vec<(usize, gpui::AnyElement)>, f32) {
+        let now = cx.background_executor().now();
+        let open = self.open.map(|(id, page)| {
+            let host = match locate(&self.draft, id).list {
+                List::Page(n) => n,
+                _ => page_number(self.active),
+            };
+            // Half a gap more after it: the drawer sits nearer its own page than the next, and
+            // off the window's edge when scrolled into view.
+            (id, page, host, 1.5 * gap + self.drawer_width(id, p))
+        });
+        if open.map(|o| o.0) != self.drawn.map(|d| d.0) {
+            self.closing = self.drawn.map(|(_, host, width)| (host, width));
+            self.moved = Some(now);
+        }
+        self.drawn = open.map(|(id, _, host, width)| (id, host, width));
+        let sliding = self.moved.is_some();
+        let t = self.moved.map_or(1., |at| {
+            gpui::ease_out_quint()(((now - at).as_secs_f32() / OPEN.as_secs_f32()).min(1.))
+        });
+        if t < 1. {
+            window.request_animation_frame();
+        } else {
+            self.moved = None;
+            self.closing = None;
+        }
+        let mut drawers = Vec::new();
+        let mut room = 0.;
+        if let Some((id, page, host, width)) = open {
+            // Through the frame where the slide ends, so the drawer is in view at full width.
+            if sliding {
+                self.scroll.scroll_to_item(host);
+            }
+            room += width * t;
+            // A line across the gap at the folder's row points from the page to the drawer.
+            // The drawer starts at the top of the screen, and moves down only as far as needed
+            // to meet a lower folder's row, as in the dock.
+            let row = self.folder_row(id, p, screen_h);
+            let height = self.drawer_height(id, page, p);
+            let top = row.map_or(0., |y| {
+                (y + ROW * p - height).clamp(0., (screen_h - height).max(0.))
+            });
+            let link = row.map(|y| {
+                div()
+                    .debug_selector(|| "folder-link".into())
+                    .absolute()
+                    .left_0()
+                    .top(px(y - 2.))
+                    .w(px(gap))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(rgb(ACCENT))
+            });
+            let drawer = self.folder_drawer(id, page, p, screen_h, board, cx);
+            let slot = div()
+                .relative()
+                .flex_none()
+                .w(px(width * t))
+                .h(px(screen_h))
+                .overflow_hidden()
+                .children(link)
+                .child(drawer.absolute().top(px(top)).left(px(gap)));
+            drawers.push((host, slot.into_any_element()));
+        }
+        if let Some((host, width)) = self.closing {
+            room += width * (1. - t);
+            let slot = div().flex_none().w(px(width * (1. - t)));
+            drawers.push((host, slot.into_any_element()));
+        }
+        (drawers, room)
+    }
+
+    // The open folder: its name, one page by the reported folder grid at the pages' pitch, and
+    // page dots. Its rows in use show, plus one spare.
+    fn folder_drawer(
         &self,
         id: PlacementId,
         page: usize,
-        pitch: f32,
+        q: f32,
+        screen_h: f32,
         board: &Board,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let list = List::Folder(id, page);
-        let q = pitch.clamp(48., 72.);
-        let (columns, rows) = self.draft.snapshot().grid(list);
+        let columns = self.draft.snapshot().grid(list).0;
+        let slots = self.draft.slots(list);
         let frame = Frame {
             x: 0.,
             y: 0.,
@@ -448,22 +565,17 @@ impl Editor {
             list,
             index: self.draft.layout()[&list].len(),
         };
-        let grid = div()
-            .id("folder-grid")
-            .relative()
-            .flex_none()
-            .w(px(columns as f32 * q))
-            .h(px(rows as f32 * ROW * q))
-            .children(
-                self.draft
-                    .slots(list)
-                    .iter()
-                    .enumerate()
-                    .map(|(index, cell)| {
-                        self.tile(Position { list, index }, cell, board, &frame, cx)
-                    }),
-            )
-            .children(self.outlines(list, board, &frame));
+        let grid =
+            div()
+                .id("folder-grid")
+                .relative()
+                .flex_none()
+                .w(px(columns as f32 * q))
+                .h(px(self.drawer_rows(list) as f32 * ROW * q))
+                .children(slots.iter().enumerate().map(|(index, cell)| {
+                    self.tile(Position { list, index }, cell, board, &frame, cx)
+                }))
+                .children(self.outlines(list, board, &frame));
         let name = self.name(id).to_owned();
         let field = row()
             .id("folder-title")
@@ -536,12 +648,16 @@ impl Editor {
                 }));
             self.target(dot, end(List::Folder(id, n)), cx)
         }));
-        let panel = div()
+        let drawer = div()
             .id("folder-panel")
             .debug_selector(|| "folder-panel".into())
             .role(Role::Group)
             .aria_label(format!("{name} folder"))
-            .occlude()
+            .w(px(self.drawer_width(id, q)))
+            // ponytail: a folder grid taller than a phone screen is cut off at the bottom.
+            // Scroll the grid if a device ever reports one.
+            .max_h(px(screen_h))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -555,10 +671,10 @@ impl Editor {
             .text_size(px(12.))
             .child(row().gap(px(8.)).child(title).child(close))
             .child(grid)
-            .when(pages > 1, |panel| panel.child(dots));
-        // The panel's free space takes an app at the end of the page shown. It keeps its own
-        // fill under a drag so the page below never shows through.
-        self.target(panel, end(list), cx)
+            .when(pages > 1, |drawer| drawer.child(dots));
+        // The drawer's free space takes an app at the end of the page shown. It keeps its own
+        // fill under a drag.
+        self.target(drawer, end(list), cx)
             .drag_over::<PlacementId>(|s, _, _, _| s.bg(rgba(SHEET)).border_color(rgba(0xffffff80)))
     }
 

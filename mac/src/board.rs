@@ -873,7 +873,7 @@ impl Editor {
                 .iter()
                 .any(|at| matches!(at.list, List::Folder(f, _) if f == id));
             let size = (width * side, height * frame.cell_h);
-            tile = self.folder_tile(tile, id, host, size, side, found, board, cx);
+            tile = self.folder_tile(tile, id, host, size, found, board, cx);
         }
         let marker = |el: Div| el.absolute().top_0().right_0().size(px(18.)).rounded_full();
         if let Some(order) = self.selected.iter().position(|&item| item == id) {
@@ -2118,8 +2118,7 @@ impl Render for Editor {
                     }
                 }),
             )
-            // Released outside the window. The folder panel covers the root's hitbox too, so
-            // a release over it counts as outside: its own drop targets take that one.
+            // Released outside the window.
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseUpEvent, w, cx| {
@@ -2183,7 +2182,9 @@ impl Render for Editor {
                     ),
             );
         } else {
-            let fits = (lists.len() + 1) as f32 * self.span - gap + 80. <= room;
+            let (mut drawers, drawer_room) = self.drawers(pitch, gap, screen_h, &board, window, cx);
+            let fits = (lists.len() + 1) as f32 * self.span - gap + 80. + drawer_room <= room;
+            let editor = cx.entity();
             let total = lists.len();
             // A caption dropped outside the strip leaves `page_drop` set. Draw it only mid-drag.
             let page_drop = self.page_drop.filter(|_| cx.has_active_drag());
@@ -2219,13 +2220,20 @@ impl Render for Editor {
                     }
                 }))
                 .children(lists.iter().map(|&list| {
+                    let editor = editor.clone();
                     let title = self.title(list);
                     let count = self.draft.layout()[&list]
                         .iter()
                         .filter(|id| !id.is_gap())
                         .count();
                     let n = page_number(list);
-                    div()
+                    // An open folder's drawer follows its page, in the same strip item so
+                    // scrolling to the page shows the drawer too.
+                    let mut beside = Vec::new();
+                    while let Some(i) = drawers.iter().position(|d| d.0 == n) {
+                        beside.push(drawers.remove(i).1);
+                    }
+                    let column = div()
                         .id(("column", n))
                         .flex_none()
                         .flex()
@@ -2293,7 +2301,14 @@ impl Render for Editor {
                                             ),
                                         )
                                         .cursor_move()
+                                        // A drawer closes first, so pages hold still.
                                         .on_drag(PageDrag(n), move |_, _, _, cx| {
+                                            editor.update(cx, |this, cx| {
+                                                if this.open.take().is_some() {
+                                                    this.naming = None;
+                                                    cx.notify();
+                                                }
+                                            });
                                             cx.new(|_| Chip(format!("Page {}", n + 1)))
                                         })
                                 })
@@ -2353,7 +2368,12 @@ impl Render for Editor {
                                             )),
                                     )
                                 }),
-                        )
+                        );
+                    row()
+                        .flex_none()
+                        .items_start()
+                        .child(column)
+                        .children(beside)
                 }))
                 .child(
                     div()
@@ -2500,7 +2520,7 @@ impl Render for Editor {
                             })),
                     );
                 }
-                // Above the folder panel, which is drawn late too.
+                // Above the folder preview, which is drawn late too.
                 app = app.child(
                     deferred(
                         div()
