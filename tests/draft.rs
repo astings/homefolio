@@ -298,13 +298,20 @@ fn capacities_use_dock_limit_folder_grid_and_widget_footprint() {
     let mut draft = Draft::new(Snapshot::parse(phone.clone()).unwrap());
     let maps = draft.layout()[&Page(0)][2];
     let folder = draft.layout()[&Page(0)][0];
-    for destination in [at(Dock, 2), at(Folder(folder, 0), 2), at(Page(1), 5)] {
+    for destination in [at(Dock, 2), at(Page(1), 5)] {
         assert_eq!(
             draft.move_item(maps, destination),
             Err(Error::Overflow(destination.list))
         );
         assert_eq!(draft.materialize(), phone);
     }
+    // A full folder grows a page instead, so its first page pushes the protected Meter on
+    // the next page out of its slot.
+    assert_eq!(
+        draft.move_item(maps, at(Folder(folder, 0), 2)),
+        Err(Error::Fixed(draft.layout()[&Folder(folder, 1)][1]))
+    );
+    assert_eq!(draft.materialize(), phone);
 }
 
 #[test]
@@ -326,7 +333,7 @@ fn folder_moves_with_its_pages_and_rejects_nesting() {
 }
 
 #[test]
-fn removing_the_last_child_cannot_leave_an_empty_folder() {
+fn removing_the_last_child_removes_the_folder_but_a_whole_layout_cannot_empty_one() {
     let mut phone = fixture();
     let folder = &mut state(&mut phone)[1].as_array_mut().unwrap()[0];
     let pages = folder.as_dictionary_mut().unwrap()["iconLists"]
@@ -337,12 +344,25 @@ fn removing_the_last_child_cannot_leave_an_empty_folder() {
     let mut draft = Draft::new(Snapshot::parse(phone.clone()).unwrap());
     let folder = draft.layout()[&Page(0)][0];
     let last = draft.layout()[&Folder(folder, 0)][0];
-    // Appended to the dock, not swapped, so nothing refills the folder.
-    assert_eq!(
-        draft.move_item(last, at(Dock, 2)),
-        Err(Error::EmptyFolder(folder))
-    );
+    let mut empty = draft.layout().clone();
+    empty.get_mut(&Folder(folder, 0)).unwrap().clear();
+    empty.get_mut(&Dock).unwrap().push(last);
+    assert_eq!(draft.replace_layout(empty), Err(Error::EmptyFolder(folder)));
     assert_eq!(draft.materialize(), phone);
+    // Appended to the dock, not swapped, the last app takes the folder with it.
+    draft.move_item(last, at(Dock, 2)).unwrap();
+    assert!(draft.layout()[&Page(0)][0].is_gap());
+    let travel = state(&mut phone)[1].as_array_mut().unwrap().remove(0);
+    let tickets = travel.as_dictionary().unwrap()["iconLists"]
+        .as_array()
+        .unwrap()[0]
+        .as_array()
+        .unwrap()[0]
+        .clone();
+    state(&mut phone)[0].as_array_mut().unwrap().push(tickets);
+    assert_eq!(draft.materialize(), phone);
+    assert!(draft.undo());
+    assert_eq!(draft.layout()[&Page(0)][0], folder);
 }
 
 #[test]

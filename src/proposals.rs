@@ -17,9 +17,13 @@ fn movable(draft: &Draft, id: PlacementId) -> bool {
 
 fn label(draft: &Draft, id: PlacementId) -> &str {
     draft
-        .snapshot()
-        .record(id)
-        .and_then(|item| item.as_dictionary()?.get("displayName")?.as_string())
+        .folder_name(id)
+        .or_else(|| {
+            draft
+                .snapshot()
+                .record(id)
+                .and_then(|item| item.as_dictionary()?.get("displayName")?.as_string())
+        })
         .filter(|text| !text.is_empty())
         .unwrap_or("Unknown")
 }
@@ -115,6 +119,16 @@ pub fn prepare(draft: &Draft, share: &str, args: Value) -> Result<Pending, Strin
         } else {
             ids.insert(to.index, id);
         }
+    }
+    // Moves cannot create folders (their ids are unknown here) or dissolve them, but they
+    // could take the last app out of one.
+    let emptied = next.keys().any(|&list| {
+        matches!(list, List::Folder(folder, 0) if next
+            .range(list..=List::Folder(folder, usize::MAX))
+            .all(|(_, ids)| ids.is_empty()))
+    });
+    if emptied {
+        return Err("Folders can only be created or removed in the editor.".into());
     }
     let changes = draft
         .preview_layout(&next)

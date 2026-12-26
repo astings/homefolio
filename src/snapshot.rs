@@ -7,6 +7,7 @@ pub const SIDE_COLUMNS: usize = 2;
 
 /// Original decoded data and placement identities. Installed apps that are on no page start in
 /// the App Library list. They never appear in the phone layout unless moved to a page.
+#[derive(Clone)]
 pub struct Snapshot {
     source: Value,
     pub(super) original: Layout,
@@ -14,8 +15,11 @@ pub struct Snapshot {
     limits: Limits,
     // Records made up for App Library entries, which have none in the icon state.
     library: Vec<Value>,
+    /// Folders created by the draft, numbered after `items`. Never reused or forgotten.
+    pub(super) created: usize,
 }
 
+#[derive(Clone)]
 struct Placement {
     original: Position,
     kind: Kind,
@@ -93,6 +97,7 @@ impl Snapshot {
             items,
             limits,
             library,
+            created: 0,
         };
         // Pages are stored padded, so every free cell has a gap entry.
         snapshot.original = snapshot.settle(&snapshot.original)?;
@@ -107,21 +112,38 @@ impl Snapshot {
         &self.original
     }
 
+    // A created folder is a folder without a record.
+    fn kind(&self, id: PlacementId) -> Option<Kind> {
+        match self.items.get(id.0) {
+            Some(item) => Some(item.kind),
+            None => (id.0 < self.items.len() + self.created).then_some(Kind::Folder),
+        }
+    }
+
+    /// Placements read from the source. Created folders are numbered from here.
+    pub(super) fn originals(&self) -> usize {
+        self.items.len()
+    }
+
     pub fn movable(&self, id: PlacementId) -> bool {
-        self.items
-            .get(id.0)
-            .is_some_and(|item| matches!(item.kind, Kind::App | Kind::Folder | Kind::Widget(..)))
+        matches!(
+            self.kind(id),
+            Some(Kind::App | Kind::Folder | Kind::Widget(..))
+        )
     }
 
     pub fn widget(&self, id: PlacementId) -> bool {
-        self.items
-            .get(id.0)
-            .is_some_and(|item| matches!(item.kind, Kind::Widget(..)))
+        matches!(self.kind(id), Some(Kind::Widget(..)))
+    }
+
+    /// An original or created folder, whether or not it is in a layout now.
+    pub(super) fn folder(&self, id: PlacementId) -> bool {
+        matches!(self.kind(id), Some(Kind::Folder))
     }
 
     /// Width and height in cells. (1, 1) for anything that is not a widget, and for a gap.
     pub fn size(&self, id: PlacementId) -> (usize, usize) {
-        match self.items.get(id.0).map(|item| item.kind) {
+        match self.kind(id) {
             Some(Kind::Widget(width, height)) => (width, height),
             _ => (1, 1),
         }
@@ -138,7 +160,17 @@ impl Snapshot {
         }
     }
 
+    /// The original record's non-empty `displayName`.
+    pub(super) fn name(&self, id: PlacementId) -> Option<&str> {
+        self.record(id)?
+            .as_dictionary()?
+            .get("displayName")?
+            .as_string()
+            .filter(|name| !name.is_empty())
+    }
+
     /// The complete original record, including any unknown keys and original folder contents.
+    /// `None` for a created folder.
     pub fn record(&self, id: PlacementId) -> Option<&Value> {
         let position = self.items.get(id.0)?.original;
         if position.list == List::Library {
@@ -170,15 +202,24 @@ impl Snapshot {
         {
             return Err(Error::InvalidList(page));
         }
-        for &list in self.original.keys() {
-            if !matches!(list, List::Page(_)) && !layout.contains_key(&list) {
+        for list in [List::Dock, List::Library, List::Shelf] {
+            if !layout.contains_key(&list) {
                 return Err(Error::InvalidList(list));
             }
         }
-        let mut seen = vec![false; self.items.len()];
+        let present: BTreeSet<_> = layout.values().flatten().collect();
+        let mut seen = vec![false; self.items.len() + self.created];
         for (&list, ids) in layout {
-            if !matches!(list, List::Page(_)) && !self.original.contains_key(&list) {
-                return Err(Error::InvalidList(list));
+            // Folder pages belong to a known folder and are numbered from 0 without holes. A
+            // folder that is gone (dissolved or emptied) holds nothing.
+            if let List::Folder(folder, page) = list {
+                let follows = page == 0 || layout.contains_key(&List::Folder(folder, page - 1));
+                if !self.folder(folder) || !follows {
+                    return Err(Error::InvalidList(list));
+                }
+                if !present.contains(&folder) && !ids.is_empty() {
+                    return Err(Error::Missing(folder));
+                }
             }
             for (index, &id) in ids.iter().enumerate() {
                 let position = Position { list, index };
@@ -188,15 +229,15 @@ impl Snapshot {
                     }
                     continue;
                 }
-                let item = self.items.get(id.0).ok_or(Error::Unknown(id))?;
+                let kind = self.kind(id).ok_or(Error::Unknown(id))?;
                 if seen[id.0] {
                     return Err(Error::Duplicate(id));
                 }
                 seen[id.0] = true;
-                if list == List::Library && !matches!(item.kind, Kind::App) {
+                if list == List::Library && !matches!(kind, Kind::App) {
                     return Err(Error::InvalidPosition(position));
                 }
-                if matches!(item.kind, Kind::Folder) {
+                if matches!(kind, Kind::Folder) {
                     if matches!(list, List::Folder(..)) {
                         return Err(Error::NestedFolder(id));
                     }
@@ -206,16 +247,16 @@ impl Snapshot {
                     }) {
                         return Err(Error::EmptyFolder(id));
                     }
-                } else if matches!(item.kind, Kind::Widget(..)) {
+                } else if matches!(kind, Kind::Widget(..)) {
                     // A widget moves as one intact record. Its settings are never rewritten.
                     if !matches!(list, List::Page(_) | List::Shelf) {
                         return Err(Error::UnsupportedWidget(position));
                     }
-                } else if matches!(item.kind, Kind::Fixed) {
+                } else if matches!(kind, Kind::Fixed) {
                     // An unrecognized record keeps its slot: on a page its cell and its index
                     // among the page's items, checked below, elsewhere its index. Its page may
                     // move as a whole.
-                    let from = item.original;
+                    let from = self.items[id.0].original;
                     let kept = match (from.list, list) {
                         (List::Page(_), List::Page(_)) => true,
                         _ => from.list == list && from.index == index,
@@ -231,17 +272,18 @@ impl Snapshot {
             }
             if matches!(list, List::Page(_)) {
                 for &id in ids {
-                    if matches!(
-                        self.items.get(id.0).map(|item| item.kind),
-                        Some(Kind::Fixed)
-                    ) && self.home(id) != spot(&cells, ids, id)
+                    if matches!(self.kind(id), Some(Kind::Fixed))
+                        && self.home(id) != spot(&cells, ids, id)
                     {
                         return Err(Error::Fixed(id));
                     }
                 }
             }
         }
-        if let Some(index) = seen.iter().position(|&present| !present) {
+        // Every original placement but a folder is present. Folders may go once empty.
+        if let Some(index) = (0..self.items.len())
+            .find(|&index| !seen[index] && !matches!(self.items[index].kind, Kind::Folder))
+        {
             return Err(Error::Missing(PlacementId(index)));
         }
         Ok(())
@@ -251,6 +293,10 @@ impl Snapshot {
     pub(super) fn settle(&self, layout: &Layout) -> Result<Layout, Error> {
         self.validate(layout)?;
         let mut next = layout.clone();
+        let present: BTreeSet<_> = layout.values().flatten().collect();
+        next.retain(
+            |list, _| !matches!(list, List::Folder(folder, _) if !present.contains(folder)),
+        );
         for (&list, ids) in next.iter_mut() {
             if matches!(list, List::Page(_)) {
                 let (columns, rows) = self.grid(list);
@@ -273,7 +319,12 @@ impl Snapshot {
         spot(&self.cells(list, ids), ids, id)
     }
 
-    pub(super) fn materialize(&self, layout: &Layout) -> Value {
+    /// `names` override folder names. A created folder without one is named "Folder".
+    pub(super) fn materialize(
+        &self,
+        layout: &Layout,
+        names: &BTreeMap<PlacementId, String>,
+    ) -> Value {
         let mut result = self.source.clone();
         let lists = result.as_dictionary_mut().unwrap()["iconState"]
             .as_array_mut()
@@ -286,22 +337,37 @@ impl Snapshot {
                     .copied()
                     .filter(|l| matches!(l, List::Page(_))),
             )
-            .map(|list| self.render_list(layout, list))
+            .map(|list| self.render_list(layout, names, list))
             .collect();
         result
     }
 
-    fn render_list(&self, layout: &Layout, list: List) -> Value {
+    fn render_list(
+        &self,
+        layout: &Layout,
+        names: &BTreeMap<PlacementId, String>,
+        list: List,
+    ) -> Value {
         let mut values = Vec::new();
         for &id in layout[&list].iter().filter(|id| !id.is_gap()) {
-            let mut item = self.record(id).unwrap().clone();
-            if matches!(self.items[id.0].kind, Kind::Folder) {
-                let pages = item.as_dictionary_mut().unwrap()["iconLists"]
-                    .as_array_mut()
-                    .unwrap();
-                for (page, children) in pages.iter_mut().enumerate() {
-                    *children = self.render_list(layout, List::Folder(id, page));
+            let mut item = self.record(id).cloned().unwrap_or_else(|| {
+                Dictionary::from_iter([
+                    ("displayName", Value::from("Folder")),
+                    ("listType", "folder".into()),
+                ])
+                .into()
+            });
+            if self.folder(id) {
+                let record = item.as_dictionary_mut().unwrap();
+                if let Some(name) = names.get(&id) {
+                    record.insert("displayName".into(), name.as_str().into());
                 }
+                let pages = (0..)
+                    .map(|page| List::Folder(id, page))
+                    .take_while(|page| layout.contains_key(page))
+                    .map(|page| self.render_list(layout, names, page))
+                    .collect();
+                record.insert("iconLists".into(), Value::Array(pages));
             }
             values.push(item);
         }
@@ -426,6 +492,7 @@ fn classify(record: &Dictionary, pos: Position) -> Result<Kind, Error> {
     }
 }
 
+#[derive(Clone)]
 struct Limits {
     dock: usize,
     folder: (usize, usize),

@@ -3,7 +3,7 @@
 
 use plist::Value;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod grid;
 pub mod proposals;
@@ -97,12 +97,54 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// A folder change relative to the original snapshot, for review.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FolderEdit {
+    Created {
+        id: PlacementId,
+        name: String,
+    },
+    Renamed {
+        id: PlacementId,
+        from: String,
+        to: String,
+    },
+    Removed {
+        id: PlacementId,
+        name: String,
+    },
+}
+
+/// What a layout needs besides its lists to be restored into another draft of the same
+/// snapshot: created folders by their id in the layout, and renamed original folders.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Folders {
+    pub created: BTreeMap<PlacementId, String>,
+    pub renamed: BTreeMap<PlacementId, String>,
+}
+
+const FOLDER: &str = "Folder";
+
+// Trimmed, non-empty and at most 60 characters.
+fn folder_name(name: &str) -> Result<String, Error> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err(Error::InvalidField("name"));
+    }
+    Ok(name.to_owned())
+}
+
+// Folder names that differ from the record: every created folder's, renamed originals'.
+type Names = BTreeMap<PlacementId, String>;
+
+#[derive(Clone)]
 pub struct Draft {
     snapshot: Snapshot,
     layout: Layout,
+    names: Names,
     revision: u64,
-    undo: Vec<Layout>,
-    redo: Vec<Layout>,
+    undo: Vec<(Layout, Names)>,
+    redo: Vec<(Layout, Names)>,
 }
 
 impl Draft {
@@ -110,6 +152,7 @@ impl Draft {
         Self {
             layout: snapshot.original.clone(),
             snapshot,
+            names: Names::new(),
             revision: 0,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -328,12 +371,8 @@ impl Draft {
     /// Move one page item by whole cells under the same rules. Past the left or right
     /// edge it goes to the neighbouring page, same row, far column.
     pub fn nudge(&mut self, id: PlacementId, rows: isize, columns: isize) -> Result<(), Error> {
-        let (list, index) = self
-            .layout
-            .iter()
-            .find_map(|(&list, ids)| Some((list, ids.iter().position(|&other| other == id)?)))
-            .ok_or(Error::Unknown(id))?;
-        let here = Position { list, index };
+        let here = self.position(id).ok_or(Error::Unknown(id))?;
+        let Position { list, index } = here;
         let List::Page(page) = list else {
             return Err(Error::InvalidPosition(here));
         };
@@ -481,15 +520,279 @@ impl Draft {
         ))
     }
 
-    /// Commit the complete arrangement as one undoable edit.
+    /// Commit the complete arrangement as one undoable edit. It may hold folders this draft
+    /// created, even ones undone since, but no other unknown placement.
     pub fn replace_layout(&mut self, next: Layout) -> Result<(), Error> {
+        self.commit(next, self.names.clone())
+    }
+
+    // The one place that records history. Names undo with the layout.
+    fn commit(&mut self, next: Layout, names: Names) -> Result<(), Error> {
         let next = self.snapshot.settle(&next)?;
-        if next != self.layout {
-            self.undo.push(std::mem::replace(&mut self.layout, next));
+        if next != self.layout || names != self.names {
+            let layout = std::mem::replace(&mut self.layout, next);
+            self.undo
+                .push((layout, std::mem::replace(&mut self.names, names)));
             self.redo.clear();
             self.revision += 1;
         }
         Ok(())
+    }
+
+    fn position(&self, id: PlacementId) -> Option<Position> {
+        positions(&self.layout).find_map(|(other, position)| (other == id).then_some(position))
+    }
+
+    /// Put `ids` (apps from anywhere) in a new folder at the place of the first, as one edit.
+    /// The others leave gaps on pages and close up ordered lists. The apps fill the folder's
+    /// pages in this order. A blank name becomes "Folder".
+    pub fn create_folder(&mut self, ids: &[PlacementId], name: &str) -> Result<PlacementId, Error> {
+        Ok(self.create_folders(&[(ids.to_vec(), name.to_owned())])?[0])
+    }
+
+    /// Several `create_folder`s, in order, as one edit.
+    pub fn create_folders(
+        &mut self,
+        groups: &[(Vec<PlacementId>, String)],
+    ) -> Result<Vec<PlacementId>, Error> {
+        let first = self.snapshot.originals() + self.snapshot.created;
+        let made: Vec<_> = (first..first + groups.len()).map(PlacementId).collect();
+        let (columns, rows) = self.snapshot.grid(List::Folder(PlacementId::GAP, 0));
+        let mut names = self.names.clone();
+        let mut seen = BTreeSet::new();
+        let mut work = Work::new(self);
+        for ((ids, name), &folder) in groups.iter().zip(&made) {
+            let name = if name.trim().is_empty() { FOLDER } else { name };
+            names.insert(folder, folder_name(name)?);
+            if ids.is_empty() {
+                return Err(Error::Unknown(PlacementId::GAP));
+            }
+            for &id in ids {
+                let position = self.position(id).ok_or(Error::Unknown(id))?;
+                if !seen.insert(id) {
+                    return Err(Error::Duplicate(id));
+                }
+                if self.snapshot.folder(id) {
+                    return Err(Error::NestedFolder(id));
+                }
+                if self.snapshot.widget(id) {
+                    return Err(Error::UnsupportedWidget(position));
+                }
+                if !self.snapshot.movable(id) {
+                    return Err(Error::Fixed(id));
+                }
+            }
+            let place = work.place(ids[0]).ok_or(Error::Unknown(ids[0]))?;
+            if let Place::Index(list @ (List::Folder(..) | List::Library), index) = place {
+                return Err(Error::InvalidPosition(Position { list, index }));
+            }
+            work.set(place, folder);
+            ids[1..].iter().for_each(|&id| work.take(id));
+            for (page, apps) in ids.chunks(columns * rows).enumerate() {
+                work.lists.insert(List::Folder(folder, page), apps.to_vec());
+            }
+        }
+        let next = work.finish();
+        self.snapshot.created += made.len();
+        let result = self.commit(next, names);
+        if result.is_err() {
+            self.snapshot.created -= made.len();
+        }
+        result.map(|()| made)
+    }
+
+    /// Rename an original or created folder that is in the layout, as one edit.
+    pub fn rename_folder(&mut self, id: PlacementId, name: &str) -> Result<(), Error> {
+        if self.folder_pages(id) == 0 {
+            return Err(Error::Unknown(id));
+        }
+        let mut names = self.names.clone();
+        self.set_name(&mut names, id, folder_name(name)?);
+        self.commit(self.layout.clone(), names)
+    }
+
+    // An original folder's own name is no override.
+    fn set_name(&self, names: &mut Names, id: PlacementId, name: String) {
+        if self.snapshot.name(id) == Some(name.as_str()) {
+            names.remove(&id);
+        } else {
+            names.insert(id, name);
+        }
+    }
+
+    /// The current name of a folder in the layout.
+    pub fn folder_name(&self, id: PlacementId) -> Option<&str> {
+        if self.folder_pages(id) == 0 {
+            return None;
+        }
+        self.names
+            .get(&id)
+            .map(String::as_str)
+            .or_else(|| self.snapshot.name(id))
+            .or(Some(FOLDER))
+    }
+
+    /// An original or created folder, whether or not it is in the layout now.
+    pub fn is_folder(&self, id: PlacementId) -> bool {
+        self.snapshot.folder(id)
+    }
+
+    /// The folder's page count, 0 when it is not in the layout.
+    pub fn folder_pages(&self, id: PlacementId) -> usize {
+        self.layout
+            .range(List::Folder(id, 0)..=List::Folder(id, usize::MAX))
+            .count()
+    }
+
+    /// Take the apps out of a folder, as one edit. On a page the first takes the folder's cell
+    /// and the rest the next empty cells in reading order, then any earlier ones. In the dock
+    /// they take its index while there is room. What does not fit goes to the end of the shelf.
+    pub fn dissolve_folder(&mut self, id: PlacementId) -> Result<(), Error> {
+        let pages = self.folder_pages(id);
+        if pages == 0 {
+            return Err(Error::Unknown(id));
+        }
+        let apps: Vec<_> = (0..pages)
+            .flat_map(|page| self.layout[&List::Folder(id, page)].iter().copied())
+            .collect();
+        if let Some(&fixed) = apps.iter().find(|&&app| !self.snapshot.movable(app)) {
+            return Err(Error::Fixed(fixed));
+        }
+        let mut work = Work::new(self);
+        work.lists
+            .retain(|list, _| !matches!(list, List::Folder(folder, _) if *folder == id));
+        let place = work.place(id).ok_or(Error::Unknown(id))?;
+        let (first, rest) = apps.split_first().expect("a folder holds an app");
+        work.set(place, *first);
+        let over: Vec<_> = match place {
+            Place::Cell(list, cell) => {
+                let (columns, rows) = self.snapshot.grid(list);
+                let start = cell.row * columns + cell.column;
+                let placed = work.pages.get_mut(&list).expect("page");
+                let mut over = Vec::new();
+                for &app in rest {
+                    match grid::first_fit(columns, rows, placed, start, (1, 1))
+                        .or_else(|| grid::first_fit(columns, rows, placed, 0, (1, 1)))
+                    {
+                        Some(cell) => placed.push((app, cell)),
+                        None => over.push(app),
+                    }
+                }
+                over
+            }
+            Place::Index(list, index) => {
+                let ids = work.lists.get_mut(&list).expect("list");
+                let room = match list {
+                    List::Dock => self.snapshot.grid(list).0.saturating_sub(ids.len()),
+                    _ => rest.len(),
+                };
+                let (fit, over) = rest.split_at(room.min(rest.len()));
+                ids.splice(index + 1..index + 1, fit.iter().copied());
+                over.to_vec()
+            }
+        };
+        work.lists
+            .get_mut(&List::Shelf)
+            .expect("shelf")
+            .extend(over);
+        self.replace_layout(work.finish())
+    }
+
+    /// Folder changes from the original, by id: originals renamed or removed, then created.
+    pub fn folder_edits(&self) -> Vec<FolderEdit> {
+        let originals = self.snapshot.originals();
+        (0..originals + self.snapshot.created)
+            .map(PlacementId)
+            .filter(|&id| self.snapshot.folder(id))
+            .filter_map(|id| {
+                let original = self.snapshot.name(id).unwrap_or(FOLDER).to_owned();
+                match (id.0 < originals, self.folder_name(id)) {
+                    (true, None) => Some(FolderEdit::Removed { id, name: original }),
+                    (true, Some(name)) => {
+                        self.names.contains_key(&id).then(|| FolderEdit::Renamed {
+                            id,
+                            from: original,
+                            to: name.to_owned(),
+                        })
+                    }
+                    (false, Some(name)) => Some(FolderEdit::Created {
+                        id,
+                        name: name.to_owned(),
+                    }),
+                    (false, None) => None,
+                }
+            })
+            .collect()
+    }
+
+    /// The created folders in the layout and every renamed original, to save with the layout.
+    pub fn folders(&self) -> Folders {
+        let originals = self.snapshot.originals();
+        let (renamed, created) = self
+            .names
+            .iter()
+            .map(|(&id, name)| (id, name.clone()))
+            .partition(|(id, _)| id.0 < originals);
+        let mut folders = Folders { created, renamed };
+        folders.created.retain(|&id, _| self.folder_pages(id) > 0);
+        folders
+    }
+
+    /// Replace the layout and folder names with a saved `layout` and its `folders`, as one
+    /// edit. Created folders get new ids in this draft, so a saved layout from another draft
+    /// of the same snapshot fits.
+    pub fn restore_folders(&mut self, layout: Layout, folders: &Folders) -> Result<(), Error> {
+        let originals = self.snapshot.originals();
+        let first = originals + self.snapshot.created;
+        if let Some(&id) = folders.created.keys().find(|id| id.0 < originals) {
+            return Err(Error::Unknown(id));
+        }
+        let fresh: BTreeMap<_, _> = folders
+            .created
+            .keys()
+            .copied()
+            .zip((first..).map(PlacementId))
+            .collect();
+        let map = |id: PlacementId| match id.is_gap() || id.0 < originals {
+            true => Ok(id),
+            false => fresh.get(&id).copied().ok_or(Error::Unknown(id)),
+        };
+        let mut next = Layout::new();
+        for (list, ids) in layout {
+            let list = match list {
+                List::Folder(folder, page) => List::Folder(map(folder)?, page),
+                other => other,
+            };
+            next.insert(list, ids.into_iter().map(map).collect::<Result<_, _>>()?);
+        }
+        let mut names = Names::new();
+        for (&id, name) in &folders.renamed {
+            if id.0 >= originals || !self.snapshot.folder(id) {
+                return Err(Error::Unknown(id));
+            }
+            self.set_name(&mut names, id, folder_name(name)?);
+        }
+        for (id, name) in &folders.created {
+            names.insert(fresh[id], folder_name(name)?);
+        }
+        self.snapshot.created += fresh.len();
+        let result = self.commit(next, names);
+        if result.is_err() {
+            self.snapshot.created -= fresh.len();
+        }
+        result
+    }
+
+    /// The changes `restore_folders` would make, without changing this draft.
+    pub fn preview_folders(
+        &self,
+        layout: &Layout,
+        folders: &Folders,
+    ) -> Result<Vec<Change>, Error> {
+        // ponytail: clones the whole draft per call; cache the result if a view previews often.
+        let mut scratch = self.clone();
+        scratch.restore_folders(layout.clone(), folders)?;
+        Ok(changes(&self.snapshot, &self.layout, &scratch.layout))
     }
 
     /// Something to undo or redo. Replacing the draft would lose it.
@@ -498,20 +801,27 @@ impl Draft {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(previous) = self.undo.pop() else {
+        let Some((layout, names)) = self.undo.pop() else {
             return false;
         };
-        self.redo
-            .push(std::mem::replace(&mut self.layout, previous));
+        let current = (
+            std::mem::replace(&mut self.layout, layout),
+            std::mem::replace(&mut self.names, names),
+        );
+        self.redo.push(current);
         self.revision += 1;
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else {
+        let Some((layout, names)) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.layout, next));
+        let current = (
+            std::mem::replace(&mut self.layout, layout),
+            std::mem::replace(&mut self.names, names),
+        );
+        self.undo.push(current);
         self.revision += 1;
         true
     }
@@ -594,19 +904,21 @@ impl Draft {
     /// Discard this draft's history while keeping the same placement identities.
     pub fn reset(&mut self) {
         self.layout.clone_from(&self.snapshot.original);
+        self.names.clear();
         self.undo.clear();
         self.redo.clear();
         self.revision += 1;
     }
 
     /// Net moves from the original, including shifts caused by other insertions or removals.
+    /// Created folders are not listed. Apps moved into one are. See `folder_edits`.
     pub fn preview(&self) -> Vec<Change> {
         changes(&self.snapshot, &self.snapshot.original, &self.layout)
     }
 
     /// Reassemble the decoded offline fixture. This does not establish write compatibility.
     pub fn materialize(&self) -> Value {
-        self.snapshot.materialize(&self.layout)
+        self.snapshot.materialize(&self.layout, &self.names)
     }
 }
 
@@ -630,6 +942,7 @@ enum Place {
 /// A layout being edited: pages as placed footprints, other lists as they are.
 struct Work<'a> {
     snapshot: &'a Snapshot,
+    before: &'a Layout,
     lists: Layout,
     pages: BTreeMap<List, Vec<(PlacementId, Cell)>>,
 }
@@ -649,6 +962,7 @@ impl<'a> Work<'a> {
         lists.retain(|list, _| !matches!(list, List::Page(_)));
         Self {
             snapshot: &draft.snapshot,
+            before: &draft.layout,
             lists,
             pages,
         }
@@ -760,7 +1074,52 @@ impl<'a> Work<'a> {
         Ok(())
     }
 
-    fn finish(self) -> Layout {
+    /// Folders this edit changed carry overflow on to following pages, adding one if needed,
+    /// and drop emptied pages after the first. A folder left with nothing goes.
+    fn finish(mut self) -> Layout {
+        let (columns, rows) = self.snapshot.grid(List::Folder(PlacementId::GAP, 0));
+        let folders: BTreeSet<_> = self
+            .lists
+            .keys()
+            .filter_map(|list| match list {
+                List::Folder(folder, _) => Some(*folder),
+                _ => None,
+            })
+            .collect();
+        for folder in folders {
+            let lists = |layout: &Layout| -> Vec<Vec<PlacementId>> {
+                (0..)
+                    .map_while(|page| layout.get(&List::Folder(folder, page)).cloned())
+                    .collect()
+            };
+            let mut pages = lists(&self.lists);
+            if pages == lists(self.before) {
+                continue;
+            }
+            self.lists
+                .retain(|list, _| !matches!(list, List::Folder(other, _) if *other == folder));
+            let mut page = 0;
+            while page < pages.len() {
+                if pages[page].len() > columns * rows {
+                    let over = pages[page].split_off(columns * rows);
+                    if page + 1 == pages.len() {
+                        pages.push(Vec::new());
+                    }
+                    pages[page + 1].splice(0..0, over);
+                }
+                page += 1;
+            }
+            if pages.iter().all(Vec::is_empty) {
+                self.take(folder);
+                continue;
+            }
+            let first = pages.remove(0);
+            pages.retain(|ids| !ids.is_empty());
+            pages.insert(0, first);
+            for (page, ids) in pages.into_iter().enumerate() {
+                self.lists.insert(List::Folder(folder, page), ids);
+            }
+        }
         let mut layout = self.lists;
         for (list, placed) in self.pages {
             let (columns, rows) = self.snapshot.grid(list);
@@ -784,7 +1143,8 @@ fn changes(snapshot: &Snapshot, before: &Layout, after: &Layout) -> Vec<Change> 
     let original: BTreeMap<_, _> = positions(before).collect();
     positions(after)
         .filter_map(|(id, to)| {
-            let from = original[&id];
+            // A folder created in between has no earlier position.
+            let from = *original.get(&id)?;
             let same = match (from.list, to.list) {
                 (List::Page(_), List::Page(_)) => from.list == to.list && start[&id] == end[&id],
                 // Order inside the App Library and the shelf is not part of the phone layout.
