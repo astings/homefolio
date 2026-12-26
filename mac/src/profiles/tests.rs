@@ -1,5 +1,5 @@
 use super::*;
-use homefolio::Snapshot;
+use homefolio::{Folders, Snapshot};
 use plist::{Dictionary, Value};
 use std::os::unix::fs::PermissionsExt;
 
@@ -9,7 +9,7 @@ fn profiles_survive_relaunch_and_switch_as_single_undoable_edits() {
     let dir = &dir.path().join("demo");
     let mut draft = sample::load();
     let weekend = draft.layout().clone();
-    files::save(dir, &draft, &weekend, "Weekend", None).unwrap();
+    files::save(dir, &draft, &weekend, &Folders::default(), "Weekend", None).unwrap();
     let folder = List::Folder(weekend[&List::Page(0)][0], 0);
     draft
         .move_item(
@@ -21,9 +21,9 @@ fn profiles_survive_relaunch_and_switch_as_single_undoable_edits() {
         )
         .unwrap();
     let work = draft.layout().clone();
-    files::save(dir, &draft, &work, "Work", None).unwrap();
-    assert!(files::save(dir, &draft, &work, "Weekend", None).is_err());
-    assert!(files::save(dir, &draft, &work, "../escape", None).is_err());
+    files::save(dir, &draft, &work, &Folders::default(), "Work", None).unwrap();
+    assert!(files::save(dir, &draft, &work, &Folders::default(), "Weekend", None).is_err());
+    assert!(files::save(dir, &draft, &work, &Folders::default(), "../escape", None).is_err());
     let file = dir.join("profiles/Work.plist");
     assert_eq!(
         fs::metadata(file).unwrap().permissions().mode() & 0o777,
@@ -36,7 +36,7 @@ fn profiles_survive_relaunch_and_switch_as_single_undoable_edits() {
     assert_eq!(entries[1].name, "Work");
     for (i, expected) in [(1, &work), (0, &weekend), (1, &work)] {
         fresh
-            .replace_layout(entries[i].layout.clone().unwrap())
+            .replace_layout(entries[i].layout.clone().unwrap().0)
             .unwrap();
         assert_eq!(fresh.layout(), expected);
     }
@@ -49,7 +49,15 @@ fn incompatible_phones_snapshots_and_damaged_files_are_isolated() {
     let root = tempfile::tempdir().unwrap();
     let dir = &root.path().join("demo");
     let draft = sample::load();
-    files::save(dir, &draft, draft.layout(), "Work", None).unwrap();
+    files::save(
+        dir,
+        &draft,
+        draft.layout(),
+        &Folders::default(),
+        "Work",
+        None,
+    )
+    .unwrap();
     let path = dir.join("profiles/Work.plist");
     let other = root.path().join("other");
     fs::create_dir_all(other.join("profiles")).unwrap();
@@ -106,7 +114,7 @@ fn incompatible_phones_snapshots_and_damaged_files_are_isolated() {
     let entries = files::load(dir, &draft).unwrap();
     assert_eq!(entries.len(), 4);
     assert!(entries[..3].iter().all(|entry| entry.layout.is_err()));
-    assert_eq!(entries[3].layout.as_ref().unwrap(), draft.layout());
+    assert_eq!(&entries[3].layout.as_ref().unwrap().0, draft.layout());
 }
 
 #[cfg(debug_assertions)]
@@ -198,12 +206,31 @@ fn gaps_round_trip_and_version_1_files_open_packed() {
             },
         )
         .unwrap();
-    files::save(dir, &draft, draft.layout(), "Gaps", None).unwrap();
+    files::save(
+        dir,
+        &draft,
+        draft.layout(),
+        &Folders::default(),
+        "Gaps",
+        None,
+    )
+    .unwrap();
     let mut fresh = sample::load();
-    let saved = files::load(dir, &fresh).unwrap().remove(0).layout.unwrap();
+    let (saved, _) = files::load(dir, &fresh).unwrap().remove(0).layout.unwrap();
     assert_eq!(&saved, draft.layout());
     fresh.replace_layout(saved).unwrap();
     assert_eq!(fresh.layout(), draft.layout());
+
+    // Version 2: the same lists, without folder entries.
+    let path = dir.join("profiles/Gaps.plist");
+    let mut v2 = Value::from_file(&path).unwrap();
+    let data = v2.as_dictionary_mut().unwrap();
+    data.insert("version".into(), 2u64.into());
+    data.remove("created");
+    data.remove("renamed");
+    v2.to_file_binary(&path).unwrap();
+    let entries = files::load(dir, &fresh).unwrap();
+    assert_eq!(&entries[0].layout.as_ref().unwrap().0, draft.layout());
 
     // Written the way version 1 did: placements numbered in original order, no gaps.
     let original = fresh.snapshot().original();
@@ -238,7 +265,7 @@ fn gaps_round_trip_and_version_1_files_open_packed() {
     let entries = files::load(dir, &legacy).unwrap();
     assert_eq!(entries[1].name, "Old");
     legacy
-        .replace_layout(entries[1].layout.clone().unwrap())
+        .replace_layout(entries[1].layout.clone().unwrap().0)
         .unwrap();
     assert_eq!(legacy.layout(), &old);
     assert_eq!(legacy.preview().len(), 2);
@@ -256,9 +283,17 @@ fn a_saved_added_page_reopens_and_items_from_a_deleted_page_show_on_the_shelf() 
         .count();
     draft.add_page(count).unwrap();
     draft.delete_page(0).unwrap();
-    files::save(dir, &draft, draft.layout(), "Pages", None).unwrap();
+    files::save(
+        dir,
+        &draft,
+        draft.layout(),
+        &Folders::default(),
+        "Pages",
+        None,
+    )
+    .unwrap();
     let mut fresh = sample::load();
-    let saved = files::load(dir, &fresh).unwrap().remove(0).layout.unwrap();
+    let (saved, _) = files::load(dir, &fresh).unwrap().remove(0).layout.unwrap();
     assert_eq!(&saved, draft.layout());
     fresh.replace_layout(saved).unwrap();
     assert_eq!(fresh.page_count(), count);
@@ -273,4 +308,58 @@ fn a_saved_added_page_reopens_and_items_from_a_deleted_page_show_on_the_shelf() 
         .filter(|change| change.to.list == List::Shelf)
         .count();
     assert_eq!(shelved, items);
+}
+
+#[test]
+fn created_renamed_and_dissolved_folders_survive_a_profile_round_trip() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = &root.path().join("demo");
+    let mut draft = sample::load();
+    let page = &draft.layout()[&List::Page(0)];
+    let (camera, music) = (page[3], page[4]);
+    let made = draft.create_folder(&[camera, music], "Daily").unwrap();
+    let find = |draft: &Draft, name| {
+        let at = matches(draft, name)[0];
+        draft.layout()[&at.list][at.index]
+    };
+    let (travel, design) = (find(&draft, "Travel"), find(&draft, "Design"));
+    draft.rename_folder(travel, "Trips").unwrap();
+    draft.dissolve_folder(design).unwrap();
+    files::save(
+        dir,
+        &draft,
+        draft.layout(),
+        &draft.folders(),
+        "Folders",
+        None,
+    )
+    .unwrap();
+
+    // A fresh draft with a created folder of its own, so ids differ.
+    let mut fresh = sample::load();
+    let other = fresh.layout()[&List::Page(0)][5];
+    fresh.create_folder(&[other], "").unwrap();
+    let entries = files::load(dir, &fresh).unwrap();
+    let (layout, folders) = entries[0].layout.clone().unwrap();
+    assert_eq!(folders.created.values().collect::<Vec<_>>(), ["Daily"]);
+    assert_eq!(folders.renamed.values().collect::<Vec<_>>(), ["Trips"]);
+    fresh.restore_folders(layout, &folders).unwrap();
+    let daily = find(&fresh, "Daily");
+    assert_ne!(daily, made);
+    assert_eq!(fresh.layout()[&List::Folder(daily, 0)], [camera, music]);
+    assert_eq!(fresh.folder_name(travel), Some("Trips"));
+    assert_eq!(fresh.folder_pages(design), 0);
+    assert_eq!(fresh.folder_edits().len(), 3);
+    // One undo returns to the draft before opening.
+    assert!(fresh.undo());
+    assert_eq!(fresh.folder_name(travel), Some("Travel"));
+    // Renaming the file keeps it, since it reopens as what was saved.
+    let (layout, folders) = entries[0].layout.clone().unwrap();
+    files::save(dir, &fresh, &layout, &folders, "Renamed", Some("Folders")).unwrap();
+    let names: Vec<_> = files::load(dir, &fresh)
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(names, ["Renamed"]);
 }

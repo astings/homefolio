@@ -69,12 +69,21 @@ fn placements(draft: &Draft) -> Vec<PlacementId> {
         .collect()
 }
 
-// Version 2 stores each list with its key. A gap is -1.
-fn encode(dir: &Path, draft: &Draft, layout: &Layout) -> Value {
+// Version 2 stores each list with its key. A gap is -1. Version 3 adds created folders, by
+// their id in the layout, and renamed folders, by slot. A created folder in a list is -2 for
+// the first, -3 for the next and so on.
+fn encode(dir: &Path, draft: &Draft, layout: &Layout, folders: &Folders) -> Value {
     let slots: BTreeMap<_, _> = placements(draft)
         .into_iter()
         .enumerate()
         .map(|(slot, id)| (id, slot as i64))
+        .chain(
+            folders
+                .created
+                .keys()
+                .enumerate()
+                .map(|(k, &id)| (id, -2 - k as i64)),
+        )
         .collect();
     let rows = layout
         .iter()
@@ -90,19 +99,34 @@ fn encode(dir: &Path, draft: &Draft, layout: &Layout) -> Value {
             .into()
         })
         .collect();
+    let named = |id: Value, name: &String| -> Value {
+        Dictionary::from_iter([("id", id), ("name", name.as_str().into())]).into()
+    };
+    let created = folders
+        .created
+        .iter()
+        .map(|(id, name)| named(plist::to_value(id).expect("folder id"), name))
+        .collect();
+    let renamed = folders
+        .renamed
+        .iter()
+        .map(|(id, name)| named(slots[id].into(), name))
+        .collect();
     Dictionary::from_iter([
-        ("version", 2u64.into()),
+        ("version", 3u64.into()),
         ("phone", device(dir).into()),
         ("source", draft.snapshot().source().clone()),
         ("lists", Value::Array(rows)),
+        ("created", Value::Array(created)),
+        ("renamed", Value::Array(renamed)),
     ])
     .into()
 }
 
-fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<Layout, String> {
+fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<(Layout, Folders), String> {
     let data = value.as_dictionary().ok_or(DAMAGED)?;
     let version = data.get("version").and_then(Value::as_unsigned_integer);
-    if !matches!(version, Some(1 | 2)) {
+    if !matches!(version, Some(1..=3)) {
         return Err("Unsupported profile version".into());
     }
     if data.get("phone").and_then(Value::as_string) != Some(device(dir)) {
@@ -115,22 +139,59 @@ fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<Layout, String> {
     let rows = data.get("lists").and_then(Value::as_array).ok_or(DAMAGED)?;
     let original = draft.snapshot().original();
     let slots = placements(draft);
+    // Version 3's folder entries: an id or a slot, and a name.
+    let named = |key| -> Result<Vec<(Value, String)>, String> {
+        let Some(entries) = data.get(key) else {
+            return Ok(Vec::new());
+        };
+        let entries = entries.as_array().ok_or(DAMAGED)?;
+        let entry = |value: &Value| {
+            let entry = value.as_dictionary()?;
+            Some((
+                entry.get("id")?.clone(),
+                entry.get("name")?.as_string()?.to_owned(),
+            ))
+        };
+        entries
+            .iter()
+            .map(|e| entry(e).ok_or(DAMAGED.into()))
+            .collect()
+    };
+    let created = named("created")?
+        .into_iter()
+        .map(|(id, name)| Ok((plist::from_value(&id).map_err(|_| DAMAGED)?, name)))
+        .collect::<Result<Vec<(PlacementId, String)>, String>>()?;
+    let slot = |number: i64| -> Result<PlacementId, String> {
+        Ok(match number {
+            -1 if version >= Some(2) => PlacementId::GAP,
+            n if n <= -2 && version == Some(3) => {
+                usize::try_from(-2 - n)
+                    .ok()
+                    .and_then(|k| created.get(k))
+                    .ok_or(DAMAGED)?
+                    .0
+            }
+            n => *usize::try_from(n)
+                .ok()
+                .and_then(|n| slots.get(n))
+                .ok_or(DAMAGED)?,
+        })
+    };
     let ids = |row: &Value| -> Result<Vec<PlacementId>, String> {
         let mut ids = Vec::new();
         for index in row.as_array().ok_or(DAMAGED)? {
-            let id = match index.as_signed_integer().ok_or(DAMAGED)? {
-                -1 if version == Some(2) => PlacementId::GAP,
-                slot => *usize::try_from(slot)
-                    .ok()
-                    .and_then(|slot| slots.get(slot))
-                    .ok_or(DAMAGED)?,
-            };
-            ids.push(id);
+            ids.push(slot(index.as_signed_integer().ok_or(DAMAGED)?)?);
         }
         Ok(ids)
     };
+    let mut folders = Folders::default();
+    folders.created.extend(created.iter().cloned());
+    for (number, name) in named("renamed")? {
+        let id = slot(number.as_signed_integer().ok_or(DAMAGED)?)?;
+        folders.renamed.insert(id, name);
+    }
     let mut target = Layout::new();
-    if version == Some(2) {
+    if version >= Some(2) {
         for row in rows {
             let row = row.as_dictionary().ok_or(DAMAGED)?;
             let list = plist::from_value(row.get("list").ok_or(DAMAGED)?).map_err(|_| DAMAGED)?;
@@ -152,8 +213,10 @@ fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<Layout, String> {
             target.entry(list).or_insert_with(|| ids.clone());
         }
     }
-    draft.preview_layout(&target).map_err(|_| DAMAGED)?;
-    Ok(target)
+    draft
+        .preview_folders(&target, &folders)
+        .map_err(|_| DAMAGED)?;
+    Ok((target, folders))
 }
 
 fn path(dir: &Path, name: &str) -> std::path::PathBuf {
@@ -195,6 +258,7 @@ pub(super) fn save(
     dir: &Path,
     draft: &Draft,
     layout: &Layout,
+    folders: &Folders,
     name: &str,
     rename: Option<&str>,
 ) -> Result<(), String> {
@@ -206,7 +270,7 @@ pub(super) fn save(
     {
         return Err("Choose a short name without a leading dot, slash or colon".into());
     }
-    let data = encode(dir, draft, layout);
+    let data = encode(dir, draft, layout, folders);
     crate::storage::save(&path(dir, name), &data, false).map_err(|e| match e.kind() {
         ErrorKind::AlreadyExists => "Name already in use",
         _ => "Could not save this profile",
@@ -215,7 +279,8 @@ pub(super) fn save(
         let previous = path(dir, old);
         // The old file may be version 1, so compare what it opens as.
         let kept = Value::from_file(&previous).map_err(|_| DAMAGED.to_owned());
-        if kept.and_then(|old| decode(dir, draft, &old)).as_ref() != Ok(layout)
+        let saved = (layout.clone(), folders.clone());
+        if kept.and_then(|old| decode(dir, draft, &old)) != Ok(saved)
             || fs::remove_file(previous).is_err()
         {
             return Err("Saved a copy. The previous profile was kept.".into());

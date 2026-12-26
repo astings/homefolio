@@ -5,12 +5,13 @@ mod tests;
 use super::*;
 use board::{accent, button, picture, row};
 use gpui::{Div, FontWeight, Role, div, rgb};
-use homefolio::Layout;
+use homefolio::{Folders, Layout};
 use std::fs;
 
 struct Profile {
     name: String,
-    layout: Result<Layout, String>,
+    // The saved layout and the folders it creates or renames.
+    layout: Result<(Layout, Folders), String>,
 }
 
 #[derive(Clone, Copy)]
@@ -74,8 +75,8 @@ impl Editor {
         let result = match action {
             Action::Open(i) => {
                 let entry = &panel.entries[i];
-                let layout = entry.layout.as_ref().unwrap();
-                if self.draft.replace_layout(layout.clone()).is_ok() {
+                let (layout, folders) = entry.layout.as_ref().unwrap();
+                if self.draft.restore_folders(layout.clone(), folders).is_ok() {
                     let status = format!("Opened {} as a draft on this Mac", entry.name);
                     self.start(w, cx);
                     self.status = status;
@@ -83,17 +84,22 @@ impl Editor {
                 }
                 Err("Profile no longer matches this draft".into())
             }
-            Action::Save => files::save(&dir, &self.draft, self.draft.layout(), &name, None),
-            Action::Rename(i) | Action::Duplicate(i) => {
-                let entry = &panel.entries[i];
-                let old = matches!(action, Action::Rename(_)).then_some(entry.name.as_str());
+            Action::Save => {
+                let folders = self.draft.folders();
                 files::save(
                     &dir,
                     &self.draft,
-                    entry.layout.as_ref().unwrap(),
+                    self.draft.layout(),
+                    &folders,
                     &name,
-                    old,
+                    None,
                 )
+            }
+            Action::Rename(i) | Action::Duplicate(i) => {
+                let entry = &panel.entries[i];
+                let old = matches!(action, Action::Rename(_)).then_some(entry.name.as_str());
+                let (layout, folders) = entry.layout.as_ref().unwrap();
+                files::save(&dir, &self.draft, layout, folders, &name, old)
             }
         };
         match result {
@@ -184,11 +190,8 @@ impl Editor {
             let label = match action {
                 Action::Open(i) => {
                     let entry = &panel.entries[i];
-                    let count = self
-                        .draft
-                        .preview_layout(entry.layout.as_ref().unwrap())
-                        .unwrap()
-                        .len();
+                    let (layout, folders) = entry.layout.as_ref().unwrap();
+                    let count = self.draft.preview_folders(layout, folders).unwrap().len();
                     body = body.child(format!(
                         "Open {} as a draft? {count} positions will change.",
                         entry.name
@@ -279,7 +282,7 @@ impl Editor {
                 .children(panel.entries.iter().enumerate().map(|(i, entry)| {
                     let line = row().gap_2().flex_none();
                     let layout = match &entry.layout {
-                        Ok(layout) => layout,
+                        Ok((layout, _)) => layout,
                         Err(issue) => return line.child(format!("{} · {issue}", entry.name)),
                     };
                     let thumbnail =
