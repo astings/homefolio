@@ -232,7 +232,7 @@ impl Editor {
                         .aria_value(panel.input.clone())
                         .rounded_md()
                         .border_1()
-                        .border_color(rgb(0x23a78d))
+                        .border_color(rgb(crate::board::ACCENT))
                         .p_3()
                         .truncate()
                         .child(if panel.input.is_empty() {

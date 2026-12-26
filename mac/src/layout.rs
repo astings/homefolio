@@ -106,14 +106,6 @@ pub fn page_number(list: List) -> usize {
     }
 }
 
-pub fn visible_pages(draft: &Draft, active: List, columns: usize) -> Vec<List> {
-    pages(draft, active)
-        .into_iter()
-        .skip(page_number(active) / columns * columns)
-        .take(columns)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,18 +206,5 @@ mod tests {
         let empty = draft.slots(List::Dock);
         assert_eq!(empty.len(), 1);
         assert_eq!((empty[0].row, empty[0].column), (0, 0));
-    }
-
-    #[test]
-    fn resizing_keeps_the_active_page_in_view() {
-        let draft = sample::load();
-        let current = List::Page(5);
-        assert_eq!(visible_pages(&draft, current, 1), [current]);
-        assert_eq!(visible_pages(&draft, current, 2), [List::Page(4), current]);
-        let folder = draft.layout()[&List::Page(0)][0];
-        assert_eq!(
-            visible_pages(&draft, List::Folder(folder, 1), 3),
-            [List::Folder(folder, 0), List::Folder(folder, 1)]
-        );
     }
 }

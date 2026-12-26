@@ -123,3 +123,28 @@ fn vertical_arrows_follow_the_column_beside_a_widget() {
     cx.simulate_keystrokes("up space");
     editor.read_with(cx, |e, _| assert_eq!(e.name(e.selected[1]), "Maps"));
 }
+
+#[test]
+fn wallpaper_is_checked_by_content_saved_per_phone_and_zoom_stays_in_range() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    let dir = tempfile::tempdir().unwrap();
+    let (text, picture) = (dir.path().join("photo.png"), dir.path().join("photo"));
+    std::fs::write(&text, "not a picture").unwrap();
+    std::fs::write(&picture, b"\x89PNG\r\n\x1a\nsample").unwrap();
+    editor.update(cx, |e, cx| {
+        let bundled = e.wallpaper.id();
+        e.set_wallpaper(&text, cx);
+        assert!(e.status.starts_with("Choose") && e.wallpaper.id() == bundled);
+        e.set_wallpaper(&picture, cx);
+        assert_eq!(e.status, "Wallpaper updated on this Mac");
+        let chosen = e.wallpaper.id();
+        assert_ne!(chosen, bundled);
+        e.load_wallpaper();
+        assert_eq!(e.wallpaper.id(), chosen);
+        e.set_zoom(9., cx);
+        assert_eq!(e.zoom, 1.);
+        e.set_zoom(0., cx);
+        assert_eq!(e.zoom, board::ZOOM_MIN);
+    });
+}

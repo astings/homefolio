@@ -493,7 +493,7 @@ impl Editor {
                 .h(px(50.))
                 .gap_2()
                 .border_t_1()
-                .border_color(rgba(0x899aa344))
+                .border_color(rgba(crate::board::LINE))
                 .child(picture(name, self.icons.get(&id), 32.))
                 .child(
                     div()

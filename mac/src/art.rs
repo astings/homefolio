@@ -1,6 +1,32 @@
 use gpui::{Image, ImageFormat};
 use std::sync::Arc;
 
+// A picture chosen by the user, recognized by its leading bytes instead of its file name.
+pub fn photo(bytes: Vec<u8>) -> Option<Arc<Image>> {
+    let format = match bytes.as_slice() {
+        [0x89, b'P', b'N', b'G', ..] => ImageFormat::Png,
+        [0xff, 0xd8, 0xff, ..] => ImageFormat::Jpeg,
+        [b'G', b'I', b'F', b'8', ..] => ImageFormat::Gif,
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => ImageFormat::Webp,
+        _ => return None,
+    };
+    Some(Arc::new(Image::from_bytes(format, bytes)))
+}
+
 pub fn svg(source: &str) -> Arc<Image> {
     Arc::new(Image::from_bytes(
         ImageFormat::Svg,

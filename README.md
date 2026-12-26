@@ -20,11 +20,12 @@ To read a phone, connect one trusted iPhone by USB, unlock it and confirm trust 
 | Action | How |
 | --- | --- |
 | Find | Press **⌘F** and type or paste a name. Use **↑** and **↓** to cycle matches, then **Return** to focus one. |
-| Navigate | Use page buttons, **1–9**, **[** and **]**. Press **D** for the dock. Use arrows, **Tab**, **Home** or **End** to choose a position. |
-| Move | Drag onto an icon to insert there, or onto **+** or a page number to append. You can also click a source and destination, or press **Space** on a source and **Return** at the destination. |
+| Navigate | Scroll the strip of pages sideways, or use the page dots, **1–9**, **[** and **]**. Drag the zoom slider or press **⌘−**, **⌘=** and **⌘0** to see more pages at once. Every page shows the same dock. Press **D** to focus it. Use arrows, **Tab**, **Home** or **End** to choose a position. |
+| Move | Drag onto an icon to insert there, or onto **+** or a page dot to append. Dragging near either edge scrolls the strip. You can also click a source and destination, or press **Space** on a source and **Return** at the destination. |
 | Select several | Use **⌘-click** or **Space** on each icon. Selection order determines insertion order. **Esc** cancels. |
 | Use folders | Drop onto a folder to append to its first page. Click or press **Return** to open it and choose a position. Use **Pages** to leave, or drop an item there to move it out. **Shift-click** or **Shift-Return** targets the folder's position. |
-| Review and revise | **⌘I** shows individual changes, including displaced items. Use **⌘Z** and **⇧⌘Z** to undo and redo. **Discard…** requires confirmation and clears history. |
+| Review and revise | **⌘I** shows individual changes, including displaced items. Use **⌘Z** and **⇧⌘Z** to undo and redo. **Discard all…** in the review requires confirmation and clears history. |
+| Set a wallpaper | Choose **Wallpaper** or drop a PNG, JPEG, WebP or GIF image on the pages. The picture is stored on this Mac for the selected phone. It is never sent to the phone. |
 
 For a keyboard walkthrough, find Lantern and press **Return**. Press **Space**, **1**, **Return**, **End**, **Return** to put it in Travel. Press **D**, **Space**, **→**, **Return** to reorder the dock. Review with **⌘I**, then undo twice.
 

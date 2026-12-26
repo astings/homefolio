@@ -18,7 +18,7 @@ use gpui::{
     WindowOptions, prelude::*, px, size,
 };
 use homefolio::{Draft, Error, List, PlacementId, Position};
-use layout::{destination, locate, matches, page_number, pages, visible_pages};
+use layout::{destination, locate, matches, page_number, pages};
 use std::{collections::BTreeMap, sync::Arc};
 
 struct Editor {
@@ -26,7 +26,14 @@ struct Editor {
     connection: connection::Connection,
     icons: BTreeMap<PlacementId, Arc<Image>>,
     status: String,
-    coast: Arc<Image>,
+    wallpaper: Arc<Image>,
+    glyphs: BTreeMap<(&'static str, u32), Arc<Image>>,
+    scroll: gpui::ScrollHandle,
+    zoom: f32,
+    zooming: bool,
+    // Left edge of the zoom track and the distance between pages, from the last render.
+    slider: f32,
+    span: f32,
     focus: BTreeMap<List, Vec<FocusHandle>>,
     active: List,
     columns: usize,
@@ -53,7 +60,13 @@ impl Editor {
             connection: connection::Connection::default(),
             icons: BTreeMap::new(),
             status: String::new(),
-            coast: art::svg(include_str!("coast.svg")),
+            wallpaper: art::svg(include_str!("coast.svg")),
+            glyphs: board::glyphs(),
+            scroll: gpui::ScrollHandle::new(),
+            zoom: 1.,
+            zooming: false,
+            slider: 0.,
+            span: 0.,
             focus: BTreeMap::new(),
             active: List::Page(0),
             columns: 1,
@@ -87,6 +100,7 @@ impl Editor {
         self.revoke();
         self.clear(window, cx);
         self.focus.clear();
+        self.load_wallpaper();
         self.sync_slots(cx);
         let list = List::Page(0);
         let index = self.draft.layout()[&list]
@@ -180,9 +194,20 @@ impl Editor {
 
     fn visible(&self) -> Vec<PlacementId> {
         let layout = self.draft.layout();
-        let mut ids: Vec<_> = visible_pages(&self.draft, self.active, self.columns)
+        // Pages in the scrolled viewport, plus one on each side.
+        let first = if self.span > 0. {
+            (f32::from(-self.scroll.offset().x) / self.span) as usize
+        } else {
+            0
+        };
+        let mut ids: Vec<_> = [List::Dock]
             .into_iter()
-            .chain([List::Dock])
+            .chain(
+                pages(&self.draft, self.active)
+                    .into_iter()
+                    .skip(first.saturating_sub(1))
+                    .take(self.columns + 2),
+            )
             .flat_map(|list| layout[&list].iter().copied())
             .collect();
         let thumbnails: Vec<_> = ids
@@ -220,6 +245,7 @@ impl Editor {
     fn go(&mut self, pos: Position, window: &mut Window, cx: &mut Context<Self>) {
         if pos.list != List::Dock {
             self.active = pos.list;
+            self.scroll.scroll_to_item(page_number(pos.list));
         }
         self.hover = None;
         self.review = None;
@@ -417,6 +443,9 @@ impl Editor {
                 "f" => self.find(String::new(), 0, window, cx),
                 "z" => self.history(shift, window, cx),
                 "i" => self.review(window, cx),
+                "=" | "+" => self.set_zoom(self.zoom + 0.1, cx),
+                "-" => self.set_zoom(self.zoom - 0.1, cx),
+                "0" => self.set_zoom(1., cx),
                 "r" if !self.connection.busy() => self.read_usb(window, cx),
                 "v" if self.query.is_some() => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
@@ -510,7 +539,9 @@ fn open_editor(cx: &mut App, show_sharing: bool) {
             window_min_size: Some(size(px(610.), px(650.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Homefolio".into()),
-                ..Default::default()
+                // The toolbar draws into the title bar, beside the traffic lights.
+                appears_transparent: true,
+                traffic_light_position: Some(gpui::point(px(18.), px(18.))),
             }),
             ..Default::default()
         },

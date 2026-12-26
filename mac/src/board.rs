@@ -1,41 +1,137 @@
 use super::*;
 use gpui::{
-    ClickEvent, Div, FontWeight, MouseButton, ObjectFit, Role, Stateful, WindowAppearance, div,
-    img, rgb, rgba,
+    ClickEvent, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseButton, MouseDownEvent,
+    ObjectFit, PathPromptOptions, Role, Stateful, WindowAppearance, div, img, rgb, rgba,
 };
 use homefolio::Change;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt, path::Path};
+
+// Design tokens. Neutral fills are translucent so they work on light and dark surfaces.
+pub(super) const ACCENT: u32 = 0x0a7aff;
+pub(super) const LINE: u32 = 0x7f7f7f40;
+const DANGER: u32 = 0xd93025;
+const FILL: u32 = 0x7f7f7f2e;
+const FILL_HOVER: u32 = 0x7f7f7f4d;
+const WHITE: u32 = 0xffffff;
+const TOOLBAR: f32 = 52.;
+const FOOTER: f32 = 36.;
+// Space kept clear for the window's traffic lights.
+const INSET: f32 = 84.;
+const TRACK: f32 = 110.;
+const KNOB: f32 = 12.;
+pub(super) const ZOOM_MIN: f32 = 0.35;
+// Row height and icon size relative to the cell width.
+const ROW: f32 = 1.14;
+const ICON: f32 = 0.76;
+
+pub(super) struct Theme {
+    bg: u32,
+    bar: u32,
+    ink: u32,
+    muted: u32,
+    warn: u32,
+}
+
+const LIGHT: Theme = Theme {
+    bg: 0xececec,
+    bar: 0xf6f6f6,
+    ink: 0x1d1d1f,
+    muted: 0x5f5f64,
+    warn: 0xa84300,
+};
+const DARK: Theme = Theme {
+    bg: 0x1c1c1e,
+    bar: 0x2a2a2d,
+    ink: 0xf2f2f7,
+    muted: 0xa5a5ad,
+    warn: 0xff9f0a,
+};
+
+fn theme(window: &Window) -> &'static Theme {
+    match window.appearance() {
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => &DARK,
+        _ => &LIGHT,
+    }
+}
+
+const GLYPHS: [(&str, &str); 12] = [
+    ("undo", "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"),
+    ("redo", "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"),
+    (
+        "find",
+        "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5",
+    ),
+    (
+        "photo",
+        "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01",
+    ),
+    (
+        "profiles",
+        "M12 3 3 8l9 5 9-5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5",
+    ),
+    (
+        "organize",
+        "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    ),
+    (
+        "mcp",
+        "M9 12h6M7 8H6a4 4 0 0 0 0 8h1M17 8h1a4 4 0 0 1 0 8h-1",
+    ),
+    ("lock", "M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z"),
+    ("plus", "M12 5v14M5 12h14"),
+    ("minus", "M5 12h14"),
+    ("back", "m15 5-7 7 7 7"),
+    ("shift", "M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"),
+];
+
+pub(super) fn glyphs() -> BTreeMap<(&'static str, u32), Arc<Image>> {
+    let mut all = BTreeMap::new();
+    for (name, path) in GLYPHS {
+        for color in [LIGHT.ink, DARK.ink, WHITE] {
+            all.insert((name, color), art::svg(&format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#{color:06x}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>"##
+            )));
+        }
+    }
+    all
+}
 
 pub(super) fn row() -> Div {
     div().flex().items_center()
 }
 
-pub(super) fn button(id: impl Into<String>, label: impl Into<String>) -> Stateful<Div> {
-    let label = label.into();
+fn control(id: impl Into<String>, label: impl Into<String>) -> Stateful<Div> {
     let id = id.into();
     row()
         .id(id.clone())
         .debug_selector(|| id.clone())
         .accessibility_id(id)
         .role(Role::Button)
-        .aria_label(label.clone())
+        .aria_label(label.into())
         .focusable()
         .tab_stop(true)
         .cursor_pointer()
-        .px(px(9.))
-        .h(px(30.))
-        .rounded(px(8.))
+        .flex_none()
+        .h(px(28.))
+        .rounded(px(6.))
         .border_1()
-        .border_color(rgba(0x899aa344))
+        .border_color(rgba(0))
         .justify_center()
         .text_size(px(13.))
-        .hover(|s| s.border_color(rgb(0x40b69f)))
-        .focus(|s| s.border_color(rgb(0x36b39d)))
+        .focus(|s| s.border_color(rgb(ACCENT)))
+}
+
+pub(super) fn button(id: impl Into<String>, label: impl Into<String>) -> Stateful<Div> {
+    let label = label.into();
+    control(id, label.clone())
+        .px(px(10.))
+        .bg(rgba(FILL))
+        .hover(|s| s.opacity(0.75))
         .child(label)
 }
 
 pub(super) fn accent(button: Stateful<Div>) -> Stateful<Div> {
-    button.bg(rgb(0x126859)).text_color(rgb(0xffffff))
+    button.bg(rgb(ACCENT)).text_color(rgb(WHITE))
 }
 
 pub(super) fn picture(name: &str, image: Option<&Arc<Image>>, side: f32) -> Div {
@@ -43,11 +139,12 @@ pub(super) fn picture(name: &str, image: Option<&Arc<Image>>, side: f32) -> Div 
     let placeholder = move || {
         row()
             .size_full()
+            .rounded(px(side * 0.23))
             .justify_center()
             .text_size(px(side * 0.45))
             .font_weight(FontWeight::SEMIBOLD)
-            .bg(rgb(0x51677b))
-            .text_color(rgb(0xffffff))
+            .bg(rgb(0x8e8e93))
+            .text_color(rgb(WHITE))
             .child(initial.clone())
             .into_any_element()
     };
@@ -60,6 +157,7 @@ pub(super) fn picture(name: &str, image: Option<&Arc<Image>>, side: f32) -> Div 
         Some(icon) => bounds.child(
             img(icon.clone())
                 .size_full()
+                .rounded(px(side * 0.23))
                 .with_loading(placeholder.clone())
                 .with_fallback(placeholder),
         ),
@@ -75,7 +173,7 @@ struct Drag {
 
 impl Render for Drag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        picture(&self.name, self.image.as_ref(), 44.)
+        picture(&self.name, self.image.as_ref(), 52.)
             .shadow_lg()
             .when(self.count > 1, |el| el.child(badge(self.count)))
     }
@@ -86,14 +184,35 @@ fn badge(n: usize) -> Div {
         .absolute()
         .top_0()
         .right_0()
-        .size(px(19.))
+        .size(px(18.))
         .rounded_full()
         .justify_center()
-        .bg(rgb(0xc5ffdf))
-        .text_color(rgb(0x154238))
+        .bg(rgb(ACCENT))
+        .text_color(rgb(WHITE))
         .font_weight(FontWeight::BOLD)
         .text_size(px(11.))
         .child(n.to_string())
+}
+
+// Where one list is drawn inside a screen. `host` marks a dock copy on a page other than the active one.
+struct Frame {
+    x: f32,
+    y: f32,
+    cell_h: f32,
+    labels: bool,
+    host: Option<List>,
+}
+
+fn screen_size(pitch: f32, columns: usize, rows: usize, dock: usize) -> (f32, f32) {
+    (
+        columns.max(dock) as f32 * pitch + 0.7 * pitch,
+        pitch * screen_factor(rows),
+    )
+}
+
+// Top inset, rows, gap, dock and bottom inset in cell widths.
+fn screen_factor(rows: usize) -> f32 {
+    0.5 + rows as f32 * ROW + 0.25 + 1.3 + 0.2
 }
 
 struct Board {
@@ -184,12 +303,7 @@ impl Editor {
                 return format!("{selection} selected · Choose a destination · Esc cancels");
             }
         }
-        if self.status.is_empty() {
-            "Drag or click to move · Space or ⌘-click to select several · Return opens a folder"
-                .into()
-        } else {
-            self.status.clone()
-        }
+        self.status.clone()
     }
 
     fn target(&self, el: Stateful<Div>, pos: Position, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -207,7 +321,7 @@ impl Editor {
                 }
             }),
         )
-        .drag_over::<PlacementId>(|s, _, _, _| s.bg(rgba(0x98ecd848)).border_color(rgb(0xd0ffe8)))
+        .drag_over::<PlacementId>(|s, _, _, _| s.bg(rgba(0xffffff38)).border_color(rgb(WHITE)))
         .on_drop(cx.listener(move |this, _: &PlacementId, window, cx| {
             this.place(this.drop_at(pos), window, cx);
         }))
@@ -219,7 +333,7 @@ impl Editor {
             .size(px(side))
             .flex_none()
             .rounded(px(side * 0.23))
-            .bg(rgb(0xb7cdd8));
+            .bg(rgba(0xffffff59));
         for (i, &item) in self.draft.layout()[&List::Folder(id, 0)]
             .iter()
             .take(9)
@@ -239,38 +353,38 @@ impl Editor {
         let (heading, main, foot) = if self.connection.live() {
             ("Widget", self.name(id), "Fixed position")
         } else if wide {
-            (
-                "Next connections",
-                "18 min",
-                "Central     ───●───     Harbour",
-            )
+            ("Next connections", "18 min", "Central to Harbour")
         } else {
             ("Departure", "8 min", "North Station")
+        };
+        let small = (side * 0.17).max(7.);
+        let large = if self.connection.live() {
+            small * 1.25
+        } else {
+            side * 0.4
         };
         div()
             .size_full()
             .flex()
             .flex_col()
             .justify_between()
-            .p(px(side * 0.16))
-            .rounded(px(side * 0.27))
-            .bg(rgb(if wide { 0xcef2df } else { 0xffdfac }))
-            .text_color(rgb(0x173e46))
+            .overflow_hidden()
+            .p(px(side * 0.17))
+            .rounded(px(side * 0.3))
+            .bg(rgba(0xffffffe6))
+            .text_color(rgb(0x1c2b36))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(12.))
-            .child(heading)
+            .text_size(px(small))
+            .line_height(px(small * 1.25))
+            .child(div().truncate().child(heading))
             .child(
                 div()
                     .truncate()
-                    .text_size(px(if self.connection.live() {
-                        14.
-                    } else {
-                        side * 0.37
-                    }))
-                    .line_height(px(side * 0.45))
+                    .text_size(px(large))
+                    .line_height(px(large * 1.1))
                     .child(main.to_owned()),
             )
-            .child(div().truncate().text_size(px(11.)).child(foot))
+            .child(div().truncate().child(foot))
     }
 
     fn tile(
@@ -278,6 +392,7 @@ impl Editor {
         pos: Position,
         cell: &homefolio::Cell,
         board: &Board,
+        frame: &Frame,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let side = board.pitch;
@@ -298,10 +413,13 @@ impl Editor {
             cell.row + 1,
             cell.column + 1
         );
-        let element_id = match pos.list {
-            List::Folder(_, page) => format!("Folder({page})-{}", pos.index),
-            list => format!("{list:?}-{}", pos.index),
+        let host = frame.host;
+        let element_id = match (pos.list, host) {
+            (List::Dock, Some(host)) => format!("Dock@{}-{}", page_number(host), pos.index),
+            (List::Folder(_, page), _) => format!("Folder({page})-{}", pos.index),
+            (list, _) => format!("{list:?}-{}", pos.index),
         };
+        let label_size = (side * 0.17).clamp(9., 12.);
         let mut tile = row()
             .id(element_id.clone())
             .debug_selector(|| element_id.clone())
@@ -309,24 +427,31 @@ impl Editor {
             .role(Role::Button)
             .aria_label(location)
             .aria_description("Space toggles selection. Return selects, inserts or opens a folder.")
-            .track_focus(&self.focus[&pos.list][pos.index])
+            // Only the active page's dock takes keyboard focus. The copies stay clickable.
+            .when(host.is_none(), |tile| {
+                tile.track_focus(&self.focus[&pos.list][pos.index])
+            })
             .absolute()
-            .left(px(10. + cell.column as f32 * side))
-            .top(px(10. + cell.row as f32 * side))
+            .left(px(frame.x + cell.column as f32 * side))
+            .top(px(frame.y + cell.row as f32 * frame.cell_h))
             .w(px(cell.width as f32 * side))
-            .h(px(cell.height as f32 * side))
+            .h(px(cell.height as f32 * frame.cell_h))
             .flex_col()
             .justify_center()
-            .rounded(px(13.))
+            .gap(px(side * 0.05))
+            .rounded(px(side * 0.22))
             .border_2()
             .border_color(rgba(0))
-            .text_color(rgb(0xffffff))
-            .text_size(px(11.))
-            .line_height(px(14.))
-            .hover(|s| s.bg(rgba(0xffffff1f)))
-            .focus(|s| s.border_color(rgb(0xadffdf)))
+            .text_color(rgb(WHITE))
+            .text_size(px(label_size))
+            .line_height(px(label_size * 1.25))
+            .hover(|s| s.bg(rgba(0xffffff24)))
+            .focus(|s| s.border_color(rgb(WHITE)))
             .cursor_pointer()
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if let Some(host) = host {
+                    this.active = host;
+                }
                 this.activate(
                     pos,
                     event.modifiers().platform,
@@ -339,80 +464,78 @@ impl Editor {
             let after = self.draft.layout()[&pos.list][..pos.index]
                 .iter()
                 .any(|id| self.selected.contains(id));
-            tile = tile.bg(rgba(0x75e3b94a)).child(
+            tile = tile.bg(rgba(0xffffff33)).child(
                 div()
                     .absolute()
-                    .top(px(8.))
-                    .bottom(px(8.))
+                    .top(px(side * 0.12))
+                    .bottom(px(side * 0.12))
                     .map(|s| if after { s.right_0() } else { s.left_0() })
-                    .w(px(4.))
+                    .w(px(3.))
                     .rounded_full()
-                    .bg(rgb(0xb0fce0)),
+                    .bg(rgb(WHITE)),
             );
         }
         let tile = self.target(tile, pos, cx);
+        let icon_size = side * ICON;
         let Some(id) = id else {
-            return tile.child(
-                row()
-                    .size(px(side * 0.51))
-                    .rounded_full()
-                    .justify_center()
-                    .bg(rgba(0x142d4199))
-                    .border_1()
-                    .border_color(rgba(0xffffff66))
-                    .text_size(px(23.))
-                    .child("+"),
-            );
+            // The free slot only shows while something is waiting to be placed.
+            return tile.when(!self.selected.is_empty(), |tile| {
+                tile.child(
+                    row()
+                        .size(px(icon_size))
+                        .rounded(px(icon_size * 0.23))
+                        .justify_center()
+                        .bg(rgba(0xffffff1f))
+                        .border_1()
+                        .border_color(rgba(0xffffff80))
+                        .child(img(self.glyph("plus", WHITE)).size(px(icon_size * 0.4))),
+                )
+            });
         };
         if cell.width > 1 || cell.height > 1 {
-            return tile.p(px(4.)).child(self.widget(id, cell.width > 2, side));
+            return tile.p(px((side - icon_size) / 2.)).child(self.widget(
+                id,
+                cell.width > 2,
+                side,
+            ));
         }
-        let icon_size = (side * 0.64).min(side - 22.).max(1.);
         let image = self.icons.get(&id);
         let icon = if folder {
             self.folder(id, icon_size)
         } else {
             picture(name, image, icon_size)
         };
-        let mut tile = tile.gap(px(1.)).child(icon).child(
-            div()
-                .max_w_full()
-                .px(px(3.))
-                .rounded(px(4.))
-                .bg(rgba(0x0d293e80))
-                .truncate()
-                .child(name.to_owned()),
-        );
+        let mut tile = tile.child(icon);
+        if frame.labels && side >= 40. {
+            tile = tile.child(
+                div()
+                    .max_w_full()
+                    .px(px(2.))
+                    .truncate()
+                    .child(name.to_owned()),
+            );
+        }
+        let marker = |el: Div| el.absolute().top_0().right_0().size(px(18.)).rounded_full();
         if let Some(order) = self.selected.iter().position(|&item| item == id) {
             tile = tile
-                .bg(rgba(0x96f4d14d))
+                .bg(rgba(0xffffff3d))
+                .border_color(rgb(WHITE))
                 .aria_selected(true)
-                .child(badge(order + 1));
+                .when(self.selected.len() > 1, |tile| tile.child(badge(order + 1)));
         } else if board.shifted.contains(&id) {
             tile = tile.child(
-                row()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .size(px(18.))
+                marker(row())
                     .justify_center()
-                    .rounded_full()
-                    .text_color(rgb(0x21394a))
-                    .bg(rgb(0xffdfac))
-                    .child("↔"),
+                    .bg(rgb(WHITE))
+                    .child(img(self.glyph("shift", LIGHT.ink)).size(px(12.))),
             );
         }
         if !movable {
             return tile.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .rounded_md()
-                    .px_1()
-                    .bg(rgb(0x1d394d))
-                    .text_size(px(9.))
-                    .child("Fixed"),
+                marker(row())
+                    .justify_center()
+                    .bg(rgba(0x000000a6))
+                    .child(img(self.glyph("lock", WHITE)).size(px(11.))),
             );
         }
         let editor = cx.entity();
@@ -437,30 +560,115 @@ impl Editor {
         })
     }
 
-    fn grid(&self, list: List, board: &Board, cx: &mut Context<Self>) -> Div {
-        let (columns, rows) = self.draft.snapshot().grid(list);
-        let side = board.pitch;
-        let mut grid = div()
+    // One iPhone screen: wallpaper, the page or an open folder, and the dock.
+    fn screen(&self, list: List, board: &Board, cx: &mut Context<Self>) -> Div {
+        let p = board.pitch;
+        let snapshot = self.draft.snapshot();
+        let (columns, rows) = snapshot.grid(List::Page(0));
+        let dock = snapshot.grid(List::Dock).0;
+        let (width, height) = screen_size(p, columns, rows, dock);
+        let bar = (dock as f32 * p + 0.3 * p, 1.3 * p);
+        let bar_top = height - 0.2 * p - bar.1;
+        let folder = match list {
+            List::Folder(id, _) => Some(id),
+            _ => None,
+        };
+        let mut screen = div()
             .relative()
             .flex_none()
-            .rounded(px(23.))
+            .w(px(width))
+            .h(px(height))
+            .rounded(px(p * 0.62))
             .overflow_hidden()
-            .w(px(columns as f32 * side + 20.))
-            .h(px(rows as f32 * side + 20.))
             .bg(rgb(0x203f54))
-            .shadow_md();
-        if matches!(list, List::Page(_)) {
-            grid = grid.child(
-                img(self.coast.clone())
+            .shadow_lg()
+            .child(
+                img(self.wallpaper.clone())
                     .absolute()
                     .size_full()
+                    .rounded(px(p * 0.62))
                     .object_fit(ObjectFit::Cover),
+            )
+            // A scrim keeps white labels readable on any wallpaper.
+            .child(div().absolute().size_full().rounded(px(p * 0.62)).bg(rgba(
+                if folder.is_some() {
+                    0x00000080
+                } else {
+                    0x00000030
+                },
+            )));
+        let frame = if let Some(id) = folder {
+            let (columns, rows) = snapshot.grid(list);
+            let panel = (
+                columns as f32 * p + 0.5 * p,
+                rows as f32 * ROW * p + 0.5 * p,
             );
-        }
+            let (left, top) = ((width - panel.0) / 2., (bar_top - panel.1) / 2. + 0.3 * p);
+            screen = screen
+                .child(
+                    row()
+                        .absolute()
+                        .left_0()
+                        .top(px(top - 0.6 * p))
+                        .w_full()
+                        .justify_center()
+                        .text_color(rgb(WHITE))
+                        .text_size(px((p * 0.28).max(9.)))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.name(id).to_owned()),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(panel.0))
+                        .h(px(panel.1))
+                        .rounded(px(p * 0.5))
+                        .bg(rgba(0xffffff38)),
+                );
+            Frame {
+                x: left + 0.25 * p,
+                y: top + 0.25 * p,
+                cell_h: ROW * p,
+                labels: true,
+                host: None,
+            }
+        } else {
+            Frame {
+                x: (width - columns as f32 * p) / 2.,
+                y: 0.5 * p,
+                cell_h: ROW * p,
+                labels: true,
+                host: None,
+            }
+        };
         for (index, cell) in self.draft.slots(list).iter().enumerate() {
-            grid = grid.child(self.tile(Position { list, index }, cell, board, cx));
+            screen = screen.child(self.tile(Position { list, index }, cell, board, &frame, cx));
         }
-        grid
+        let bar_left = (width - bar.0) / 2.;
+        screen = screen.child(
+            div()
+                .absolute()
+                .left(px(bar_left))
+                .top(px(bar_top))
+                .w(px(bar.0))
+                .h(px(bar.1))
+                .rounded(px(p * 0.45))
+                .bg(rgba(0xffffff38)),
+        );
+        let frame = Frame {
+            x: bar_left + 0.15 * p,
+            y: bar_top,
+            cell_h: bar.1,
+            labels: false,
+            host: (list != self.active).then_some(list),
+        };
+        let list = List::Dock;
+        for (index, cell) in self.draft.slots(list).iter().enumerate() {
+            screen = screen.child(self.tile(Position { list, index }, cell, board, &frame, cx));
+        }
+        screen
     }
 }
 
@@ -472,14 +680,112 @@ fn changed_lists(changes: &[Change]) -> BTreeSet<List> {
 }
 
 impl Editor {
-    fn toolbar(&self, changes: &[Change], cx: &mut Context<Self>) -> Div {
-        let discard = self.confirm_reset;
-        row()
+    fn glyph(&self, name: &'static str, color: u32) -> Arc<Image> {
+        self.glyphs[&(name, color)].clone()
+    }
+
+    // A borderless toolbar button: an icon, plus its label when there is room.
+    fn tool(
+        &self,
+        id: &'static str,
+        glyph: &'static str,
+        label: impl Into<String>,
+        show_label: bool,
+        t: &Theme,
+    ) -> Stateful<Div> {
+        let label = label.into();
+        control(id, label.clone())
+            .min_w(px(28.))
+            .px(px(5.))
+            .gap(px(5.))
+            .hover(|s| s.bg(rgba(FILL_HOVER)))
+            .child(img(self.glyph(glyph, t.ink)).size(px(16.)).flex_none())
+            .when(show_label, |tool| tool.child(label))
+    }
+
+    pub(super) fn load_wallpaper(&mut self) {
+        self.wallpaper = std::fs::read(self.data_dir().join("wallpaper"))
+            .ok()
+            .and_then(art::photo)
+            .unwrap_or_else(|| art::svg(include_str!("coast.svg")));
+    }
+
+    // The picture stays on this Mac, in the selected phone's private folder. It is never sent to the phone.
+    // shortcut: reads on the main thread, move to the background executor if large photos stall the window.
+    pub(super) fn set_wallpaper(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let photo = std::fs::metadata(path)
+            .ok()
+            .filter(|file| file.len() <= 40 << 20)
+            .and_then(|_| std::fs::read(path).ok())
+            .and_then(|bytes| art::photo(bytes.clone()).map(|image| (bytes, image)));
+        self.status = if let Some((bytes, image)) = photo {
+            self.wallpaper = image;
+            let dir = self.data_dir();
+            let saved = std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&dir)
+                .and_then(|()| std::fs::write(dir.join("wallpaper"), bytes));
+            if saved.is_ok() {
+                "Wallpaper updated on this Mac"
+            } else {
+                "Wallpaper shown for now · It could not be saved"
+            }
+        } else {
+            "Choose a PNG, JPEG, WebP or GIF image under 40 MB"
+        }
+        .into();
+        cx.notify();
+    }
+
+    fn choose_wallpaper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use as Wallpaper".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await
+                && let Some(path) = paths.first()
+            {
+                let _ = this.update(cx, |editor, cx| editor.set_wallpaper(path, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        self.zoom = zoom.clamp(ZOOM_MIN, 1.);
+        self.scroll.scroll_to_item(page_number(self.active));
+        cx.notify();
+    }
+
+    fn zoom_at(&mut self, x: gpui::Pixels, cx: &mut Context<Self>) {
+        let part = (f32::from(x) - self.slider - KNOB / 2.) / (TRACK - KNOB);
+        self.set_zoom(ZOOM_MIN + part.clamp(0., 1.) * (1. - ZOOM_MIN), cx);
+    }
+
+    fn toolbar(&self, changes: &[Change], t: &Theme, width: f32, cx: &mut Context<Self>) -> Div {
+        let wide = width >= 960.;
+        let subtitle = if self.connection.notice().is_empty() {
+            format!(
+                "{} pages · Approximate grid",
+                pages(&self.draft, List::Page(0)).len()
+            )
+        } else {
+            self.connection.notice().to_owned()
+        };
+        let bar = row()
             .w_full()
-            .h(px(60.))
+            .h(px(TOOLBAR))
             .flex_none()
-            .px_4()
-            .gap_2()
+            .pl(px(INSET))
+            .pr(px(12.))
+            .gap(px(4.))
+            .bg(rgb(t.bar))
+            .border_b_1()
+            .border_color(rgba(LINE))
             .child(
                 div()
                     .flex_1()
@@ -488,92 +794,37 @@ impl Editor {
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(17.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
                             .child(self.connection.label().to_owned()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(11.))
+                            .text_color(rgb(t.muted))
                             .truncate()
-                            .child("Approximate grid · USB read only"),
+                            .child(subtitle),
                     ),
-            )
-            .child(
-                button("sharing", format!("{}  ⌘K", self.sharing_label()))
-                    .aria_keyshortcuts("Meta+K")
-                    .when(self.share.is_some(), accent)
-                    .on_click(cx.listener(|this, _, w, cx| this.open_sharing(w, cx))),
-            )
-            .child(
-                button("undo", "Undo")
-                    .aria_keyshortcuts("Meta+Z")
-                    .on_click(cx.listener(|this, _, w, cx| this.history(false, w, cx))),
-            )
-            .child(
-                button("redo", "Redo")
-                    .aria_keyshortcuts("Meta+Shift+Z")
-                    .on_click(cx.listener(|this, _, w, cx| this.history(true, w, cx))),
-            )
-            .when(!changes.is_empty(), |el| {
-                el.child(
-                    button(
-                        "reset",
-                        if discard {
-                            "Confirm discard"
-                        } else {
-                            "Discard…"
-                        },
-                    )
-                    .when(discard, |b| b.bg(rgb(0x9b3b37)).text_color(rgb(0xffffff)))
-                    .on_click(cx.listener(
-                        |this, event: &ClickEvent, w, cx| {
-                            if event.click_count() <= 1 {
-                                this.reset(w, cx);
-                            }
-                        },
-                    )),
-                )
-            })
-            .child(
-                accent(button("read", self.connection.button()))
-                    .aria_keyshortcuts("Meta+R")
-                    .when(!self.connection.busy(), |b| {
-                        b.on_click(cx.listener(|this, _, w, cx| this.read_usb(w, cx)))
-                    }),
-            )
-    }
-
-    fn navigation(&self, changes: &[Change], width: f32, cx: &mut Context<Self>) -> Div {
-        let lists = pages(&self.draft, self.active);
-        let count = lists.len();
-        let parent = match self.active {
-            List::Folder(id, _) => Some(locate(&self.draft, id)),
-            _ => None,
-        };
-        let space = if parent.is_some() { 560. } else { 504. };
-        let limit = ((width - space) / 34.).max(3.) as usize;
-        let start = page_number(self.active)
-            .saturating_sub(limit / 2)
-            .min(count.saturating_sub(limit));
-        let nav = row().w_full().px_4().h(px(46.)).gap_2().flex_none();
+            );
         if let Some(query) = &self.query {
             let at = self.result as isize;
-            return nav
+            return bar
                 .child(
                     row()
                         .id("search")
                         .role(Role::SearchInput)
                         .aria_label("Find by name")
                         .aria_value(query.clone())
-                        .flex_1()
+                        .w(px(200.))
                         .min_w_0()
-                        .h(px(30.))
-                        .rounded_md()
-                        .px_3()
+                        .h(px(28.))
+                        .rounded(px(7.))
+                        .px(px(8.))
+                        .gap(px(6.))
+                        .bg(rgba(FILL))
                         .border_1()
-                        .border_color(rgb(0x23a78d))
+                        .border_color(rgb(ACCENT))
+                        .child(img(self.glyph("find", t.ink)).size(px(14.)).flex_none())
                         .child(div().truncate().child(if query.is_empty() {
                             "Type a name…".into()
                         } else {
@@ -590,93 +841,195 @@ impl Editor {
                         this.find(this.query.clone().unwrap_or_default(), at + 1, w, cx);
                     })),
                 )
-                .child(
-                    button("close-find", "Done").on_click(cx.listener(|this, _, w, cx| {
+                .child(accent(button("close-find", "Done")).on_click(cx.listener(
+                    |this, _, w, cx| {
                         let query = this.query.take().unwrap_or_default();
                         if let Some(&pos) = matches(&this.draft, &query).get(this.result) {
                             this.go(pos, w, cx);
                         } else {
                             this.jump(this.active, w, cx);
                         }
-                    })),
-                );
+                    },
+                )));
         }
         let summary = if self.review.is_some() {
             "Back to layout".into()
+        } else if changes.is_empty() {
+            "Review".into()
         } else {
             format!("Review · {}", changes.len())
         };
-        nav.child(
-            button("find", "Find  ⌘F")
+        bar.child(
+            self.tool("sharing", "mcp", self.sharing_label(), wide, t)
+                .aria_keyshortcuts("Meta+K")
+                .when(self.share.is_some(), |b| b.bg(rgba(FILL)))
+                .on_click(cx.listener(|this, _, w, cx| this.open_sharing(w, cx))),
+        )
+        .child(
+            self.tool("undo", "undo", "Undo", false, t)
+                .aria_keyshortcuts("Meta+Z")
+                .on_click(cx.listener(|this, _, w, cx| this.history(false, w, cx))),
+        )
+        .child(
+            self.tool("redo", "redo", "Redo", false, t)
+                .aria_keyshortcuts("Meta+Shift+Z")
+                .on_click(cx.listener(|this, _, w, cx| this.history(true, w, cx))),
+        )
+        .child(
+            self.tool("find", "find", "Find", false, t)
                 .aria_keyshortcuts("Meta+F")
                 .on_click(cx.listener(|this, _, w, cx| this.find(String::new(), 0, w, cx))),
         )
         .child(
-            button("profiles", "Profiles")
+            self.tool("wallpaper", "photo", "Wallpaper", wide, t)
+                .on_click(cx.listener(|this, _, w, cx| this.choose_wallpaper(w, cx))),
+        )
+        .child(
+            self.tool("profiles", "profiles", "Profiles", wide, t)
                 .aria_keyshortcuts("Meta+P")
                 .on_click(cx.listener(|this, _, w, cx| this.open_panel(true, w, cx))),
         )
         .child(
-            button("organize", "Organize")
+            self.tool("organize", "organize", "Organize", wide, t)
                 .aria_keyshortcuts("Meta+O")
                 .on_click(cx.listener(|this, _, w, cx| this.open_panel(false, w, cx))),
         )
         .child(
-            row()
-                .flex_1()
-                .justify_center()
-                .gap_1()
-                .when_some(parent, |el, parent| {
-                    let list = if parent.list == List::Dock {
-                        List::Page(0)
-                    } else {
-                        parent.list
-                    };
-                    let end = Position {
-                        list,
-                        index: self.draft.layout()[&list].len(),
-                    };
-                    let back =
-                        button("back", "Pages").on_click(cx.listener(move |this, _, w, cx| {
-                            this.active = list;
-                            this.go(parent, w, cx);
-                        }));
-                    el.child(self.target(back, end, cx))
-                })
-                .child(
-                    button("previous", "‹")
-                        .aria_label("Previous page")
-                        .on_click(cx.listener(|this, _, w, cx| this.step(false, w, cx))),
-                )
-                .children(lists.into_iter().skip(start).take(limit).map(|list| {
+            button("review", summary)
+                .track_focus(&self.review_focus)
+                .aria_keyshortcuts("Meta+I")
+                .when(!changes.is_empty() && self.review.is_none(), accent)
+                .on_click(cx.listener(|this, _, w, cx| this.review(w, cx))),
+        )
+        .child(
+            button("read", self.connection.button())
+                .aria_keyshortcuts("Meta+R")
+                .when(!self.connection.live(), accent)
+                .when(!self.connection.busy(), |b| {
+                    b.on_click(cx.listener(|this, _, w, cx| this.read_usb(w, cx)))
+                }),
+        )
+    }
+
+    // Page dots in the middle, the way out of a folder on the left and zoom on the right.
+    fn footer(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let parent = match self.active {
+            List::Folder(id, _) => Some(locate(&self.draft, id)),
+            _ => None,
+        };
+        let part = (self.zoom - ZOOM_MIN) / (1. - ZOOM_MIN);
+        row()
+            .w_full()
+            .h(px(FOOTER))
+            .flex_none()
+            .px(px(16.))
+            .child(row().w(px(190.)).when_some(parent, |el, parent| {
+                let list = if parent.list == List::Dock {
+                    List::Page(0)
+                } else {
+                    parent.list
+                };
+                let end = Position {
+                    list,
+                    index: self.draft.layout()[&list].len(),
+                };
+                let back = self
+                    .tool("back", "back", "Pages", true, t)
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.active = list;
+                        this.go(parent, w, cx);
+                    }));
+                el.child(self.target(back, end, cx))
+            }))
+            .child(row().flex_1().min_w_0().justify_center().children(
+                pages(&self.draft, self.active).into_iter().map(|list| {
                     let n = page_number(list);
                     let pos = Position {
                         list,
                         index: self.draft.layout()[&list].len(),
                     };
                     self.target(
-                        button(format!("page-{n}"), (n + 1).to_string())
-                            .px_0()
-                            .w(px(29.))
-                            .aria_label(self.title(list))
-                            .when(self.active == list, accent)
+                        control(format!("page-{n}"), self.title(list))
+                            .h(px(18.))
+                            .w(px(18.))
+                            .rounded_full()
+                            .hover(|s| s.bg(rgba(FILL_HOVER)))
+                            .child(
+                                div()
+                                    .size(px(7.))
+                                    .rounded_full()
+                                    .bg(if self.active == list {
+                                        rgb(t.ink)
+                                    } else {
+                                        rgba(0x7f7f7f99)
+                                    }),
+                            )
                             .on_click(cx.listener(move |this, _, w, cx| this.jump(list, w, cx))),
                         pos,
                         cx,
                     )
-                }))
-                .child(
-                    button("next", "›")
-                        .aria_label("Next page")
-                        .on_click(cx.listener(|this, _, w, cx| this.step(true, w, cx))),
-                ),
-        )
-        .child(
-            button("review", summary)
-                .track_focus(&self.review_focus)
-                .aria_keyshortcuts("Meta+I")
-                .on_click(cx.listener(|this, _, w, cx| this.review(w, cx))),
-        )
+                }),
+            ))
+            .child(
+                row()
+                    .w(px(190.))
+                    .justify_end()
+                    .gap(px(6.))
+                    .child(
+                        self.tool("zoom-out", "minus", "Zoom out", false, t)
+                            .aria_keyshortcuts("Meta+-")
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.set_zoom(this.zoom - 0.1, cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("zoom")
+                            .role(Role::Slider)
+                            .aria_label("Zoom")
+                            .aria_value(format!("{:.0}%", self.zoom * 100.))
+                            .relative()
+                            .flex_none()
+                            .w(px(TRACK))
+                            .h(px(18.))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                    this.zooming = true;
+                                    this.zoom_at(event.position.x, cx);
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top(px(8.))
+                                    .w_full()
+                                    .h(px(2.))
+                                    .rounded_full()
+                                    .bg(rgba(0x7f7f7f80)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(part * (TRACK - KNOB)))
+                                    .top(px(3.))
+                                    .size(px(KNOB))
+                                    .rounded_full()
+                                    .bg(rgb(WHITE))
+                                    .border_1()
+                                    .border_color(rgba(0x00000040))
+                                    .shadow_sm(),
+                            ),
+                    )
+                    .child(
+                        self.tool("zoom-in", "plus", "Zoom in", false, t)
+                            .aria_keyshortcuts("Meta+=")
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.set_zoom(this.zoom + 0.1, cx)),
+                            ),
+                    ),
+            )
     }
 
     pub(super) fn details(
@@ -691,6 +1044,7 @@ impl Editor {
             .unwrap_or_default()
             .min(changes.len().saturating_sub(1) / rows);
         self.review = Some(page);
+        let discard = self.confirm_reset;
         let scope = changed_lists(changes)
             .into_iter()
             .map(|list| self.title(list))
@@ -712,13 +1066,39 @@ impl Editor {
                     .flex_col()
                     .gap_2()
                     .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(19.))
-                            .child(if changes.is_empty() {
-                                "No changes yet".into()
-                            } else {
-                                format!("{} changed positions", changes.len())
+                        row()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(19.))
+                                    .child(if changes.is_empty() {
+                                        "No changes yet".into()
+                                    } else {
+                                        format!("{} changed positions", changes.len())
+                                    }),
+                            )
+                            .when(!changes.is_empty() && !self.sharing, |el| {
+                                el.child(
+                                    button(
+                                        "reset",
+                                        if discard {
+                                            "Confirm discard"
+                                        } else {
+                                            "Discard all…"
+                                        },
+                                    )
+                                    .when(discard, |b| b.bg(rgb(DANGER)).text_color(rgb(WHITE)))
+                                    .on_click(cx.listener(
+                                        |this, event: &ClickEvent, w, cx| {
+                                            if event.click_count() <= 1 {
+                                                this.reset(w, cx);
+                                            }
+                                        },
+                                    )),
+                                )
                             }),
                     )
                     .child(div().truncate().child(scope))
@@ -733,8 +1113,8 @@ impl Editor {
                                 .debug_selector(move || format!("change-{i}"))
                                 .aria_label(format!("{title}, {route}"))
                                 .border_1()
-                                .border_color(rgba(0x899aa344))
-                                .rounded_md()
+                                .border_color(rgba(LINE))
+                                .rounded(px(8.))
                                 .h(px(38.))
                                 .gap_2()
                                 .px_2()
@@ -754,8 +1134,8 @@ impl Editor {
                                     .focusable()
                                     .tab_stop(true)
                                     .cursor_pointer()
-                                    .focus(|s| s.border_color(rgb(0x23a78d)))
-                                    .hover(|s| s.bg(rgba(0x899aa322)))
+                                    .focus(|s| s.border_color(rgb(ACCENT)))
+                                    .hover(|s| s.bg(rgba(FILL)))
                                     .on_click(
                                         cx.listener(move |this, _, w, cx| this.go(pos, w, cx)),
                                     )
@@ -790,29 +1170,25 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = f32::from(window.viewport_size().width);
         let height = f32::from(window.viewport_size().height);
-        let dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
-        let (bg, ink, surface) = if dark {
-            (0x162632, 0xeaf0f4, 0x20323d)
-        } else {
-            (0xf2f5f6, 0x183341, 0xffffff)
-        };
+        let t = theme(window);
         let focus = self.focused(window);
         if let Some(pos) = focus
             && pos.list != List::Dock
         {
             self.active = pos.list;
         }
-        let (cols, rows) = self.draft.snapshot().grid(self.active);
-        let dock = self.draft.snapshot().grid(List::Dock).0;
-        let pitch = ((height - 264.) / (rows + 1) as f32)
-            .min(74.)
-            .min((width - 130.) / cols.max(dock) as f32)
-            .max(1.);
-        self.columns = ((width - 16.) / (cols as f32 * pitch + 42.)).max(1.) as usize;
-        let lists = visible_pages(&self.draft, self.active, self.columns);
+        let snapshot = self.draft.snapshot();
+        let (cols, rows) = snapshot.grid(List::Page(0));
+        let dock = snapshot.grid(List::Dock).0;
+        // Zoom 1 fits one screen and its caption between the toolbar and the footer.
+        let fit = (height - TOOLBAR - FOOTER - 78.) / screen_factor(rows);
+        let pitch = (fit.min(88.) * self.zoom).max(8.);
+        let screen = screen_size(pitch, cols, rows, dock).0;
+        let gap = (pitch * 0.6).max(14.);
+        self.span = screen + gap;
+        self.columns = (((width - 80. + gap) / self.span) as usize).max(1);
+        self.slider = width - 16. - 28. - 6. - TRACK;
+        let lists = pages(&self.draft, self.active);
         let mut board = Board {
             pitch,
             target: self.hover.or(focus),
@@ -829,8 +1205,8 @@ impl Render for Editor {
             .flex()
             .flex_col()
             .items_center()
-            .bg(rgb(bg))
-            .text_color(rgb(ink))
+            .bg(rgb(t.bg))
+            .text_color(rgb(t.ink))
             .text_size(px(13.))
             .capture_key_down(cx.listener(Self::key));
         if self.sharing || self.profiles.is_some() || self.organizer.is_some() {
@@ -845,14 +1221,17 @@ impl Render for Editor {
                 .child(
                     row()
                         .w_full()
-                        .h(px(56.))
+                        .h(px(TOOLBAR))
                         .flex_none()
-                        .px_4()
+                        .pl(px(INSET))
+                        .pr(px(12.))
                         .gap_3()
-                        .bg(rgb(surface))
+                        .bg(rgb(t.bar))
+                        .border_b_1()
+                        .border_color(rgba(LINE))
                         .child(
                             div()
-                                .text_size(px(18.))
+                                .text_size(px(15.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(title),
                         )
@@ -861,6 +1240,7 @@ impl Render for Editor {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
+                                .text_color(rgb(t.muted))
                                 .child(self.connection.label().to_owned()),
                         )
                         .when(!self.sharing && self.share.is_some(), |el| {
@@ -875,7 +1255,14 @@ impl Render for Editor {
                 .child(panel);
         }
         app = app
-            .on_mouse_move(cx.listener(|this, _, _, cx| {
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                if this.zooming {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        this.zoom_at(event.position.x, cx);
+                    } else {
+                        this.zooming = false;
+                    }
+                }
                 if this.hover.take().is_some() {
                     cx.notify();
                 }
@@ -883,6 +1270,7 @@ impl Render for Editor {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, w, cx| {
+                    this.zooming = false;
                     if cx.has_active_drag() {
                         this.clear(w, cx);
                     }
@@ -891,103 +1279,134 @@ impl Render for Editor {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _, w, cx| {
+                    this.zooming = false;
                     if cx.has_active_drag() {
                         this.clear(w, cx);
                     }
                 }),
             )
-            .child(self.toolbar(&changes, cx).bg(rgb(surface)))
-            .child(self.navigation(&changes, width, cx));
+            .child(self.toolbar(&changes, t, width, cx));
         if self.review.is_some() {
-            app = app.child(self.details(&changes, height - 265., cx));
+            app = app.child(self.details(&changes, height - TOOLBAR - FOOTER - 110., cx));
         } else {
-            app = app
-                .child(
-                    row()
-                        .flex_1()
-                        .justify_center()
-                        .gap(px(22.))
-                        .children(lists.iter().map(|&list| {
-                            let title = self.title(list);
-                            let count = self.draft.layout()[&list].len();
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(7.))
-                                .w(px(cols as f32 * pitch + 20.))
-                                .child(
-                                    row()
-                                        .w_full()
-                                        .justify_between()
-                                        .px_2()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .id(format!("title-{list:?}"))
-                                                .role(Role::Heading)
-                                                .aria_label(title.clone())
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(15.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(title),
-                                        )
-                                        .child(if changed.contains(&list) {
-                                            format!("{count} items · edited")
-                                        } else {
-                                            format!("{count} items")
-                                        }),
-                                )
-                                .child(self.grid(list, &board, cx))
-                        })),
+            let fits = lists.len() as f32 * self.span - gap + 80. <= width;
+            let strip = row()
+                .id("strip")
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .gap(px(gap))
+                .px(px(40.))
+                .when(fits, |strip| strip.justify_center())
+                .overflow_x_scroll()
+                .track_scroll(&self.scroll)
+                // shortcut: scrolls only while the pointer moves near an edge, add a timer if holding still should keep going.
+                .on_drag_move(
+                    cx.listener(|this, event: &DragMoveEvent<PlacementId>, _, cx| {
+                        let (at, bounds) = (event.event.position, event.bounds);
+                        if !bounds.contains(&at) {
+                            return;
+                        }
+                        let step = if at.x < bounds.left() + px(56.) {
+                            px(18.)
+                        } else if at.x > bounds.right() - px(56.) {
+                            px(-18.)
+                        } else {
+                            return;
+                        };
+                        let mut offset = this.scroll.offset();
+                        offset.x = (offset.x + step)
+                            .max(-this.scroll.max_offset().x)
+                            .min(px(0.));
+                        this.scroll.set_offset(offset);
+                        cx.notify();
+                    }),
                 )
-                .child(
-                    row()
-                        .gap_3()
-                        .mb_3()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(
-                            if changed.contains(&List::Dock) {
-                                "Dock · edited"
-                            } else {
-                                "Dock"
-                            },
-                        ))
-                        .child(self.grid(List::Dock, &board, cx)),
-                );
+                .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
+                    if let Some(path) = files.paths().first() {
+                        this.set_wallpaper(path, cx);
+                    }
+                }))
+                .children(lists.iter().map(|&list| {
+                    let title = self.title(list);
+                    let count = self.draft.layout()[&list].len();
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(self.screen(list, &board, cx))
+                        .child(
+                            row()
+                                .gap(px(8.))
+                                .text_size(px(12.))
+                                .child(
+                                    div()
+                                        .id(format!("title-{list:?}"))
+                                        .role(Role::Heading)
+                                        .aria_label(title.clone())
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(t.muted))
+                                        .child(format!("{count} items")),
+                                )
+                                .when(
+                                    changed.contains(&list) || changed.contains(&List::Dock),
+                                    |el| {
+                                        el.child(
+                                            div()
+                                                .text_color(rgb(t.warn))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(if changed.contains(&list) {
+                                                    "Edited"
+                                                } else {
+                                                    "Dock edited"
+                                                }),
+                                        )
+                                    },
+                                ),
+                        )
+                }));
+            app = app.child(strip);
         }
-        let hint = if self.connection.notice().is_empty() {
-            "1–9 pages · [ ] previous / next · D dock · Esc cancel"
-        } else {
-            self.connection.notice()
-        };
         app.child(
             div()
+                .relative()
                 .w_full()
-                .h(px(58.))
                 .flex_none()
-                .bg(rgb(surface))
-                .px_4()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap_1()
-                .child(
-                    div()
-                        .id("status")
-                        .role(Role::Status)
-                        .aria_label(status.clone())
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(status),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .line_height(px(14.))
-                        .max_h(px(28.))
-                        .overflow_hidden()
-                        .child(hint.to_owned()),
-                ),
+                // The message floats over the bottom of the canvas so the layout never jumps.
+                .when(!status.is_empty(), |el| {
+                    el.child(
+                        row()
+                            .absolute()
+                            .left_0()
+                            .bottom(px(FOOTER + 6.))
+                            .w_full()
+                            .px(px(40.))
+                            .justify_center()
+                            .child(
+                                div()
+                                    .id("status")
+                                    .role(Role::Status)
+                                    .aria_label(status.clone())
+                                    .max_w_full()
+                                    .truncate()
+                                    .px(px(12.))
+                                    .py(px(5.))
+                                    .rounded_full()
+                                    .bg(rgb(0x3a3a3c))
+                                    .shadow_md()
+                                    .text_color(rgb(WHITE))
+                                    .text_size(px(12.))
+                                    .child(status),
+                            ),
+                    )
+                })
+                .child(self.footer(t, cx)),
         )
     }
 }

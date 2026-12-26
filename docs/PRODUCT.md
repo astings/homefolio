@@ -40,6 +40,6 @@ A useful proposal names the apps assigned to each page, flags ambiguous apps and
 ## Proposed first-release limits
 
 - One trusted iPhone at a time, USB, macOS, local profiles and backups. Direct download with Developer ID signing, notarization and signed automatic updates. Verify supported iOS and macOS versions before advertising them.
-- Preserve existing widgets, stacks, web clips, gaps and hidden state where proven possible. Creating widgets, changing wallpaper, Wi-Fi, iPad and cross-device profile migration can wait. A feature outside editing scope still matters for preservation.
+- Preserve existing widgets, stacks, web clips, gaps and hidden state where proven possible. Creating widgets, changing the wallpaper on the phone, Wi-Fi, iPad and cross-device profile migration can wait. A feature outside editing scope still matters for preservation. The editor can display a picture chosen on the Mac behind the pages. It stays local.
 - Prefer local category information and user corrections. Distinguish App Store genres from actual iOS groupings. Ask before any external lookup that shares app identifiers. Defer usage-based sorting until a suitable data source and privacy model are established.
 - MCP starts with draft access only. Explain that an external client may forward shared data to a model provider. Limit access to the chosen draft and the metadata needed to arrange it. No device writes, raw device identifiers, backups or icon files through MCP in this first version.
