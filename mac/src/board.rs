@@ -1,8 +1,8 @@
 use super::*;
 use gpui::{
     AnimationExt, ClickEvent, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseButton,
-    MouseDownEvent, ObjectFit, PathPromptOptions, Role, Stateful, WindowAppearance, div, img, rgb,
-    rgba,
+    MouseDownEvent, ObjectFit, PathPromptOptions, Role, Stateful, WindowAppearance, deferred, div,
+    img, rgb, rgba,
 };
 use homefolio::{Change, usb::Backdrop};
 use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt, path::Path};
@@ -21,7 +21,7 @@ pub(super) const LINE: u32 = 0x7f7f7f40;
 const DANGER: u32 = 0xd93025;
 const FILL: u32 = 0x7f7f7f2e;
 const FILL_HOVER: u32 = 0x7f7f7f4d;
-const WHITE: u32 = 0xffffff;
+pub(super) const WHITE: u32 = 0xffffff;
 const TOOLBAR: f32 = 52.;
 const FOOTER: f32 = 36.;
 // Space kept clear for the window's traffic lights.
@@ -31,7 +31,7 @@ const KNOB: f32 = 12.;
 pub(super) const ZOOM_MIN: f32 = 0.35;
 // Row height and icon size relative to the cell width.
 pub(super) const ROW: f32 = 1.14;
-const ICON: f32 = 0.76;
+pub(super) const ICON: f32 = 0.76;
 
 pub(super) struct Theme {
     bg: u32,
@@ -239,15 +239,15 @@ fn badge(n: usize) -> Div {
 }
 
 // Where one list is drawn inside a screen. `host` marks a dock copy on a page other than the active one.
-struct Frame {
-    x: f32,
-    y: f32,
-    pitch: f32,
-    cell_h: f32,
-    labels: bool,
-    host: Option<List>,
+pub(super) struct Frame {
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) pitch: f32,
+    pub(super) cell_h: f32,
+    pub(super) labels: bool,
+    pub(super) host: Option<List>,
     // Side panels lay tiles out in reading order so a scroll handle can find them.
-    flow: bool,
+    pub(super) flow: bool,
 }
 
 // A whole page being dragged to a new position, by its number.
@@ -304,7 +304,7 @@ pub(super) enum Popup {
     Wallpaper,
 }
 
-type Run = Box<dyn Fn(&mut Editor, &mut Window, &mut Context<Editor>)>;
+pub(super) type Run = Box<dyn Fn(&mut Editor, &mut Window, &mut Context<Editor>)>;
 
 #[derive(Default)]
 pub(super) struct Board {
@@ -320,7 +320,11 @@ pub(super) struct Board {
     // The selection would move. Its own tiles fade so the outlines read.
     moving: bool,
     // A sheet covers the pages, so their icons leave the tab order.
-    inert: bool,
+    pub(super) inert: bool,
+    // Option is held: dropping an app on another makes a folder.
+    pub(super) option: bool,
+    // Search matches, and the one stepped to.
+    found: Vec<Position>,
 }
 
 impl Editor {
@@ -336,7 +340,7 @@ impl Editor {
             && self.is_folder(id)
             && !self.selected.iter().any(|&item| self.is_folder(item))
         {
-            let list = List::Folder(id, 0);
+            let list = List::Folder(id, self.draft.folder_pages(id) - 1);
             Position {
                 list,
                 index: self.draft.layout()[&list].len(),
@@ -359,12 +363,15 @@ impl Editor {
             }
             let found = matches(&self.draft, query);
             if let Some(&pos) = found.get(self.result) {
+                let place = match pos.list {
+                    List::Folder(id, page) => format!("in {}, page {}", self.name(id), page + 1),
+                    _ => self.location(pos),
+                };
                 return format!(
-                    "{} of {}   {} · {}   ↑ ↓ cycle · Return to focus",
+                    "{} of {}   {} · {place}   ↑ ↓ cycle · Return to focus",
                     self.result + 1,
                     found.len(),
                     self.name(self.item(pos).unwrap()),
-                    self.location(pos)
                 );
             }
             return "No match · Try another name".into();
@@ -382,6 +389,14 @@ impl Editor {
                 };
                 let anchor = self.anchor.filter(|a| dragging && a.0 == pos.list);
                 let edge = self.edge.filter(|&(at, _)| dragging && at == pos);
+                if let Some(ids) = self.option_folder(pos).filter(|_| board.option && dragging) {
+                    let names: Vec<_> = ids.iter().map(|&id| self.name(id)).collect();
+                    return match names.as_slice() {
+                        [a, b] => format!("New folder with {a} and {b}"),
+                        [a, rest @ ..] => format!("New folder with {a} and {} others", rest.len()),
+                        _ => String::new(),
+                    };
+                }
                 let proposed = match (anchor, edge) {
                     (Some((list, row, column)), _) => {
                         board.anchor = Some((row, column));
@@ -446,7 +461,12 @@ impl Editor {
         self.status.clone()
     }
 
-    fn target(&self, el: Stateful<Div>, pos: Position, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn target(
+        &self,
+        el: Stateful<Div>,
+        pos: Position,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         el.on_mouse_move(
             cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
                 if event.pressed_button.is_some() && !cx.has_active_drag() {
@@ -467,18 +487,23 @@ impl Editor {
             match (anchor, this.edge.take().filter(|e| e.0 == pos)) {
                 (Some(cell), _) => this.place_at_cell(cell, window, cx),
                 (None, Some((_, after))) => this.insert(pos, after, window, cx),
-                (None, None) => this.place(this.drop_at(pos), window, cx),
+                (None, None) => match this.option_folder(pos) {
+                    Some(ids) if window.modifiers().alt => this.new_folder(ids, window, cx),
+                    _ => this.place(this.drop_at(pos), window, cx),
+                },
             }
         }))
     }
 
-    fn folder(&self, id: PlacementId, side: f32) -> Div {
+    pub(super) fn folder(&self, id: PlacementId, side: f32) -> Div {
         let pitch = side * 0.29;
         let mut folder = div()
+            .relative()
             .size(px(side))
             .flex_none()
             .rounded(px(side * 0.23))
-            .bg(rgba(0xffffff59));
+            .bg(rgba(0xffffff59))
+            .child(folder::count_badge(self.folder_apps(id).len(), side));
         for (i, &item) in self.draft.layout()[&List::Folder(id, 0)]
             .iter()
             .take(9)
@@ -604,7 +629,7 @@ impl Editor {
     }
 
     // A tile, sliding from its previous cell when the last edit moved it within its list.
-    fn tile(
+    pub(super) fn tile(
         &self,
         pos: Position,
         cell: &homefolio::Cell,
@@ -657,6 +682,13 @@ impl Editor {
         match (pos.list, id) {
             (List::Page(_), None) => format!("Empty, {}", self.location(pos)),
             (List::Page(_), Some(_)) => format!("{name}{kind}, {}", self.location(pos)),
+            (List::Folder(folder, page), _) => format!(
+                "{name}, in {}, page {}, row {}, column {}",
+                self.name(folder),
+                page + 1,
+                cell.row + 1,
+                cell.column + 1
+            ),
             _ => format!(
                 "{name}{kind}, {}, row {}, column {}",
                 self.location(pos),
@@ -755,6 +787,10 @@ impl Editor {
         if board.target == Some(pos) && !self.selected.is_empty() {
             tile = tile.bg(rgba(0xffffff33));
         }
+        // The search match stepped to.
+        if self.query.is_some() && board.found.get(self.result) == Some(&pos) {
+            tile = tile.bg(rgba(0x0a7aff8c)).border_color(rgb(ACCENT));
+        }
         let mut tile = self.target(tile, pos, cx);
         // A dragged widget lands with its top-left cell where the card's top-left cell is,
         // wherever it was grabbed. The tile under the pointer measures the cells.
@@ -831,6 +867,14 @@ impl Editor {
                 )
             })
         };
+        if folder {
+            let found = board
+                .found
+                .iter()
+                .any(|at| matches!(at.list, List::Folder(f, _) if f == id));
+            let size = (width * side, height * frame.cell_h);
+            tile = self.folder_tile(tile, id, host, size, side, found, board, cx);
+        }
         let marker = |el: Div| el.absolute().top_0().right_0().size(px(18.)).rounded_full();
         if let Some(order) = self.selected.iter().position(|&item| item == id) {
             tile = tile
@@ -915,6 +959,8 @@ impl Editor {
                 this.grab = grab;
                 this.query = None;
                 this.hover = None;
+                this.held = None;
+                this.peek = None;
                 this.anchor = None;
                 this.edge = None;
                 this.confirm_reset = false;
@@ -936,7 +982,7 @@ impl Editor {
         })
     }
 
-    // One iPhone screen: wallpaper, the page or an open folder, and the dock.
+    // One iPhone screen: wallpaper, the page and the dock.
     fn screen(&self, list: List, p: f32, board: &Board, cx: &mut Context<Self>) -> Div {
         let snapshot = self.draft.snapshot();
         let (columns, rows) = snapshot.grid(List::Page(0));
@@ -944,10 +990,6 @@ impl Editor {
         let (width, height) = screen_size(p, columns, rows, dock);
         let bar = (dock as f32 * p + 0.3 * p, 1.3 * p);
         let bar_top = height - 0.2 * p - bar.1;
-        let folder = match list {
-            List::Folder(id, _) => Some(id),
-            _ => None,
-        };
         let mut screen = div()
             .relative()
             .flex_none()
@@ -965,62 +1007,21 @@ impl Editor {
                     .object_fit(ObjectFit::Cover),
             )
             // A scrim keeps white labels readable on any wallpaper.
-            .child(div().absolute().size_full().rounded(px(p * 0.62)).bg(rgba(
-                if folder.is_some() {
-                    0x00000080
-                } else {
-                    0x00000030
-                },
-            )));
-        let frame = if let Some(id) = folder {
-            let (columns, rows) = snapshot.grid(list);
-            let panel = (
-                columns as f32 * p + 0.5 * p,
-                rows as f32 * ROW * p + 0.5 * p,
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(px(p * 0.62))
+                    .bg(rgba(0x00000030)),
             );
-            let (left, top) = ((width - panel.0) / 2., (bar_top - panel.1) / 2. + 0.3 * p);
-            screen = screen
-                .child(
-                    row()
-                        .absolute()
-                        .left_0()
-                        .top(px(top - 0.6 * p))
-                        .w_full()
-                        .justify_center()
-                        .text_color(rgb(WHITE))
-                        .text_size(px((p * 0.28).max(9.)))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.name(id).to_owned()),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top))
-                        .w(px(panel.0))
-                        .h(px(panel.1))
-                        .rounded(px(p * 0.5))
-                        .bg(rgba(0xffffff38)),
-                );
-            Frame {
-                x: left + 0.25 * p,
-                y: top + 0.25 * p,
-                pitch: p,
-                cell_h: ROW * p,
-                labels: true,
-                host: None,
-                flow: false,
-            }
-        } else {
-            Frame {
-                x: (width - columns as f32 * p) / 2.,
-                y: 0.5 * p,
-                pitch: p,
-                cell_h: ROW * p,
-                labels: true,
-                host: None,
-                flow: false,
-            }
+        let frame = Frame {
+            x: (width - columns as f32 * p) / 2.,
+            y: 0.5 * p,
+            pitch: p,
+            cell_h: ROW * p,
+            labels: true,
+            host: None,
+            flow: false,
         };
         for (index, cell) in self.draft.slots(list).iter().enumerate() {
             screen = screen.child(self.tile(Position { list, index }, cell, board, &frame, cx));
@@ -1055,7 +1056,7 @@ impl Editor {
 
     // Where the selection would land in one list, with a thinner outline where each item it
     // moves would go. A refused widget shows its footprint dashed with a lock.
-    fn outlines(&self, list: List, board: &Board, frame: &Frame) -> Vec<Div> {
+    pub(super) fn outlines(&self, list: List, board: &Board, frame: &Frame) -> Vec<Div> {
         let snapshot = self.draft.snapshot();
         let at = |cell: &homefolio::Cell| {
             div()
@@ -1159,7 +1160,7 @@ fn changed_lists(changes: &[Change]) -> BTreeSet<List> {
 }
 
 impl Editor {
-    fn glyph(&self, name: &'static str, color: u32) -> Arc<Image> {
+    pub(super) fn glyph(&self, name: &'static str, color: u32) -> Arc<Image> {
         self.glyphs[&(name, color)].clone()
     }
 
@@ -1390,12 +1391,13 @@ impl Editor {
                     },
                 )));
         }
+        let edits = changes.len() + self.draft.folder_edits().len();
         let summary = if self.review {
             "Back to layout".into()
-        } else if changes.is_empty() {
+        } else if edits == 0 {
             "Review".into()
         } else {
-            format!("Review · {}", changes.len())
+            format!("Review · {edits}")
         };
         bar.child(
             self.tool("library", "library", "App Library", false, t)
@@ -1441,7 +1443,7 @@ impl Editor {
             button("review", summary)
                 .track_focus(&self.review_focus)
                 .aria_keyshortcuts("Meta+I")
-                .when(!changes.is_empty() && !self.review, accent)
+                .when(edits > 0 && !self.review, accent)
                 .on_click(cx.listener(|this, _, w, cx| this.review(w, cx))),
         )
         .child(
@@ -1585,11 +1587,9 @@ impl Editor {
                     Box::new(move |this, _, cx| this.select(id, cx)),
                 ));
                 if folder {
-                    entries.push((
-                        "popup-open",
-                        "Open Folder".into(),
-                        Box::new(move |this, w, cx| this.jump(List::Folder(id, 0), w, cx)),
-                    ));
+                    entries.extend(self.folder_entries(id));
+                } else if let Some(entry) = self.new_folder_entry(id) {
+                    entries.push(entry);
                 }
                 if pos.list != List::Shelf {
                     entries.push((
@@ -1720,12 +1720,8 @@ impl Editor {
         cx.notify();
     }
 
-    // Page dots in the middle, the way out of a folder on the left and zoom on the right.
+    // Page dots in the middle, the wallpaper on the left and zoom on the right.
     fn footer(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
-        let parent = match self.active {
-            List::Folder(id, _) => Some(locate(&self.draft, id)),
-            _ => None,
-        };
         let part = (self.zoom - ZOOM_MIN) / (1. - ZOOM_MIN);
         row()
             .w_full()
@@ -1733,39 +1729,18 @@ impl Editor {
             .flex_none()
             .px(px(16.))
             .child(
-                row()
-                    .w(px(190.))
-                    .gap(px(4.))
-                    .child(
-                        self.tool("wallpaper", "photo", "Wallpaper", parent.is_none(), t)
-                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                                // A menu of one entry would only add a click.
-                                if let [(_, _, run)] = &this.popup_entries(Popup::Wallpaper)[..] {
-                                    run(this, window, cx);
-                                } else {
-                                    this.popup = Some((event.position(), Popup::Wallpaper));
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .when_some(parent, |el, parent| {
-                        let list = if parent.list == List::Dock {
-                            List::Page(0)
-                        } else {
-                            parent.list
-                        };
-                        let end = Position {
-                            list,
-                            index: self.draft.layout()[&list].len(),
-                        };
-                        let back =
-                            self.tool("back", "back", "Pages", true, t)
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    this.active = list;
-                                    this.go(parent, w, cx);
-                                }));
-                        el.child(self.target(back, end, cx))
-                    }),
+                row().w(px(190.)).gap(px(4.)).child(
+                    self.tool("wallpaper", "photo", "Wallpaper", true, t)
+                        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                            // A menu of one entry would only add a click.
+                            if let [(_, _, run)] = &this.popup_entries(Popup::Wallpaper)[..] {
+                                run(this, window, cx);
+                            } else {
+                                this.popup = Some((event.position(), Popup::Wallpaper));
+                            }
+                            cx.notify();
+                        })),
+                ),
             )
             .child(row().flex_1().min_w_0().justify_center().children(
                 pages(&self.draft, self.active).into_iter().map(|list| {
@@ -1879,6 +1854,8 @@ impl Editor {
     ) -> Div {
         self.review = true;
         let discard = self.confirm_reset;
+        let folders = self.folder_lines();
+        let edited = !changes.is_empty() || !folders.is_empty();
         // An empty page is all gaps, so any gap on a page covers both.
         let empty = after
             .iter()
@@ -1955,13 +1932,13 @@ impl Editor {
                             .min_w_0()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(17.))
-                            .child(if changes.is_empty() {
+                            .child(if !edited {
                                 "No changes yet".into()
                             } else {
                                 format!("{} changed positions", changes.len())
                             }),
                     )
-                    .when(!changes.is_empty() && !self.sharing, |el| {
+                    .when(edited && !self.sharing, |el| {
                         el.child(
                             button(
                                 "reset",
@@ -1991,6 +1968,22 @@ impl Editor {
                         .child(EMPTY_CELLS),
                 )
             })
+            .when(!folders.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .debug_selector(|| "folder-untested".into())
+                        .child(folder::UNTESTED),
+                )
+                .children(folders.into_iter().enumerate().map(|(i, line)| {
+                    div()
+                        .id(("folder-edit", i))
+                        .debug_selector(move || format!("folder-edit-{i}"))
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(line)
+                }))
+            })
             .child(list)
     }
 }
@@ -2002,7 +1995,7 @@ impl Render for Editor {
         let t = theme(window);
         let focus = self.focused(window);
         if let Some(pos) = focus
-            && canvas(pos.list)
+            && matches!(pos.list, List::Page(_))
         {
             self.active = pos.list;
         }
@@ -2049,6 +2042,11 @@ impl Render for Editor {
             insert: None,
             moving: false,
             inert: false,
+            option: window.modifiers().alt,
+            found: self
+                .query
+                .as_ref()
+                .map_or_else(Vec::new, |query| matches(&self.draft, query)),
         };
         let status = self.feedback(&mut board, cx.has_active_drag());
         let changes = self.draft.preview();
@@ -2064,7 +2062,9 @@ impl Render for Editor {
             .bg(rgb(t.bg))
             .text_color(rgb(t.ink))
             .text_size(px(13.))
-            .capture_key_down(cx.listener(Self::key));
+            .capture_key_down(cx.listener(Self::key))
+            // Option over a drop target changes what the drop does.
+            .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()));
         app = Self::commands(app, cx);
         // Panels and the review open as a sheet over the pages.
         let modal = self.sharing || self.profiles.is_some() || self.organizer.is_some();
@@ -2118,11 +2118,14 @@ impl Render for Editor {
                     }
                 }),
             )
+            // Released outside the window. The folder panel covers the root's hitbox too, so
+            // a release over it counts as outside: its own drop targets take that one.
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, w, cx| {
+                cx.listener(|this, event: &gpui::MouseUpEvent, w, cx| {
                     this.zooming = false;
-                    if cx.has_active_drag() {
+                    let window = gpui::Bounds::new(gpui::Point::default(), w.viewport_size());
+                    if cx.has_active_drag() && !window.contains(&event.position) {
                         this.clear(w, cx);
                     }
                 }),
@@ -2180,9 +2183,7 @@ impl Render for Editor {
                     ),
             );
         } else {
-            // Pages, not folder pages, end with a tile that adds one.
-            let adds = matches!(self.active, List::Page(_));
-            let fits = (lists.len() + usize::from(adds)) as f32 * self.span - gap + 80. <= room;
+            let fits = (lists.len() + 1) as f32 * self.span - gap + 80. <= room;
             let total = lists.len();
             // A caption dropped outside the strip leaves `page_drop` set. Draw it only mid-drag.
             let page_drop = self.page_drop.filter(|_| cx.has_active_drag());
@@ -2224,7 +2225,6 @@ impl Render for Editor {
                         .filter(|id| !id.is_gap())
                         .count();
                     let n = page_number(list);
-                    let page = matches!(list, List::Page(_));
                     div()
                         .id(("column", n))
                         .flex_none()
@@ -2234,7 +2234,7 @@ impl Render for Editor {
                         .gap(px(10.))
                         // A dragged caption over this page lands before it, or after it right
                         // of its middle. A 3-point bar in the gap shows where.
-                        .when(page, |column| {
+                        .map(|column| {
                             column
                                 .relative()
                                 .on_drag_move(cx.listener(
@@ -2280,7 +2280,7 @@ impl Render for Editor {
                             row()
                                 .id(("caption", n))
                                 .debug_selector(move || format!("caption-{n}"))
-                                .when(page, |caption| {
+                                .map(|caption| {
                                     caption
                                         .on_mouse_down(
                                             MouseButton::Right,
@@ -2335,7 +2335,7 @@ impl Render for Editor {
                                 )
                                 // Always visible, so deleting a page is findable without a
                                 // right-click.
-                                .when(page, |el| {
+                                .map(|el| {
                                     el.child(
                                         control(format!("page-menu-{n}"), "Page actions")
                                             .w(px(24.))
@@ -2355,39 +2355,37 @@ impl Render for Editor {
                                 }),
                         )
                 }))
-                .when(adds, |strip| {
-                    strip.child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(
-                                control("add-page", "Add page")
-                                    .w(px(screen))
-                                    .h(px(screen_h))
-                                    .justify_center()
-                                    .rounded(px(pitch * 0.4))
-                                    .border_2()
-                                    .border_dashed()
-                                    .border_color(rgba(LINE))
-                                    .text_color(rgb(t.muted))
-                                    .text_size(px(pitch * 0.5))
-                                    .hover(|s| s.bg(rgba(FILL_HOVER)))
-                                    .child("+")
-                                    .on_click(cx.listener(move |this, _, w, cx| {
-                                        this.add_page(total, w, cx);
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(rgb(t.muted))
-                                    .child("Add page"),
-                            ),
-                    )
-                });
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            control("add-page", "Add page")
+                                .w(px(screen))
+                                .h(px(screen_h))
+                                .justify_center()
+                                .rounded(px(pitch * 0.4))
+                                .border_2()
+                                .border_dashed()
+                                .border_color(rgba(LINE))
+                                .text_color(rgb(t.muted))
+                                .text_size(px(pitch * 0.5))
+                                .hover(|s| s.bg(rgba(FILL_HOVER)))
+                                .child("+")
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.add_page(total, w, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(t.muted))
+                                .child("Add page"),
+                        ),
+                );
             app = app.child(
                 div()
                     .flex()
@@ -2502,14 +2500,18 @@ impl Render for Editor {
                             })),
                     );
                 }
+                // Above the folder panel, which is drawn late too.
                 app = app.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .occlude()
-                        .child(card),
+                    deferred(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .occlude()
+                            .child(card),
+                    )
+                    .with_priority(3),
                 );
             }
             return app;

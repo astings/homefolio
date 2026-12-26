@@ -106,11 +106,10 @@ fn dragging_across_a_resize_can_cancel_or_drop_into_a_folder() {
     draw(cx);
     cx.simulate_mouse_up(travel, left, mods);
     editor.read_with(cx, |e, _| {
+        // A drop on a closed folder appends to its last page.
         let folder = e.draft.layout()[&List::Page(0)][0];
-        assert_eq!(
-            e.name(e.draft.layout()[&List::Folder(folder, 0)][2]),
-            "Camera"
-        );
+        let last = List::Folder(folder, e.draft.folder_pages(folder) - 1);
+        assert_eq!(e.name(*e.draft.layout()[&last].last().unwrap()), "Camera");
     });
 }
 
@@ -1184,4 +1183,333 @@ fn a_read_shows_one_loading_indicator_until_icons_arrive_or_eight_seconds_pass()
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(cx.debug_bounds("Page(0)-0").is_some());
+}
+
+fn travel(e: &Editor) -> PlacementId {
+    e.draft.layout()[&List::Page(0)][0]
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_open_folder_floats_beside_its_tile_and_the_pages_stay_usable() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let tile = cx.debug_bounds("Page(0)-0").unwrap();
+    cx.simulate_click(tile.center(), mods);
+    draw(cx);
+    let (folder, bus, gap) = editor.read_with(cx, |e, _| {
+        let folder = travel(e);
+        assert_eq!(e.open, Some((folder, 0)));
+        let page = &e.draft.layout()[&List::Page(0)];
+        let gap = page.iter().rposition(|id| id.is_gap()).unwrap();
+        (folder, e.draft.layout()[&List::Folder(folder, 0)][1], gap)
+    });
+    // Beside the folder, on the right, with every page still drawn under no scrim.
+    let panel = cx.debug_bounds("folder-panel").expect("panel");
+    assert!(panel.left() >= tile.right(), "{panel:?} {tile:?}");
+    assert!(cx.debug_bounds("Page(0)-3").is_some() && cx.debug_bounds("Page(1)-0").is_some());
+    assert!(panel.contains(&cx.debug_bounds("Folder(0)-0").unwrap().center()));
+    // Drag the second app out of the panel to an empty page cell.
+    let from = cx.debug_bounds("Folder(0)-1").unwrap().center();
+    let to = cx
+        .debug_bounds(format!("Page(0)-{gap}").leak())
+        .unwrap()
+        .center();
+    assert!(!panel.contains(&to));
+    cx.simulate_mouse_move(from, None, mods);
+    cx.simulate_mouse_down(from, left, mods);
+    cx.simulate_mouse_move(from + point(px(6.), px(2.)), Some(left), mods);
+    draw(cx);
+    cx.simulate_mouse_move(to, Some(left), mods);
+    draw(cx);
+    cx.simulate_mouse_up(to, left, mods);
+    draw(cx);
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.draft.layout()[&List::Page(0)][gap], bus);
+        // Clicking elsewhere on a page leaves the folder open.
+        assert_eq!(e.open, Some((folder, 0)));
+    });
+    let close = cx.debug_bounds("folder-close").unwrap().center();
+    cx.simulate_click(close, mods);
+    draw(cx);
+    assert!(cx.debug_bounds("folder-panel").is_none());
+    editor.update_in(cx, |e, window, _| {
+        assert_eq!(e.open, None);
+        assert_eq!(e.focused(window), Some(locate(&e.draft, folder)));
+    });
+    // A second click on the tile opens it, a third closes it.
+    for open in [true, false] {
+        cx.simulate_click(tile.center(), mods);
+        draw(cx);
+        assert_eq!(cx.debug_bounds("folder-panel").is_some(), open);
+    }
+}
+
+#[test]
+fn return_opens_a_focused_folder_arrows_move_inside_and_esc_returns_to_its_tile() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    cx.simulate_keystrokes("1 enter");
+    let folder = editor.update_in(cx, |e, window, _| {
+        let folder = travel(e);
+        let list = List::Folder(folder, 0);
+        assert_eq!(e.open, Some((folder, 0)));
+        assert_eq!(e.focused(window), Some(Position { list, index: 0 }));
+        let label = e.label(Position { list, index: 0 }, &e.draft.slots(list)[0]);
+        assert_eq!(label, "Tickets, in Travel, page 1, row 1, column 1");
+        folder
+    });
+    cx.simulate_keystrokes("right");
+    editor.update_in(cx, |e, window, _| {
+        let list = List::Folder(folder, 0);
+        assert_eq!(e.focused(window), Some(Position { list, index: 1 }));
+    });
+    cx.simulate_keystrokes("escape");
+    editor.update_in(cx, |e, window, _| {
+        assert_eq!(e.open, None);
+        assert_eq!(e.focused(window), Some(locate(&e.draft, folder)));
+    });
+}
+
+#[test]
+fn two_selected_apps_make_a_folder_named_inline_and_listed_in_the_review() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    let (folder, at) = editor.update_in(cx, |e, window, cx| {
+        let (camera, music) = (found(e, "Camera"), found(e, "Music"));
+        let (a, b) = (e.item(camera).unwrap(), e.item(music).unwrap());
+        e.select(a, cx);
+        e.select(b, cx);
+        let menu = e.popup_entries(board::Popup::Item(camera));
+        let (_, label, run) = menu
+            .iter()
+            .find(|entry| entry.0 == "popup-new-folder")
+            .unwrap();
+        assert_eq!(label, "New folder with 2 apps");
+        run(e, window, cx);
+        let folder = e.item(camera).unwrap();
+        let list = List::Folder(folder, 0);
+        assert_eq!(e.draft.layout()[&list], [a, b]);
+        assert!(e.item(music).is_none());
+        assert_eq!(e.open, Some((folder, 0)));
+        assert_eq!(e.naming, Some(("Folder".into(), true)));
+        assert_eq!(e.focused(window), Some(Position { list, index: 0 }));
+        (folder, camera)
+    });
+    // The first key replaces the selected default name.
+    cx.simulate_input("Daily");
+    cx.simulate_keystrokes("backspace y enter");
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.name(folder), "Daily");
+        assert_eq!(e.naming, None);
+        assert_eq!(e.status, "Renamed Folder to Daily");
+        assert_eq!(e.folder_lines(), ["New folder Daily with 2 apps"]);
+    });
+    cx.simulate_keystrokes("cmd-i");
+    draw(cx);
+    #[cfg(debug_assertions)]
+    assert!(
+        cx.debug_bounds("folder-untested").is_some() && cx.debug_bounds("folder-edit-0").is_some()
+    );
+    // Esc cancels a rename.
+    cx.simulate_keystrokes("escape");
+    editor.update(cx, |e, cx| e.start_naming(cx));
+    cx.simulate_keystrokes("x escape");
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.name(folder), "Daily");
+        assert_eq!(e.naming, None);
+    });
+    // The Edit menu shortcut does the same for the focused app.
+    cx.simulate_keystrokes("escape");
+    let journal = editor.update_in(cx, |e, window, cx| {
+        let at = found(e, "Journal");
+        e.go(at, window, cx);
+        at
+    });
+    cx.simulate_keystrokes("alt-cmd-n enter");
+    editor.read_with(cx, |e, _| {
+        let made = e.item(journal);
+        assert!(made.is_some_and(|id| e.is_folder(id) && id != travel(e)));
+        assert_eq!(e.folder_lines().len(), 2);
+    });
+    cx.simulate_keystrokes("cmd-z cmd-z cmd-z");
+    editor.read_with(cx, |e, _| {
+        assert!(e.draft.preview().is_empty() && e.draft.folder_edits().is_empty());
+        assert_eq!(e.open, None);
+        assert_eq!(e.name(e.item(at).unwrap()), "Camera");
+    });
+}
+
+#[test]
+fn ungrouping_a_folder_and_emptying_one_both_remove_its_tile() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        let at = found(e, "Design");
+        let design = e.item(at).unwrap();
+        let apps = e.folder_apps(design);
+        let menu = e.popup_entries(board::Popup::Item(at));
+        let ids: Vec<_> = menu.iter().map(|entry| entry.0).collect();
+        assert_eq!(
+            ids,
+            [
+                "popup-select",
+                "popup-open",
+                "popup-rename",
+                "popup-ungroup",
+                "popup-shelf"
+            ]
+        );
+        assert_eq!(menu[3].1, "Ungroup Design");
+        (menu[3].2)(e, window, cx);
+        assert!(!e.is_folder(design));
+        assert_eq!(e.item(at), Some(apps[0]));
+        assert_eq!(e.status, "Ungrouped Design");
+        assert_eq!(e.folder_lines(), ["Removed folder Design"]);
+
+        // Moving a folder's last apps out removes it and closes its panel.
+        let at = found(e, "Business");
+        let business = e.item(at).unwrap();
+        e.toggle_folder(business, window, cx);
+        assert_eq!(e.open, Some((business, 0)));
+        e.selected = e.folder_apps(business);
+        let end = e.draft.shelf().len();
+        e.place(
+            Position {
+                list: List::Shelf,
+                index: end,
+            },
+            window,
+            cx,
+        );
+        assert!(!e.is_folder(business));
+        assert_eq!(e.open, None);
+        assert_eq!(e.item(at), None);
+        assert!(!e.draft.layout().contains_key(&List::Folder(business, 0)));
+    });
+    draw(cx);
+}
+
+#[test]
+fn stepping_to_a_search_match_in_a_folder_opens_its_page_and_names_the_folder() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    cx.simulate_keystrokes("cmd-f");
+    cx.simulate_input("stays");
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        let folder = travel(e);
+        let list = List::Folder(folder, 1);
+        assert_eq!(e.open, Some((folder, 1)));
+        assert_eq!(e.focused(window), Some(Position { list, index: 0 }));
+        let status = e.feedback(&mut board::Board::default(), cx.has_active_drag());
+        assert!(status.contains("Stays · in Travel, page 2"), "{status}");
+    });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn option_dropping_an_app_on_another_makes_a_folder_of_both() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    let left = MouseButton::Left;
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    let (camera, music, at) = editor.read_with(cx, |e, _| {
+        let at = found(e, "Music");
+        (e.item(found(e, "Camera")).unwrap(), e.item(at).unwrap(), at)
+    });
+    let start = cx.debug_bounds("Page(0)-3").unwrap().center();
+    let over = cx
+        .debug_bounds(format!("Page(0)-{}", at.index).leak())
+        .unwrap()
+        .center();
+    cx.simulate_mouse_move(start, None, Modifiers::default());
+    cx.simulate_mouse_down(start, left, Modifiers::default());
+    cx.simulate_mouse_move(start + point(px(6.), px(2.)), Some(left), alt);
+    draw(cx);
+    cx.simulate_mouse_move(over, Some(left), alt);
+    draw(cx);
+    let status = editor.update(cx, |e, cx| {
+        let mut board = board::Board::default();
+        board.target = e.hover;
+        board.option = true;
+        e.feedback(&mut board, cx.has_active_drag())
+    });
+    assert_eq!(status, "New folder with Music and Camera");
+    cx.simulate_mouse_up(over, left, alt);
+    draw(cx);
+    editor.read_with(cx, |e, _| {
+        let folder = e.item(at).unwrap();
+        assert!(e.is_folder(folder));
+        assert_eq!(e.draft.layout()[&List::Folder(folder, 0)], [music, camera]);
+        assert_eq!(e.open, Some((folder, 0)));
+        assert_eq!(e.naming, Some(("Folder".into(), true)));
+    });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn resting_on_a_folder_previews_it_and_holding_a_dragged_app_over_it_opens_it() {
+    use gpui::{Modifiers, MouseButton, point};
+    use std::time::Duration;
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let wait = |cx: &mut VisualTestContext, ms| {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(ms));
+        draw(cx);
+    };
+    let folder = editor.read_with(cx, |e, _| travel(e));
+    let tile = cx.debug_bounds("Page(0)-0").unwrap().center();
+    let start = cx.debug_bounds("Page(0)-3").unwrap().center();
+    cx.simulate_mouse_move(tile, None, mods);
+    wait(cx, 300);
+    assert!(cx.debug_bounds("folder-peek").is_none());
+    wait(cx, 300);
+    assert_eq!(editor.read_with(cx, |e, _| e.peek), Some((folder, None)));
+    assert!(cx.debug_bounds("folder-peek").is_some());
+    cx.simulate_mouse_move(start, None, mods);
+    draw(cx);
+    assert!(cx.debug_bounds("folder-peek").is_none());
+
+    // Drag Camera over the folder. Leaving before 600 ms does nothing.
+    cx.simulate_mouse_down(start, left, mods);
+    cx.simulate_mouse_move(start + point(px(6.), px(2.)), Some(left), mods);
+    draw(cx);
+    cx.simulate_mouse_move(tile, Some(left), mods);
+    wait(cx, 300);
+    cx.simulate_mouse_move(start, Some(left), mods);
+    wait(cx, 400);
+    assert_eq!(editor.read_with(cx, |e, _| e.open), None);
+    cx.simulate_mouse_move(tile, Some(left), mods);
+    wait(cx, 650);
+    assert_eq!(editor.read_with(cx, |e, _| e.open), Some((folder, 0)));
+    // Placed precisely: on the panel's free cell.
+    let slot = cx.debug_bounds("Folder(0)-2").expect("panel open").center();
+    cx.simulate_mouse_move(slot, Some(left), mods);
+    draw(cx);
+    cx.simulate_mouse_up(slot, left, mods);
+    editor.read_with(cx, |e, _| {
+        assert_eq!(
+            e.name(e.draft.layout()[&List::Folder(folder, 0)][2]),
+            "Camera"
+        );
+    });
 }

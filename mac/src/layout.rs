@@ -18,12 +18,13 @@ pub fn name(draft: &Draft, id: PlacementId) -> &str {
     if id.is_gap() {
         return "Empty";
     }
-    let record = draft
-        .snapshot()
-        .record(id)
-        .unwrap()
-        .as_dictionary()
-        .unwrap();
+    if let Some(name) = draft.folder_name(id) {
+        return name;
+    }
+    // A created folder that is no longer in the layout has no record.
+    let Some(record) = draft.snapshot().record(id).and_then(Value::as_dictionary) else {
+        return "Folder";
+    };
     let text = |key| {
         record
             .get(key)
@@ -131,21 +132,17 @@ pub fn vertical_neighbor(slots: &[Cell], index: usize, down: bool) -> usize {
         .unwrap_or(index)
 }
 
-pub fn pages(draft: &Draft, active: List) -> Vec<List> {
+// The pages of the Home Screen, or of the folder `of` names.
+pub fn pages(draft: &Draft, of: List) -> Vec<List> {
     draft
         .layout()
         .keys()
         .copied()
-        .filter(|&list| match active {
+        .filter(|&list| match of {
             List::Folder(folder, _) => matches!(list, List::Folder(id, _) if id == folder),
             _ => matches!(list, List::Page(_)),
         })
         .collect()
-}
-
-// Lists drawn as screens in the strip, as opposed to the dock and the side panels.
-pub fn canvas(list: List) -> bool {
-    matches!(list, List::Page(_) | List::Folder(..))
 }
 
 pub fn page_number(list: List) -> usize {

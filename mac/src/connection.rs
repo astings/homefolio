@@ -255,7 +255,10 @@ fn artwork(draft: &Draft) -> Vec<(String, Vec<PlacementId>)> {
         .collect();
     let mut requests = BTreeMap::<_, Vec<_>>::new();
     for &id in draft.layout().values().flatten().filter(|id| !id.is_gap()) {
-        let item = snapshot.record(id).unwrap().as_dictionary().unwrap();
+        // A created folder has no record and no artwork.
+        let Some(item) = snapshot.record(id).and_then(Value::as_dictionary) else {
+            continue;
+        };
         if item.contains_key("gridSize") {
             continue;
         }

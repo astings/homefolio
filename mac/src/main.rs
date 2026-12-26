@@ -2,6 +2,7 @@ mod art;
 mod board;
 mod bridge;
 mod connection;
+mod folder;
 mod layout;
 mod mcp;
 mod organize;
@@ -18,7 +19,7 @@ use gpui::{
     WindowOptions, prelude::*, px, size,
 };
 use homefolio::{Draft, Error, Layout, List, PlacementId, Position};
-use layout::{canvas, destination, locate, matches, page_number, pages};
+use layout::{destination, locate, matches, page_number, pages};
 use std::{collections::BTreeMap, sync::Arc};
 
 // Menu commands. Each one replays the keystroke the editor already handles, so the menu bar,
@@ -67,6 +68,7 @@ commands! {
     "Edit" "Redo" "cmd-shift-z" Redo,
     "Edit" "Find…" "cmd-f" Find,
     "Edit" "Organize…" "cmd-o" Organize,
+    "Edit" "New Folder" "alt-cmd-n" NewFolder,
     "Edit" "Nudge Left" "cmd-left" NudgeLeft,
     "Edit" "Nudge Right" "cmd-right" NudgeRight,
     "Edit" "Nudge Up" "cmd-up" NudgeUp,
@@ -133,7 +135,17 @@ struct Editor {
     slides: BTreeMap<PlacementId, (isize, isize)>,
     slide: (std::time::Instant, usize),
     focus: BTreeMap<List, Vec<FocusHandle>>,
+    // The Home Screen page in view. Folders open in a panel and never become active.
     active: List,
+    // The folder whose panel is open, and its page.
+    open: Option<(PlacementId, usize)>,
+    // The open folder's name while it is edited, and whether all of it is selected.
+    naming: Option<(String, bool)>,
+    // A folder tile the pointer rests on, by dock copy, and the ticket of the timer that will
+    // open it during a drag or preview it otherwise.
+    held: Option<(PlacementId, Option<List>, usize)>,
+    ticket: usize,
+    peek: Option<(PlacementId, Option<List>)>,
     columns: usize,
     selected: Vec<PlacementId>,
     hover: Option<Position>,
@@ -190,6 +202,11 @@ impl Editor {
             slide: (std::time::Instant::now(), 0),
             focus: BTreeMap::new(),
             active: List::Page(0),
+            open: None,
+            naming: None,
+            held: None,
+            ticket: 0,
+            peek: None,
             columns: 1,
             selected: Vec::new(),
             hover: None,
@@ -228,6 +245,8 @@ impl Editor {
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.revoke();
         self.clear(window, cx);
+        self.open = None;
+        self.naming = None;
         self.focus.clear();
         self.load_wallpaper(cx);
         self.sync_slots(cx);
@@ -252,6 +271,8 @@ impl Editor {
         self.edge = None;
         self.popup = None;
         self.page_drop = None;
+        self.held = None;
+        self.peek = None;
         self.query = None;
         self.review = false;
         self.profiles = None;
@@ -312,7 +333,7 @@ impl Editor {
     }
 
     fn is_folder(&self, id: PlacementId) -> bool {
-        self.draft.layout().contains_key(&List::Folder(id, 0))
+        self.draft.folder_pages(id) > 0
     }
 
     // None for a gap or an append slot.
@@ -379,6 +400,17 @@ impl Editor {
             .flat_map(|items| items.iter().take(9).copied())
             .collect();
         ids.extend(thumbnails);
+        // The open folder's pages and a previewed folder's apps.
+        for folder in [self.open.map(|o| o.0), self.peek.map(|p| p.0)]
+            .into_iter()
+            .flatten()
+        {
+            ids.extend(
+                pages(&self.draft, List::Folder(folder, 0))
+                    .iter()
+                    .flat_map(|list| layout[list].iter().copied()),
+            );
+        }
         ids
     }
 
@@ -396,11 +428,19 @@ impl Editor {
         if !layout.contains_key(&self.active) {
             self.active = List::Page(self.draft.page_count() - 1);
         }
+        // An edit or undo can remove the open folder or its last pages.
+        self.open = self.open.and_then(|(id, page)| {
+            let pages = self.draft.folder_pages(id);
+            (pages > 0).then(|| (id, page.min(pages - 1)))
+        });
+        if self.open.is_none() {
+            self.naming = None;
+        }
         let mut cells = BTreeMap::new();
         for (&list, ids) in self.draft.layout() {
             let handles = self.focus.entry(list).or_default();
             handles.resize_with(ids.len() + 1, || cx.focus_handle().tab_stop(true));
-            if canvas(list) || list == List::Dock {
+            if !matches!(list, List::Library | List::Shelf) {
                 for (&id, cell) in ids.iter().zip(self.draft.slots(list)) {
                     if !id.is_gap() {
                         cells.insert(id, (list, cell.column as isize, cell.row as isize));
@@ -431,9 +471,20 @@ impl Editor {
 
     fn go(&mut self, pos: Position, window: &mut Window, cx: &mut Context<Self>) {
         match pos.list {
-            List::Page(_) | List::Folder(..) => {
+            List::Page(page) => {
                 self.active = pos.list;
-                self.scroll.scroll_to_item(page_number(pos.list));
+                self.scroll.scroll_to_item(page);
+            }
+            // Focus in a folder opens its panel and keeps its page in view.
+            List::Folder(id, page) => {
+                if self.open.is_none_or(|o| o.0 != id) {
+                    self.naming = None;
+                }
+                self.open = Some((id, page));
+                if let List::Page(n) = locate(&self.draft, id).list {
+                    self.active = List::Page(n);
+                    self.scroll.scroll_to_item(n);
+                }
             }
             List::Library => {
                 self.show_library = true;
@@ -530,7 +581,7 @@ impl Editor {
                 return;
             }
             if self.is_folder(id) && !insert {
-                self.jump(List::Folder(id, 0), window, cx);
+                self.toggle_folder(id, window, cx);
                 return;
             }
             if self.selected.is_empty() || self.selected.contains(&id) {
@@ -777,11 +828,8 @@ impl Editor {
             self.review(window, cx);
         } else if !self.selected.is_empty() {
             self.clear(window, cx);
-        } else if let List::Folder(id, _) = self.active {
-            self.go(locate(&self.draft, id), window, cx);
-            if matches!(self.active, List::Folder(..)) {
-                self.active = List::Page(0);
-            }
+        } else if self.open.is_some() {
+            self.close_folder(window, cx);
         }
         cx.notify();
     }
@@ -791,6 +839,7 @@ impl Editor {
         let k = key.key.as_str();
         let shift = key.modifiers.shift;
         self.hover = None;
+        self.peek = None;
         if self.popup.take().is_some() {
             cx.notify();
             if k == "escape" {
@@ -799,6 +848,11 @@ impl Editor {
         }
         if key.modifiers.platform && matches!(k, "q" | "w") {
             window.remove_window();
+            return;
+        }
+        if self.naming.is_some() && !self.review && self.organizer.is_none() {
+            self.naming_key(event, cx);
+            window.prevent_default();
             return;
         }
         if self.profiles.is_some() {
@@ -868,6 +922,10 @@ impl Editor {
                 "up" => self.nudge(-1, 0, window, cx),
                 "down" => self.nudge(1, 0, window, cx),
                 "r" if !self.connection.busy() => self.read_usb(window, cx),
+                "n" if key.modifiers.alt => {
+                    let focused = self.focused(window).and_then(|pos| self.item(pos));
+                    self.new_folder(self.folder_candidates(focused), window, cx);
+                }
                 "v" if self.query.is_some() => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                         self.find(text.trim().to_owned(), 0, window, cx);
@@ -899,17 +957,8 @@ impl Editor {
                 }
                 "up" => offset = self.result as isize - 1,
                 "down" | "tab" => offset = self.result as isize + 1,
-                "backspace" => {
-                    query.pop();
-                }
-                "space" => query.push(' '),
-                _ => {
-                    if let Some(s) = &key.key_char {
-                        query.push_str(s);
-                    } else {
-                        return;
-                    }
-                }
+                _ if folder::type_text(&mut query, key, cx) => {}
+                _ => return,
             }
             self.find(query, offset, window, cx);
         } else if k == "tab" {
