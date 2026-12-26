@@ -6,7 +6,7 @@
 | --- | --- |
 | Last completed | [UI1](#2026-12-26--ui1-phase-3-menus-sheets-search-field-and-motion) · canvas redesign, shelf, App Library, menus and sheets merged into main. Simulated only. [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
 | Partial | [S09](#2026-12-26--s09-github-draft-release) · manual Mac draft workflow configured. Apple accepted build 4.1 signed on the Mac. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · check the [hosted run](https://github.com/astings/homefolio/actions/runs/51989910987) before any retry, then test the verified draft download on a clean Apple silicon Mac running macOS 26. |
+| Next | [S09](#2026-12-26--s09-hosted-keychain) · check the [Mac draft runs](https://github.com/astings/homefolio/actions/workflows/rehearsal.yml) for the keychain fix before retrying. Test the verified draft on a clean Mac. |
 | Active owner | Unclaimed |
 | Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. |
 
@@ -290,3 +290,11 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **Limits** — Icons slide after an edit lands. They do not yet make room while a drag hovers. The search field is key-driven with the caret fixed at the end and no input method editor. An edit made during a slide starts the next slide from the resting cell. The menu bar has no Hide, Services or Window menu. Menu items are not disabled when a command cannot run.
 
 **For S09** — The packaged app now has a menu bar. Recheck Quit, Close Window and the shortcuts in the signed bundle. The owner asked for a merge into main after Phase 3. Codex handed over main, and main was merged into this branch before the fast-forward. The packaged build, signing and the draft release were not rerun with the UI1 changes.
+
+### 2026-12-26 — S09 hosted keychain
+
+**Codex · partial · s09/hosted-keychain** — [Ordinary CI](https://github.com/astings/homefolio/actions/runs/51990301298) passed. The [first draft run](https://github.com/astings/homefolio/actions/runs/51989910987) timed out waiting for a runner. Attempt 2 at `fb0e01d` passed the build, draft transfer, checksum and removal of the temporary file. Anonymous draft access returned 404. Import succeeded but codesign could not find the identity. No Apple submission. Draft 5.2 is empty.
+
+**Checks** — Based on the [runner setup](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications), [signing](../mac/sign.sh) now adds the temporary keychain to the disposable runner's search list. A simulation rejected a self-hosted runner and a mismatched team, reproduced the failed lookup and passed signing, mock notarization and cleanup with the new lookup. Bash syntax, workflow assertions, relative links and whitespace checks passed.
+
+**For S09** — Use the next verified draft for the [clean Mac checklist](RELEASE.md#check-the-downloaded-candidate), including the UI1 menu checks above. Leave drafts unpublished.
