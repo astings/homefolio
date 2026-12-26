@@ -98,12 +98,18 @@ async fn read_and_watch(
                 .device
                 .as_ref()
                 .is_some_and(|(key, _)| *key == phone.key);
-            if replace_draft(&editor.draft, &source, same_phone)? {
-                let snapshot = Snapshot::parse_named(source, &phone.names)
-                    .map_err(|_| "Unsupported layout. The current draft was kept.")?;
+            let snapshot = match replace_draft(&editor.draft, &source, same_phone)? {
+                true => Some(
+                    Snapshot::parse_named(source, &phone.names)
+                        .map_err(|_| "Unsupported layout. The current draft was kept.")?,
+                ),
+                false => None,
+            };
+            // Set first: installing loads the wallpaper saved for this phone.
+            editor.connection.device = Some((phone.key.clone(), phone.label.clone()));
+            if let Some(snapshot) = snapshot {
                 editor.install(Draft::new(snapshot), window, cx);
             }
-            editor.connection.device = Some((phone.key.clone(), phone.label.clone()));
             editor.connection.busy = false;
             editor.connection.notice = "USB · Loading icons";
             cx.notify();
@@ -111,15 +117,16 @@ async fn read_and_watch(
         })
         .map_err(|_| "Window closed")??;
 
-    // One read of the wallpaper before the icons. A miss only sets a notice. A lost
-    // stream surfaces as the first icon read failing, so it is not lost here.
+    // One read of the wallpaper before the icons. A miss only sets a notice. `Err` means the
+    // session could not continue, so the read ends with that message.
     let wallpaper;
     (phone, wallpaper) = executor
         .spawn(async move {
-            let wallpaper = phone.wallpaper().ok().flatten();
+            let wallpaper = phone.wallpaper();
             (phone, wallpaper)
         })
         .await;
+    let wallpaper = wallpaper?;
     this.update(cx, |editor, cx| {
         match wallpaper {
             Some(png) => editor.save_phone_wallpaper(png),

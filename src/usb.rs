@@ -56,15 +56,23 @@ fn wait<T>(
     })
 }
 
+// The stream or the attachment broke. Anything else is a completed reply.
+fn transport(error: &IdeviceError) -> bool {
+    matches!(
+        error,
+        IdeviceError::DeviceNotFound
+            | IdeviceError::Usbmuxd(UsbmuxdError::BadDevice)
+            | IdeviceError::NoEstablishedConnection
+            | IdeviceError::Socket(_)
+    )
+}
+
 fn failure(error: IdeviceError, fallback: &'static str) -> &'static str {
     match error {
+        error if transport(&error) => LOST,
         IdeviceError::DeviceLocked | IdeviceError::GetProhibited => UNLOCK,
         IdeviceError::UnknownErrorType(s) if s.starts_with("PasswordProtected") => UNLOCK,
         IdeviceError::InvalidHostID | IdeviceError::SessionInactive => TRUST,
-        IdeviceError::DeviceNotFound
-        | IdeviceError::Usbmuxd(UsbmuxdError::BadDevice)
-        | IdeviceError::NoEstablishedConnection
-        | IdeviceError::Socket(_) => LOST,
         _ => fallback,
     }
 }
@@ -168,10 +176,14 @@ fn names(inventory: &mut [Value]) -> BTreeMap<String, String> {
 
 type Read = (SpringBoardServicesClient, Value, BTreeMap<String, String>);
 
-async fn snapshot(provider: &UsbmuxdProvider) -> Result<Read> {
-    let mut board = SpringBoardServicesClient::connect(provider)
+async fn springboard(provider: &UsbmuxdProvider) -> Result<SpringBoardServicesClient> {
+    SpringBoardServicesClient::connect(provider)
         .await
-        .map_err(|e| failure(e, "Cannot open SpringBoard. Unlock the iPhone and retry"))?;
+        .map_err(|e| failure(e, "Cannot open SpringBoard. Unlock the iPhone and retry"))
+}
+
+async fn snapshot(provider: &UsbmuxdProvider) -> Result<Read> {
+    let mut board = springboard(provider).await?;
     let state = board
         .get_icon_state(Some("2"))
         .await
@@ -275,35 +287,60 @@ impl Phone {
         Ok(result)
     }
 
-    /// The Home Screen wallpaper preview. Missing or refused is `Ok(None)`.
-    /// A timeout or transport failure ends the session, as `icon` does.
+    /// The Home Screen wallpaper preview. Missing, refused or unreadable is `Ok(None)`.
+    /// After a timeout or a broken stream it opens a fresh SpringBoard client so the icon
+    /// reads can go on. `Err` only when that fails.
     pub fn wallpaper(&mut self) -> Result<Option<Vec<u8>>> {
+        self.wallpaper_within(Duration::from_secs(3), |phone| {
+            wait(&phone.runtime, Duration::from_secs(12), async {
+                let device = phone.current().await?;
+                springboard(&device.to_provider(UsbmuxdAddr::default(), "homefolio"))
+                    .await
+                    .map_err(|e| match e {
+                        LOST | UNLOCK | TRUST => e,
+                        _ => WALLPAPER,
+                    })
+            })
+        })
+    }
+
+    fn wallpaper_within(
+        &mut self,
+        limit: Duration,
+        reconnect: impl FnOnce(&Self) -> Result<SpringBoardServicesClient>,
+    ) -> Result<Option<Vec<u8>>> {
         let mut board = self.board.take().ok_or(LOST)?;
-        let result = wait(&self.runtime, Duration::from_secs(3), async {
-            let reply = board.get_home_screen_wallpaper_preview_pngdata().await;
-            // ponytail: a failure here says "icons"; give `artwork` a message if that confuses.
-            artwork_within(reply, SCREEN_SIDE, SCREEN_BYTES)
-        })?;
-        self.board = Some(board);
-        Ok(result)
+        let reply = wait(&self.runtime, limit, async {
+            Ok(board.get_home_screen_wallpaper_preview_pngdata().await)
+        });
+        match reply {
+            Ok(Ok(bytes)) => {
+                self.board = Some(board);
+                Ok(png_within(&bytes, SCREEN_SIDE, SCREEN_BYTES).map(|_| bytes))
+            }
+            Ok(Err(error)) if !transport(&error) => {
+                self.board = Some(board);
+                Ok(None)
+            }
+            // A late reply on this stream could be mistaken for the next icon. Drop it.
+            _ => {
+                drop(board);
+                self.board = Some(reconnect(self)?);
+                Ok(None)
+            }
+        }
     }
 }
+
+const WALLPAPER: &str = "Cannot read the wallpaper. Unlock the iPhone and retry";
 
 // A wallpaper preview is a whole screen, so it gets a wider bound than an icon.
 const SCREEN_SIDE: u32 = 4096;
 const SCREEN_BYTES: usize = 16 * 1024 * 1024;
 
 fn artwork(reply: std::result::Result<Vec<u8>, IdeviceError>) -> Result<Option<Vec<u8>>> {
-    artwork_within(reply, 1024, 4 * 1024 * 1024)
-}
-
-fn artwork_within(
-    reply: std::result::Result<Vec<u8>, IdeviceError>,
-    side: u32,
-    len: usize,
-) -> Result<Option<Vec<u8>>> {
     match reply {
-        Ok(bytes) => Ok(png_within(&bytes, side, len).map(|_| bytes)),
+        Ok(bytes) => Ok(png_size(&bytes).map(|_| bytes)),
         Err(IdeviceError::UnexpectedResponse(_) | IdeviceError::NotFound) => Ok(None),
         // idevice 0.1.68 returns the raw NotFound code with an optional error description.
         Err(IdeviceError::UnknownErrorType(s))
@@ -431,49 +468,96 @@ mod tests {
         assert!(phone.board.is_none());
     }
 
+    // A fake SpringBoard client and the server end that sends its replies.
+    fn fake() -> (SpringBoardServicesClient, tokio::io::DuplexStream) {
+        let (client, server) = tokio::io::duplex(1 << 20);
+        let board = SpringBoardServicesClient::new(idevice::Idevice::new(Box::new(client), "test"));
+        (board, server)
+    }
+
+    fn reply(runtime: &Runtime, server: &mut tokio::io::DuplexStream, reply: Dictionary) {
+        let mut bytes = Vec::new();
+        Value::Dictionary(reply)
+            .to_writer_binary(&mut bytes)
+            .unwrap();
+        runtime.block_on(async {
+            server.write_u32(bytes.len() as u32).await.unwrap();
+            server.write_all(&bytes).await.unwrap();
+        });
+    }
+
     #[test]
-    fn fake_springboard_wallpaper_is_png_or_none_and_a_lost_stream_ends_the_session() {
+    fn fake_springboard_wallpaper_failures_keep_the_session_for_icons() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
             .unwrap();
-        let (client, mut server) = tokio::io::duplex(1 << 20);
+        let (board, mut server) = fake();
         let mut phone = Phone {
             key: DeviceKey("synthetic".into()),
             label: "Example".into(),
             source: Value::Array(Vec::new()),
             names: BTreeMap::new(),
             device_id: 1,
-            board: Some(SpringBoardServicesClient::new(idevice::Idevice::new(
-                Box::new(client),
-                "test",
-            ))),
+            board: Some(board),
             runtime,
         };
+        let limit = Duration::from_millis(100);
+        let unused = |_: &Phone| -> Result<SpringBoardServicesClient> { panic!("kept") };
         // A preview is a whole screen, far larger than an icon.
         let mut screen = ICON.to_vec();
         screen[16..24].copy_from_slice(&[0, 0, 4, 146, 0, 0, 9, 228]);
         let data = |bytes: &[u8]| Dictionary::from_iter([("pngData", Value::Data(bytes.to_vec()))]);
-        for reply in [
+        let icon = data(ICON);
+        for answer in [
             data(&screen),
             data(b"junk"),
             Dictionary::from_iter([("Error", "NotFound")]),
+            // Any other completed error keeps the client too.
+            Dictionary::from_iter([("Error", "PasswordProtected")]),
+            Dictionary::from_iter([("Error", "Unexpected")]),
+            icon.clone(),
         ] {
-            let mut bytes = Vec::new();
-            Value::Dictionary(reply)
-                .to_writer_binary(&mut bytes)
-                .unwrap();
-            phone.runtime.block_on(async {
-                server.write_u32(bytes.len() as u32).await.unwrap();
-                server.write_all(&bytes).await.unwrap();
-            });
+            reply(&phone.runtime, &mut server, answer);
         }
-        assert_eq!(phone.wallpaper(), Ok(Some(screen)));
-        assert_eq!(phone.wallpaper(), Ok(None));
-        assert_eq!(phone.wallpaper(), Ok(None));
-        drop(server);
-        assert_eq!(phone.wallpaper(), Err(LOST));
+        assert_eq!(
+            phone.wallpaper_within(limit, unused),
+            Ok(Some(screen.clone()))
+        );
+        for _ in 0..4 {
+            assert_eq!(phone.wallpaper_within(limit, unused), Ok(None));
+        }
+        assert_eq!(phone.icon("example.icon"), Ok(Some(ICON.to_vec())));
+
+        // No reply in time: the stream is dropped and a fresh client continues.
+        let (fresh, mut next) = fake();
+        let mut fresh = Some(fresh);
+        assert_eq!(
+            phone.wallpaper_within(limit, |_| Ok(fresh.take().unwrap())),
+            Ok(None)
+        );
+        // The old stream is closed, so a late reply on it can never be read.
+        let late = phone.runtime.block_on(server.write_u32(1));
+        assert!(late.is_err());
+        reply(&phone.runtime, &mut next, icon.clone());
+        assert_eq!(phone.icon("example.icon"), Ok(Some(ICON.to_vec())));
+
+        // A broken stream reconnects the same way.
+        drop(next);
+        let (fresh, mut last) = fake();
+        let mut fresh = Some(fresh);
+        assert_eq!(
+            phone.wallpaper_within(limit, |_| Ok(fresh.take().unwrap())),
+            Ok(None)
+        );
+        reply(&phone.runtime, &mut last, icon);
+        assert_eq!(phone.icon("example.icon"), Ok(Some(ICON.to_vec())));
+
+        // If reconnecting fails, the session ends with that error, as an icon read would.
+        drop(last);
+        assert_eq!(phone.wallpaper_within(limit, |_| Err(LOST)), Err(LOST));
         assert!(phone.board.is_none());
+        assert_eq!(phone.wallpaper(), Err(LOST));
     }
 
     #[test]
