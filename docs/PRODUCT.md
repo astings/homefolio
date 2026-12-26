@@ -33,7 +33,7 @@ A useful proposal names the apps assigned to each page, flags ambiguous apps and
 **Save Profile** records a reusable arrangement on the Mac. **Apply to iPhone** changes the selected phone. **Restore** prepares a recovery draft from the automatic backup taken before an earlier write. Keep these actions distinct.
 
 1. Bind review to the selected phone, last read and exact draft. Re-read before writing. If the device, layout, inventory or reviewed draft changed, stop and show the conflict. Skip writes for unchanged drafts.
-2. Check capacity, item identity and placement, folder membership, dock order and items that must stay off the pages. Preserve unknown data. Block writes when the layout cannot be represented safely. Explain what cannot be observed, including gaps or hidden pages, before offering Apply.
+2. Check capacity, item identity and placement, folder membership, dock order and items that must stay off the pages. Block Apply while the shelf holds anything, because parked items have no place on the phone. Show every app moved into the App Library as a removal from the Home Screen. Preserve unknown data. Block writes when the layout cannot be represented safely. Explain what cannot be observed, including gaps or hidden pages, before offering Apply.
 3. Require explicit confirmation in the Mac app. Save and validate a durable local recovery snapshot before sending anything. A failed backup cancels the write. Keep earlier backups accessible during a restore.
 4. Send once and read again from the phone. Compare the full observable result with the approved draft. If different or uncertain, retain both versions, explain the difference and offer a fresh read. Never retry or roll back blindly. Restore goes through the same review and checks.
 

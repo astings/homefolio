@@ -28,6 +28,7 @@ pub(super) fn candidates(draft: &Draft, scope: Scope) -> Vec<PlacementId> {
             };
             if included
                 && draft.snapshot().movable(id)
+                && !draft.snapshot().widget(id)
                 && !draft.layout().contains_key(&List::Folder(id, 0))
             {
                 apps.push(id);

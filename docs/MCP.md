@@ -65,7 +65,7 @@ The client handles [initialization](https://modelcontextprotocol.io/specificatio
 }
 ```
 
-Page numbers and indexes start at zero. A list can be `"dock"`, a page like `{"page":4}` or a folder page like `{"folder":[2,0]}` for the first page of folder ID 2. Remove all sources before counting final list positions. Use each movable ID and destination at most once.
+Page numbers and indexes start at zero. A list can be `"dock"`, a page like `{"page":4}` or a folder page like `{"folder":[2,0]}` for the first page of folder ID 2. The App Library and the shelf are never shared, and widgets are reported as not movable. Remove all sources before counting final list positions. Use each movable ID and destination at most once.
 
 A successful proposal returns the share, revision and all `changes`, including displaced items. Files moves from page 2, index 8 to page 5, index 7.
 

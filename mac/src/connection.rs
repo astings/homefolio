@@ -99,7 +99,7 @@ async fn read_and_watch(
                 .as_ref()
                 .is_some_and(|(key, _)| *key == phone.key);
             if replace_draft(&editor.draft, &source, same_phone)? {
-                let snapshot = Snapshot::parse(source)
+                let snapshot = Snapshot::parse_named(source, &phone.names)
                     .map_err(|_| "Unsupported layout. The current draft was kept.")?;
                 editor.install(Draft::new(snapshot), window, cx);
             }
@@ -266,13 +266,14 @@ mod tests {
     }
 
     #[test]
-    fn icon_requests_cover_folders_and_repeated_placements_and_skip_unplaced_apps() {
+    fn icon_requests_cover_folders_repeated_placements_and_the_app_library() {
         let requests: BTreeMap<_, _> = artwork(&sample()).into_iter().collect();
-        assert_eq!(requests.len(), 6);
+        assert_eq!(requests.len(), 7);
         assert_eq!(requests["example.maps"].len(), 2);
         assert_ne!(requests["example.bus"], requests["example.trains"]);
         assert!(requests.contains_key("example.meter"));
         assert!(!requests.contains_key("example.opaque"));
-        assert!(!requests.contains_key("example.unplaced"));
+        // The App Library panel shows unplaced apps, so they need art too.
+        assert!(requests.contains_key("example.unplaced"));
     }
 }

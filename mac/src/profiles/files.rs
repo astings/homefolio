@@ -94,7 +94,8 @@ fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<Layout, String> {
     }
     let rows = data.get("lists").and_then(Value::as_array).ok_or(DAMAGED)?;
     let original = draft.snapshot().original();
-    if rows.len() != original.len() {
+    // Profiles saved before the App Library and shelf existed end at the last folder page.
+    if rows.len() != original.len() && rows.len() + 2 != original.len() {
         return Err(DAMAGED.into());
     }
     let slots: Vec<_> = original.values().flatten().copied().collect();
@@ -107,6 +108,9 @@ fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<Layout, String> {
             ids.push(*slots.get(slot).ok_or(DAMAGED)?);
         }
         target.insert(list, ids);
+    }
+    for (&list, ids) in original {
+        target.entry(list).or_insert_with(|| ids.clone());
     }
     draft.preview_layout(&target).map_err(|_| DAMAGED)?;
     Ok(target)

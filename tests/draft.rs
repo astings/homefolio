@@ -1,6 +1,6 @@
 use homefolio::{
     Change, Draft, Error,
-    List::{self, Dock, Folder, Page},
+    List::{self, Dock, Folder, Library, Page, Shelf},
     Position, Snapshot,
 };
 use plist::{Dictionary, Value};
@@ -88,15 +88,22 @@ fn round_trip_preserves_unknown_fields_and_separate_placements() {
             .iter()
             .any(|app| app.as_dictionary().unwrap()["CFBundleIdentifier"] == absent)
     );
-    for &id in draft.layout().values().flatten() {
-        let item = draft
-            .snapshot()
-            .record(id)
-            .unwrap()
-            .as_dictionary()
-            .unwrap();
-        assert_ne!(item.get("bundleIdentifier"), Some(&absent));
+    // An installed app with no icon waits in the App Library and stays out of the phone layout.
+    for (list, ids) in draft.layout() {
+        for &id in ids {
+            let item = draft
+                .snapshot()
+                .record(id)
+                .unwrap()
+                .as_dictionary()
+                .unwrap();
+            assert_eq!(
+                item.get("bundleIdentifier") == Some(&absent),
+                *list == Library
+            );
+        }
     }
+    assert_eq!(draft.layout()[&Library].len(), 1);
     let moved = state(&mut phone)[0].as_array_mut().unwrap().remove(0);
     state(&mut phone)[1].as_array_mut().unwrap().push(moved);
     assert_eq!(draft.materialize(), phone);
@@ -136,7 +143,7 @@ fn batch_preview_is_non_destructive_and_one_undo_restores_the_selection() {
     assert_eq!(draft.materialize(), fixture());
     assert!(draft.move_items(&[maps, maps], destination).is_err());
     let widget = draft.layout()[&Page(0)][1];
-    assert!(draft.move_items(&[calls, widget], destination).is_err());
+    assert!(draft.move_items(&[calls, widget], at(Dock, 0)).is_err());
     assert_eq!(draft.materialize(), fixture());
     assert!(draft.redo());
     assert_eq!(draft.preview(), predicted);
@@ -152,7 +159,7 @@ fn cells_use_the_same_geometry_as_validation() {
         (widget.row, widget.column, widget.width, widget.height),
         (0, 1, 2, 2)
     );
-    assert!(!draft.snapshot().movable(items[1]));
+    assert!(draft.snapshot().movable(items[1]) && draft.snapshot().widget(items[1]));
     assert!(draft.snapshot().movable(items[2]));
     assert_eq!(first[2].column, 3);
     assert_eq!(draft.slots(Page(1))[1].row, 2);
@@ -221,7 +228,6 @@ fn rejected_and_no_op_moves_preserve_redo_but_new_edits_replace_it() {
         assert!(draft.move_item(id, at(Dock, 0)).is_err());
     }
     for position in [
-        at(Page(0), 0),
         at(Page(1), 2),
         at(Folder(folder, 1), 1),
         at(Page(3), 0),
@@ -366,4 +372,65 @@ fn rejects_unrepresentable_snapshots() {
     let mut phone = fixture();
     metrics(&mut phone)["homeScreenIconRows"] = 0.into();
     assert!(Snapshot::parse(phone).is_err());
+}
+
+#[test]
+fn widgets_pages_the_shelf_and_the_app_library_move_without_rewriting_records() {
+    let mut draft = draft();
+    let first = draft.layout()[&Page(0)].clone();
+    let (folder, widget, maps) = (first[0], first[1], first[2]);
+    let unplaced = draft.layout()[&Library][0];
+
+    // A widget moves as one record between pages and the shelf, and nowhere else.
+    draft.move_item(widget, at(Page(0), 0)).unwrap();
+    assert_eq!(draft.slots(Page(0))[0].width, 2);
+    for list in [Dock, Folder(folder, 0)] {
+        assert_eq!(
+            draft.move_item(widget, at(list, 0)),
+            Err(Error::UnsupportedWidget(at(list, 0)))
+        );
+    }
+    assert_eq!(
+        draft.move_item(widget, at(Library, 0)),
+        Err(Error::InvalidPosition(at(Library, 0)))
+    );
+    draft.move_items(&[widget, maps], at(Shelf, 0)).unwrap();
+    assert_eq!(draft.shelf(), [widget, maps]);
+    assert_eq!(draft.slots(Shelf).len(), 3);
+    draft.move_items(&[widget, maps], at(Page(0), 1)).unwrap();
+    assert!(draft.preview().is_empty() && draft.shelf().is_empty());
+
+    // Only apps go to the App Library. Coming back uses a record with the same identifier.
+    assert_eq!(
+        draft.move_item(folder, at(Library, 0)),
+        Err(Error::InvalidPosition(at(Library, 0)))
+    );
+    draft.move_item(maps, at(Library, 0)).unwrap();
+    draft.move_item(unplaced, at(Dock, 0)).unwrap();
+    let mut phone = fixture();
+    let docked = state(&mut phone)[0].as_array().unwrap().len();
+    let result = draft.materialize();
+    let lists = result.as_dictionary().unwrap()["iconState"]
+        .as_array()
+        .unwrap();
+    let dock = lists[0].as_array().unwrap();
+    assert_eq!(dock.len(), docked + 1);
+    assert_eq!(
+        dock[0].as_dictionary().unwrap()["bundleIdentifier"],
+        Value::from("example.unplaced")
+    );
+    assert_eq!(lists[1].as_array().unwrap().len(), first.len() - 1);
+    assert!(draft.undo() && draft.undo());
+    assert_eq!(draft.materialize(), phone);
+
+    // A page moves whole. Unrecognized records keep their slot inside it.
+    let second = draft.layout()[&Page(1)].clone();
+    assert_eq!(draft.move_page(0, 9), Err(Error::InvalidList(Page(9))));
+    draft.move_page(1, 0).unwrap();
+    assert_eq!(draft.layout()[&Page(0)], second);
+    assert_eq!(draft.layout()[&Page(1)], first);
+    state(&mut phone).swap(1, 2);
+    assert_eq!(draft.materialize(), phone);
+    assert_eq!(draft.preview().len(), first.len() + second.len());
+    assert!(draft.undo() && draft.preview().is_empty());
 }

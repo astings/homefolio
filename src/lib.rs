@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub mod proposals;
 mod snapshot;
 pub mod usb;
-pub use snapshot::Snapshot;
+pub use snapshot::{SIDE_COLUMNS, Snapshot};
 
 /// An occurrence in one snapshot, independent of its label, bundle or current position.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -20,6 +20,10 @@ pub enum List {
     Dock,
     Page(usize),
     Folder(PlacementId, usize),
+    /// Installed apps that are on no page. Moving an app here takes it off the Home Screen.
+    Library,
+    /// Parking space while editing. It is not part of the phone's layout.
+    Shelf,
 }
 
 pub type Layout = BTreeMap<List, Vec<PlacementId>>;
@@ -184,6 +188,34 @@ impl Draft {
         self.undo.push(std::mem::replace(&mut self.layout, next));
         self.revision += 1;
         true
+    }
+
+    /// Move a whole page to another position. The pages in between shift by one.
+    pub fn move_page(&mut self, from: usize, to: usize) -> Result<(), Error> {
+        let mut pages: Vec<_> = self
+            .layout
+            .iter()
+            .filter(|(list, _)| matches!(list, List::Page(_)))
+            .map(|(_, ids)| ids.clone())
+            .collect();
+        for page in [from, to] {
+            if page >= pages.len() {
+                return Err(Error::InvalidList(List::Page(page)));
+            }
+        }
+        let moved = pages.remove(from);
+        pages.insert(to, moved);
+        let mut next = self.layout.clone();
+        for (page, ids) in pages.into_iter().enumerate() {
+            next.insert(List::Page(page), ids);
+        }
+        self.replace_layout(next)
+    }
+
+    /// Items parked on the shelf. `materialize` leaves them out, so place them before treating
+    /// its result as a complete layout.
+    pub fn shelf(&self) -> &[PlacementId] {
+        &self.layout[&List::Shelf]
     }
 
     /// Discard this draft's history while keeping the same placement identities.

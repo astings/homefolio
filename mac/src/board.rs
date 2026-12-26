@@ -54,7 +54,7 @@ fn theme(window: &Window) -> &'static Theme {
     }
 }
 
-const GLYPHS: [(&str, &str); 12] = [
+const GLYPHS: [(&str, &str); 14] = [
     ("undo", "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"),
     ("redo", "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"),
     (
@@ -82,6 +82,14 @@ const GLYPHS: [(&str, &str); 12] = [
     ("minus", "M5 12h14"),
     ("back", "m15 5-7 7 7 7"),
     ("shift", "M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"),
+    (
+        "library",
+        "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 4v16",
+    ),
+    (
+        "shelf",
+        "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM15 4v16",
+    ),
 ];
 
 pub(super) fn glyphs() -> BTreeMap<(&'static str, u32), Arc<Image>> {
@@ -198,9 +206,39 @@ fn badge(n: usize) -> Div {
 struct Frame {
     x: f32,
     y: f32,
+    pitch: f32,
     cell_h: f32,
     labels: bool,
     host: Option<List>,
+    // Side panels lay tiles out in reading order so a scroll handle can find them.
+    flow: bool,
+}
+
+// A whole page being dragged to a new position, by its number.
+#[derive(Clone, Copy)]
+struct PageDrag(usize);
+
+struct Chip(String);
+
+impl Render for Chip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(12.))
+            .py(px(5.))
+            .rounded_full()
+            .bg(rgb(ACCENT))
+            .text_color(rgb(WHITE))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .shadow_lg()
+            .child(self.0.clone())
+    }
+}
+
+const PANEL: f32 = 68.;
+
+fn panel_width() -> f32 {
+    homefolio::SIDE_COLUMNS as f32 * PANEL + 34.
 }
 
 fn screen_size(pitch: f32, columns: usize, rows: usize, dock: usize) -> (f32, f32) {
@@ -216,7 +254,6 @@ fn screen_factor(rows: usize) -> f32 {
 }
 
 struct Board {
-    pitch: f32,
     target: Option<Position>,
     shifted: Vec<PlacementId>,
 }
@@ -395,7 +432,7 @@ impl Editor {
         frame: &Frame,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let side = board.pitch;
+        let side = frame.pitch;
         let id = self.item(pos);
         let name = id.map(|id| self.name(id)).unwrap_or("Append");
         let movable = id.is_some_and(|id| self.draft.snapshot().movable(id));
@@ -431,9 +468,15 @@ impl Editor {
             .when(host.is_none(), |tile| {
                 tile.track_focus(&self.focus[&pos.list][pos.index])
             })
-            .absolute()
-            .left(px(frame.x + cell.column as f32 * side))
-            .top(px(frame.y + cell.row as f32 * frame.cell_h))
+            .map(|tile| {
+                if frame.flow {
+                    tile.relative().flex_none()
+                } else {
+                    tile.absolute()
+                        .left(px(frame.x + cell.column as f32 * side))
+                        .top(px(frame.y + cell.row as f32 * frame.cell_h))
+                }
+            })
             .w(px(cell.width as f32 * side))
             .h(px(cell.height as f32 * frame.cell_h))
             .flex_col()
@@ -492,29 +535,25 @@ impl Editor {
                 )
             });
         };
-        if cell.width > 1 || cell.height > 1 {
-            return tile.p(px((side - icon_size) / 2.)).child(self.widget(
-                id,
-                cell.width > 2,
-                side,
-            ));
-        }
-        let image = self.icons.get(&id);
-        let icon = if folder {
-            self.folder(id, icon_size)
+        let mut tile = if cell.width > 1 || cell.height > 1 {
+            tile.p(px((side - icon_size) / 2.))
+                .child(self.widget(id, cell.width > 2, side))
         } else {
-            picture(name, image, icon_size)
+            let icon = if folder {
+                self.folder(id, icon_size)
+            } else {
+                picture(name, self.icons.get(&id), icon_size)
+            };
+            tile.child(icon).when(frame.labels && side >= 40., |tile| {
+                tile.child(
+                    div()
+                        .max_w_full()
+                        .px(px(2.))
+                        .truncate()
+                        .child(name.to_owned()),
+                )
+            })
         };
-        let mut tile = tile.child(icon);
-        if frame.labels && side >= 40. {
-            tile = tile.child(
-                div()
-                    .max_w_full()
-                    .px(px(2.))
-                    .truncate()
-                    .child(name.to_owned()),
-            );
-        }
         let marker = |el: Div| el.absolute().top_0().right_0().size(px(18.)).rounded_full();
         if let Some(order) = self.selected.iter().position(|&item| item == id) {
             tile = tile
@@ -561,8 +600,7 @@ impl Editor {
     }
 
     // One iPhone screen: wallpaper, the page or an open folder, and the dock.
-    fn screen(&self, list: List, board: &Board, cx: &mut Context<Self>) -> Div {
-        let p = board.pitch;
+    fn screen(&self, list: List, p: f32, board: &Board, cx: &mut Context<Self>) -> Div {
         let snapshot = self.draft.snapshot();
         let (columns, rows) = snapshot.grid(List::Page(0));
         let dock = snapshot.grid(List::Dock).0;
@@ -630,17 +668,21 @@ impl Editor {
             Frame {
                 x: left + 0.25 * p,
                 y: top + 0.25 * p,
+                pitch: p,
                 cell_h: ROW * p,
                 labels: true,
                 host: None,
+                flow: false,
             }
         } else {
             Frame {
                 x: (width - columns as f32 * p) / 2.,
                 y: 0.5 * p,
+                pitch: p,
                 cell_h: ROW * p,
                 labels: true,
                 host: None,
+                flow: false,
             }
         };
         for (index, cell) in self.draft.slots(list).iter().enumerate() {
@@ -660,9 +702,11 @@ impl Editor {
         let frame = Frame {
             x: bar_left + 0.15 * p,
             y: bar_top,
+            pitch: p,
             cell_h: bar.1,
             labels: false,
             host: (list != self.active).then_some(list),
+            flow: false,
         };
         let list = List::Dock;
         for (index, cell) in self.draft.slots(list).iter().enumerate() {
@@ -860,6 +904,15 @@ impl Editor {
             format!("Review · {}", changes.len())
         };
         bar.child(
+            self.tool("library", "library", "App Library", false, t)
+                .aria_keyshortcuts("Meta+L")
+                .when(self.show_library, |b| b.bg(rgba(FILL)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_library = !this.show_library;
+                    cx.notify();
+                })),
+        )
+        .child(
             self.tool("sharing", "mcp", self.sharing_label(), wide, t)
                 .aria_keyshortcuts("Meta+K")
                 .when(self.share.is_some(), |b| b.bg(rgba(FILL)))
@@ -879,10 +932,6 @@ impl Editor {
             self.tool("find", "find", "Find", false, t)
                 .aria_keyshortcuts("Meta+F")
                 .on_click(cx.listener(|this, _, w, cx| this.find(String::new(), 0, w, cx))),
-        )
-        .child(
-            self.tool("wallpaper", "photo", "Wallpaper", wide, t)
-                .on_click(cx.listener(|this, _, w, cx| this.choose_wallpaper(w, cx))),
         )
         .child(
             self.tool("profiles", "profiles", "Profiles", wide, t)
@@ -909,6 +958,128 @@ impl Editor {
                     b.on_click(cx.listener(|this, _, w, cx| this.read_usb(w, cx)))
                 }),
         )
+        .child(
+            self.tool("shelf", "shelf", "Shelf", false, t)
+                .aria_keyshortcuts("Meta+Shift+L")
+                .when(self.shelf_open(), |b| b.bg(rgba(FILL)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_shelf = !this.shelf_open();
+                    if !this.show_shelf && !this.draft.shelf().is_empty() {
+                        this.status = "The shelf stays open while it holds icons".into();
+                    }
+                    cx.notify();
+                })),
+        )
+    }
+
+    fn shelf_open(&self) -> bool {
+        self.show_shelf || !self.draft.shelf().is_empty()
+    }
+
+    // The App Library or the shelf: a dark tray of tiles beside the pages.
+    fn panel(&self, list: List, board: &Board, cx: &mut Context<Self>) -> Div {
+        let count = self.draft.layout()[&list].len();
+        let (title, hint, scroll) = if list == List::Library {
+            (
+                "App Library",
+                "Every installed app is on a page.",
+                &self.library_scroll,
+            )
+        } else {
+            (
+                "Shelf",
+                "Park icons here while you rearrange.",
+                &self.shelf_scroll,
+            )
+        };
+        let frame = Frame {
+            x: 0.,
+            y: 0.,
+            pitch: PANEL,
+            cell_h: PANEL * ROW + 2.,
+            labels: true,
+            host: None,
+            flow: true,
+        };
+        let tiles = div()
+            .id(format!("panel-{list:?}"))
+            .flex()
+            .flex_wrap()
+            .content_start()
+            .flex_1()
+            .min_h_0()
+            .rounded(px(8.))
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .children(
+                self.draft
+                    .slots(list)
+                    .iter()
+                    .enumerate()
+                    .map(|(index, cell)| {
+                        self.tile(Position { list, index }, cell, board, &frame, cx)
+                    }),
+            );
+        let end = Position { list, index: count };
+        div()
+            .flex_none()
+            .w(px(panel_width()))
+            .h_full()
+            .p(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .p(px(7.))
+                    .gap(px(4.))
+                    .rounded(px(14.))
+                    .bg(rgb(0x2c2c2e))
+                    .text_color(rgb(WHITE))
+                    .text_size(px(12.))
+                    .child(
+                        row()
+                            .px(px(5.))
+                            .gap(px(6.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .child(div().text_color(rgba(0xffffffa6)).child(count.to_string())),
+                    )
+                    .when(count == 0, |el| {
+                        el.child(
+                            div()
+                                .px(px(5.))
+                                .text_size(px(11.))
+                                .text_color(rgba(0xffffffa6))
+                                .child(hint),
+                        )
+                    })
+                    .child(self.target(tiles, end, cx)),
+            )
+    }
+
+    // shortcut: scrolls only while the pointer moves near an edge, add a timer if holding still should keep going.
+    fn edge_scroll(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if !bounds.contains(&at) {
+            return;
+        }
+        let step = if at.x < bounds.left() + px(56.) {
+            px(18.)
+        } else if at.x > bounds.right() - px(56.) {
+            px(-18.)
+        } else {
+            return;
+        };
+        let mut offset = self.scroll.offset();
+        offset.x = (offset.x + step)
+            .max(-self.scroll.max_offset().x)
+            .min(px(0.));
+        self.scroll.set_offset(offset);
+        cx.notify();
     }
 
     // Page dots in the middle, the way out of a folder on the left and zoom on the right.
@@ -923,24 +1094,33 @@ impl Editor {
             .h(px(FOOTER))
             .flex_none()
             .px(px(16.))
-            .child(row().w(px(190.)).when_some(parent, |el, parent| {
-                let list = if parent.list == List::Dock {
-                    List::Page(0)
-                } else {
-                    parent.list
-                };
-                let end = Position {
-                    list,
-                    index: self.draft.layout()[&list].len(),
-                };
-                let back = self
-                    .tool("back", "back", "Pages", true, t)
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.active = list;
-                        this.go(parent, w, cx);
-                    }));
-                el.child(self.target(back, end, cx))
-            }))
+            .child(
+                row()
+                    .w(px(190.))
+                    .gap(px(4.))
+                    .child(
+                        self.tool("wallpaper", "photo", "Wallpaper", parent.is_none(), t)
+                            .on_click(cx.listener(|this, _, w, cx| this.choose_wallpaper(w, cx))),
+                    )
+                    .when_some(parent, |el, parent| {
+                        let list = if parent.list == List::Dock {
+                            List::Page(0)
+                        } else {
+                            parent.list
+                        };
+                        let end = Position {
+                            list,
+                            index: self.draft.layout()[&list].len(),
+                        };
+                        let back =
+                            self.tool("back", "back", "Pages", true, t)
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.active = list;
+                                    this.go(parent, w, cx);
+                                }));
+                        el.child(self.target(back, end, cx))
+                    }),
+            )
             .child(row().flex_1().min_w_0().justify_center().children(
                 pages(&self.draft, self.active).into_iter().map(|list| {
                     let n = page_number(list);
@@ -1173,7 +1353,7 @@ impl Render for Editor {
         let t = theme(window);
         let focus = self.focused(window);
         if let Some(pos) = focus
-            && pos.list != List::Dock
+            && canvas(pos.list)
         {
             self.active = pos.list;
         }
@@ -1186,11 +1366,16 @@ impl Render for Editor {
         let screen = screen_size(pitch, cols, rows, dock).0;
         let gap = (pitch * 0.6).max(14.);
         self.span = screen + gap;
-        self.columns = (((width - 80. + gap) / self.span) as usize).max(1);
+        let shelf_open = self.shelf_open();
+        let panels = [self.show_library, shelf_open]
+            .iter()
+            .filter(|open| **open)
+            .count();
+        let room = width - panels as f32 * panel_width();
+        self.columns = (((room - 80. + gap) / self.span) as usize).max(1);
         self.slider = width - 16. - 28. - 6. - TRACK;
         let lists = pages(&self.draft, self.active);
         let mut board = Board {
-            pitch,
             target: self.hover.or(focus),
             shifted: Vec::new(),
         };
@@ -1289,39 +1474,25 @@ impl Render for Editor {
         if self.review.is_some() {
             app = app.child(self.details(&changes, height - TOOLBAR - FOOTER - 110., cx));
         } else {
-            let fits = lists.len() as f32 * self.span - gap + 80. <= width;
+            let fits = lists.len() as f32 * self.span - gap + 80. <= room;
             let strip = row()
                 .id("strip")
                 .flex_1()
-                .w_full()
-                .min_h_0()
+                .min_w_0()
+                .h_full()
                 .gap(px(gap))
                 .px(px(40.))
                 .when(fits, |strip| strip.justify_center())
                 .overflow_x_scroll()
                 .track_scroll(&self.scroll)
-                // shortcut: scrolls only while the pointer moves near an edge, add a timer if holding still should keep going.
                 .on_drag_move(
                     cx.listener(|this, event: &DragMoveEvent<PlacementId>, _, cx| {
-                        let (at, bounds) = (event.event.position, event.bounds);
-                        if !bounds.contains(&at) {
-                            return;
-                        }
-                        let step = if at.x < bounds.left() + px(56.) {
-                            px(18.)
-                        } else if at.x > bounds.right() - px(56.) {
-                            px(-18.)
-                        } else {
-                            return;
-                        };
-                        let mut offset = this.scroll.offset();
-                        offset.x = (offset.x + step)
-                            .max(-this.scroll.max_offset().x)
-                            .min(px(0.));
-                        this.scroll.set_offset(offset);
-                        cx.notify();
+                        this.edge_scroll(event.event.position, event.bounds, cx);
                     }),
                 )
+                .on_drag_move(cx.listener(|this, event: &DragMoveEvent<PageDrag>, _, cx| {
+                    this.edge_scroll(event.event.position, event.bounds, cx);
+                }))
                 .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
                     if let Some(path) = files.paths().first() {
                         this.set_wallpaper(path, cx);
@@ -1330,15 +1501,35 @@ impl Render for Editor {
                 .children(lists.iter().map(|&list| {
                     let title = self.title(list);
                     let count = self.draft.layout()[&list].len();
+                    let n = page_number(list);
+                    let page = matches!(list, List::Page(_));
                     div()
+                        .id(("column", n))
                         .flex_none()
                         .flex()
                         .flex_col()
                         .items_center()
                         .gap(px(10.))
-                        .child(self.screen(list, &board, cx))
+                        // Drop a dragged page caption on another page to take its place.
+                        .when(page, |column| {
+                            column
+                                .drag_over::<PageDrag>(|style, _, _, _| style.opacity(0.55))
+                                .on_drop(cx.listener(move |this, drag: &PageDrag, w, cx| {
+                                    this.move_page(drag.0, n, w, cx);
+                                }))
+                        })
+                        .child(self.screen(list, pitch, &board, cx))
                         .child(
                             row()
+                                .id(("caption", n))
+                                .when(page, |caption| {
+                                    caption.cursor_move().on_drag(
+                                        PageDrag(n),
+                                        move |_, _, _, cx| {
+                                            cx.new(|_| Chip(format!("Page {}", n + 1)))
+                                        },
+                                    )
+                                })
                                 .gap(px(8.))
                                 .text_size(px(12.))
                                 .child(
@@ -1371,7 +1562,20 @@ impl Render for Editor {
                                 ),
                         )
                 }));
-            app = app.child(strip);
+            app = app.child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .when(self.show_library, |el| {
+                        el.child(self.panel(List::Library, &board, cx))
+                    })
+                    .child(strip)
+                    .when(shelf_open, |el| {
+                        el.child(self.panel(List::Shelf, &board, cx))
+                    }),
+            );
         }
         app.child(
             div()

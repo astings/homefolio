@@ -22,6 +22,9 @@ To read a phone, connect one trusted iPhone by USB, unlock it and confirm trust 
 | Find | Press **⌘F** and type or paste a name. Use **↑** and **↓** to cycle matches, then **Return** to focus one. |
 | Navigate | Scroll the strip of pages sideways, or use the page dots, **1–9**, **[** and **]**. Drag the zoom slider or press **⌘−**, **⌘=** and **⌘0** to see more pages at once. Every page shows the same dock. Press **D** to focus it. Use arrows, **Tab**, **Home** or **End** to choose a position. |
 | Move | Drag onto an icon to insert there, or onto **+** or a page dot to append. Dragging near either edge scrolls the strip. You can also click a source and destination, or press **Space** on a source and **Return** at the destination. |
+| Park on the shelf | Press **⇧⌘L** or use the right toolbar button to open the shelf. Drop apps, folders and widgets there while you rearrange, then move them back. The shelf stays open while it holds anything. It is not part of the phone layout. |
+| Add or remove apps | Press **⌘L** to open the App Library, which lists installed apps that are on no page. Move one onto a page, folder or the dock to add it. Move an app into the library to take it off the Home Screen. |
+| Reorder pages | Drag a page's caption onto another page, or press **⌥⌘←** and **⌥⌘→** to move the current page. One undo puts it back. |
 | Select several | Use **⌘-click** or **Space** on each icon. Selection order determines insertion order. **Esc** cancels. |
 | Use folders | Drop onto a folder to append to its first page. Click or press **Return** to open it and choose a position. Use **Pages** to leave, or drop an item there to move it out. **Shift-click** or **Shift-Return** targets the folder's position. |
 | Review and revise | **⌘I** shows individual changes, including displaced items. Use **⌘Z** and **⇧⌘Z** to undo and redo. **Discard all…** in the review requires confirmation and clears history. |
@@ -29,7 +32,7 @@ To read a phone, connect one trusted iPhone by USB, unlock it and confirm trust 
 
 For a keyboard walkthrough, find Lantern and press **Return**. Press **Space**, **1**, **Return**, **End**, **Return** to put it in Travel. Press **D**, **Space**, **→**, **Return** to reorder the dock. Review with **⌘I**, then undo twice.
 
-Positions are approximate. Widgets, web clips, display-only and unknown records stay fixed. A move that would displace one or overflow a list is blocked. The editor cannot establish gaps or hidden pages. See the [device checks](docs/RESEARCH.md#s04-results) for limits.
+Positions are approximate. Widgets move between pages and the shelf as whole blocks, and cannot enter the dock, a folder or the App Library. Web clips, display-only and unknown records stay fixed and move only with their whole page. A move that would displace one or overflow a list is blocked. The editor cannot establish gaps or hidden pages. See the [device checks](docs/RESEARCH.md#s04-results) for limits.
 
 ## Try Work and Weekend offline
 

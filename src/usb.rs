@@ -8,7 +8,7 @@ use idevice::{
     usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice, errors::UsbmuxdError},
 };
 use plist::{Dictionary, Value};
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 use tokio::{runtime::Runtime, time::timeout};
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -37,6 +37,8 @@ pub struct Phone {
     pub key: DeviceKey,
     pub label: String,
     pub source: Value,
+    /// Display names by bundle identifier, kept out of `source` so saved profiles still match.
+    pub names: BTreeMap<String, String>,
     device_id: u32,
     board: Option<SpringBoardServicesClient>,
     runtime: Runtime,
@@ -147,7 +149,26 @@ fn source(state: Value, metrics: Dictionary, mut inventory: Vec<Value>) -> Resul
     .into())
 }
 
-async fn snapshot(provider: &UsbmuxdProvider) -> Result<(SpringBoardServicesClient, Value)> {
+// Take the display names out of the inventory. The rest is compared between reads.
+fn names(inventory: &mut [Value]) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for app in inventory.iter_mut().filter_map(Value::as_dictionary_mut) {
+        let [short, long] = ["CFBundleName", "CFBundleDisplayName"].map(|key| {
+            app.remove(key)
+                .and_then(Value::into_string)
+                .filter(|name| !name.is_empty())
+        });
+        let id = app.get("CFBundleIdentifier").and_then(Value::as_string);
+        if let (Some(id), Some(name)) = (id, long.or(short)) {
+            names.insert(id.to_owned(), name);
+        }
+    }
+    names
+}
+
+type Read = (SpringBoardServicesClient, Value, BTreeMap<String, String>);
+
+async fn snapshot(provider: &UsbmuxdProvider) -> Result<Read> {
     let mut board = SpringBoardServicesClient::connect(provider)
         .await
         .map_err(|e| failure(e, "Cannot open SpringBoard. Unlock the iPhone and retry"))?;
@@ -164,6 +185,8 @@ async fn snapshot(provider: &UsbmuxdProvider) -> Result<(SpringBoardServicesClie
         .map_err(|e| failure(e, "Cannot open installation proxy"))?;
     let attributes = [
         "CFBundleIdentifier",
+        "CFBundleDisplayName",
+        "CFBundleName",
         "SBAppTags",
         "IsDemotedApp",
         "IsPlaceholder",
@@ -177,11 +200,12 @@ async fn snapshot(provider: &UsbmuxdProvider) -> Result<(SpringBoardServicesClie
             Value::Array(attributes.map(Value::from).into()),
         ),
     ]);
-    let inventory = proxy
+    let mut inventory = proxy
         .browse(Some(options.into()))
         .await
         .map_err(|e| failure(e, "Cannot browse app inventory"))?;
-    Ok((board, source(state, metrics, inventory)?))
+    let names = names(&mut inventory);
+    Ok((board, source(state, metrics, inventory)?, names))
 }
 
 /// Read the only USB iPhone using an existing pairing. No network discovery or pairing.
@@ -190,17 +214,18 @@ pub fn read() -> Result<Phone> {
         .enable_all()
         .build()
         .map_err(|_| "Cannot start USB reader")?;
-    let (device, label, board, source) = wait(&runtime, Duration::from_secs(12), async {
+    let (device, label, board, source, names) = wait(&runtime, Duration::from_secs(12), async {
         let device = selected().await?;
         let provider = device.to_provider(UsbmuxdAddr::default(), "homefolio");
         let label = identify(&provider).await?;
-        let (board, source) = snapshot(&provider).await?;
-        Ok((device, label, board, source))
+        let (board, source, names) = snapshot(&provider).await?;
+        Ok((device, label, board, source, names))
     })?;
     Ok(Phone {
         key: DeviceKey(device.udid),
         label,
         source,
+        names,
         device_id: device.device_id,
         board: Some(board),
         runtime,
@@ -219,11 +244,12 @@ impl Phone {
     /// The probe compares fresh service connections on the same USB attachment.
     pub fn reread(&mut self) -> Result<()> {
         self.board = None;
-        let (board, source) = wait(&self.runtime, Duration::from_secs(12), async {
+        let (board, source, names) = wait(&self.runtime, Duration::from_secs(12), async {
             let device = self.current().await?;
             snapshot(&device.to_provider(UsbmuxdAddr::default(), "homefolio")).await
         })?;
         self.source = source;
+        self.names = names;
         self.board = Some(board);
         Ok(())
     }
@@ -344,6 +370,7 @@ mod tests {
             key: DeviceKey("synthetic".into()),
             label: "Example".into(),
             source: Value::Array(Vec::new()),
+            names: BTreeMap::new(),
             device_id: 1,
             board: Some(SpringBoardServicesClient::new(idevice::Idevice::new(
                 Box::new(client),

@@ -1,12 +1,19 @@
 use crate::{Cell, Error, Layout, List, PlacementId, Position};
 use plist::{Dictionary, Value};
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Original decoded data and placement identities. Inventory entries never create placements.
+/// The App Library and the shelf are drawn as plain lists of this width, without a capacity.
+pub const SIDE_COLUMNS: usize = 2;
+
+/// Original decoded data and placement identities. Installed apps that are on no page start in
+/// the App Library list. They never appear in the phone layout unless moved to a page.
 pub struct Snapshot {
     source: Value,
     pub(super) original: Layout,
     items: Vec<Placement>,
     limits: Limits,
+    // Records made up for App Library entries, which have none in the icon state.
+    library: Vec<Value>,
 }
 
 struct Placement {
@@ -25,9 +32,14 @@ enum Kind {
 impl Snapshot {
     /// Parse the combined metrics, iconState and inventory from the offline fixture.
     pub fn parse(source: Value) -> Result<Self, Error> {
+        Self::parse_named(source, &BTreeMap::new())
+    }
+
+    /// As `parse`, with display names by bundle identifier for apps that are on no page.
+    pub fn parse_named(source: Value, names: &BTreeMap<String, String>) -> Result<Self, Error> {
         let root = source.as_dictionary().ok_or(Error::InvalidField("root"))?;
         let limits = Limits::parse(root)?;
-        array(root, "inventory")?;
+        let inventory = array(root, "inventory")?;
         let lists = array(root, "iconState")?;
         if lists.len() < 2 {
             return Err(Error::InvalidField("iconState"));
@@ -37,11 +49,50 @@ impl Snapshot {
         for (index, list) in lists.iter().enumerate() {
             read_list(top_level(index), list, &mut original, &mut items)?;
         }
+        let mut placed = BTreeSet::new();
+        for list in lists {
+            identifiers(list, &mut placed);
+        }
+        let mut unplaced: Vec<_> = inventory
+            .iter()
+            .filter_map(|app| {
+                let app = app.as_dictionary()?;
+                let id = app.get("CFBundleIdentifier")?.as_string()?;
+                let hidden = app
+                    .get("SBAppTags")
+                    .and_then(Value::as_array)
+                    .is_some_and(|tags| tags.iter().any(|tag| tag.as_string() == Some("hidden")));
+                (!id.is_empty() && !hidden && !placed.contains(id)).then_some(id)
+            })
+            .collect();
+        unplaced.sort_by_cached_key(|id| names.get(*id).map_or(*id, String::as_str).to_lowercase());
+        unplaced.dedup();
+        let mut library = Vec::new();
+        let mut ids = Vec::new();
+        for id in unplaced {
+            let mut record = Dictionary::new();
+            record.insert("bundleIdentifier".into(), id.into());
+            if let Some(name) = names.get(id) {
+                record.insert("displayName".into(), name.as_str().into());
+            }
+            ids.push(PlacementId(items.len()));
+            items.push(Placement {
+                original: Position {
+                    list: List::Library,
+                    index: library.len(),
+                },
+                kind: Kind::App,
+            });
+            library.push(record.into());
+        }
+        original.insert(List::Library, ids);
+        original.insert(List::Shelf, Vec::new());
         let snapshot = Self {
             source,
             original,
             items,
             limits,
+            library,
         };
         snapshot.validate(&snapshot.original)?;
         Ok(snapshot)
@@ -58,7 +109,13 @@ impl Snapshot {
     pub fn movable(&self, id: PlacementId) -> bool {
         self.items
             .get(id.0)
-            .is_some_and(|item| matches!(item.kind, Kind::App | Kind::Folder))
+            .is_some_and(|item| matches!(item.kind, Kind::App | Kind::Folder | Kind::Widget(..)))
+    }
+
+    pub fn widget(&self, id: PlacementId) -> bool {
+        self.items
+            .get(id.0)
+            .is_some_and(|item| matches!(item.kind, Kind::Widget(..)))
     }
 
     /// Reported columns and rows, including the dock and folder limits.
@@ -67,12 +124,17 @@ impl Snapshot {
             List::Dock => (self.limits.dock, 1),
             List::Folder(..) => self.limits.folder,
             List::Page(_) => (self.limits.columns, self.limits.rows),
+            // Nominal. These lists grow without limit.
+            List::Library | List::Shelf => (SIDE_COLUMNS, 1),
         }
     }
 
     /// The complete original record, including any unknown keys and original folder contents.
     pub fn record(&self, id: PlacementId) -> Option<&Value> {
         let position = self.items.get(id.0)?.original;
+        if position.list == List::Library {
+            return self.library.get(position.index);
+        }
         let lists = self.source.as_dictionary()?["iconState"].as_array()?;
         let list = match position.list {
             List::Dock => &lists[0],
@@ -80,6 +142,7 @@ impl Snapshot {
             List::Folder(folder, page) => {
                 &self.record(folder)?.as_dictionary()?["iconLists"].as_array()?[page]
             }
+            List::Library | List::Shelf => return None,
         };
         list.as_array()?.get(position.index)
     }
@@ -102,6 +165,10 @@ impl Snapshot {
                     return Err(Error::Duplicate(id));
                 }
                 seen[id.0] = true;
+                let position = Position { list, index };
+                if list == List::Library && !matches!(item.kind, Kind::App) {
+                    return Err(Error::InvalidPosition(position));
+                }
                 if matches!(item.kind, Kind::Folder) {
                     if matches!(list, List::Folder(..)) {
                         return Err(Error::NestedFolder(id));
@@ -112,10 +179,19 @@ impl Snapshot {
                     }) {
                         return Err(Error::EmptyFolder(id));
                     }
-                } else if matches!(item.kind, Kind::Fixed | Kind::Widget(..))
-                    && item.original != (Position { list, index })
-                {
-                    return Err(Error::Fixed(id));
+                } else if matches!(item.kind, Kind::Widget(..)) {
+                    // A widget moves as one intact record. Its settings are never rewritten.
+                    if !matches!(list, List::Page(_) | List::Shelf) {
+                        return Err(Error::UnsupportedWidget(position));
+                    }
+                } else if matches!(item.kind, Kind::Fixed) {
+                    // An unrecognized record keeps its slot. Its page may move as a whole.
+                    let from = item.original;
+                    let same_page = from.list == list
+                        || matches!((from.list, list), (List::Page(_), List::Page(_)));
+                    if from.index != index || !same_page {
+                        return Err(Error::Fixed(id));
+                    }
                 }
             }
             self.pack(list, ids)?;
@@ -152,6 +228,24 @@ impl Snapshot {
             values.push(item);
         }
         Value::Array(values)
+    }
+}
+
+// Every app identifier that already has a record on the dock, a page or in a folder.
+fn identifiers<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| identifiers(item, found)),
+        Value::Dictionary(record) => {
+            for (key, value) in record {
+                match value.as_string() {
+                    Some(id) if key == "bundleIdentifier" || key == "displayIdentifier" => {
+                        found.insert(id);
+                    }
+                    _ => identifiers(value, found),
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -275,6 +369,17 @@ impl Limits {
 impl Snapshot {
     // shortcut: first-fit positions approximate ordered lists, revisit when physical cells are observable.
     pub(super) fn pack(&self, list: List, ids: &[PlacementId]) -> Result<Vec<Cell>, Error> {
+        if matches!(list, List::Library | List::Shelf) {
+            // One cell per item regardless of size, and always room for one more.
+            return Ok((0..=ids.len())
+                .map(|index| Cell {
+                    row: index / SIDE_COLUMNS,
+                    column: index % SIDE_COLUMNS,
+                    width: 1,
+                    height: 1,
+                })
+                .collect());
+        }
         let (columns, rows) = self.grid(list);
         let mut cells = vec![false; rows * columns];
         let mut packed = Vec::with_capacity(ids.len() + 1);

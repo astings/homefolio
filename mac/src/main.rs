@@ -18,7 +18,7 @@ use gpui::{
     WindowOptions, prelude::*, px, size,
 };
 use homefolio::{Draft, Error, List, PlacementId, Position};
-use layout::{destination, locate, matches, page_number, pages};
+use layout::{canvas, destination, locate, matches, page_number, pages};
 use std::{collections::BTreeMap, sync::Arc};
 
 struct Editor {
@@ -31,6 +31,10 @@ struct Editor {
     scroll: gpui::ScrollHandle,
     zoom: f32,
     zooming: bool,
+    show_library: bool,
+    show_shelf: bool,
+    library_scroll: gpui::ScrollHandle,
+    shelf_scroll: gpui::ScrollHandle,
     // Left edge of the zoom track and the distance between pages, from the last render.
     slider: f32,
     span: f32,
@@ -65,6 +69,10 @@ impl Editor {
             scroll: gpui::ScrollHandle::new(),
             zoom: 1.,
             zooming: false,
+            show_library: false,
+            show_shelf: false,
+            library_scroll: gpui::ScrollHandle::new(),
+            shelf_scroll: gpui::ScrollHandle::new(),
             slider: 0.,
             span: 0.,
             focus: BTreeMap::new(),
@@ -105,7 +113,10 @@ impl Editor {
         let list = List::Page(0);
         let index = self.draft.layout()[&list]
             .iter()
-            .position(|&id| self.draft.snapshot().movable(id) && !self.is_folder(id))
+            .position(|&id| {
+                let snapshot = self.draft.snapshot();
+                snapshot.movable(id) && !snapshot.widget(id) && !self.is_folder(id)
+            })
             .unwrap_or(0);
         self.go(Position { list, index }, window, cx);
     }
@@ -185,6 +196,8 @@ impl Editor {
             List::Dock => "Dock".into(),
             List::Page(n) => format!("Page {}", n + 1),
             List::Folder(id, n) => format!("{} · page {}", self.name(id), n + 1),
+            List::Library => "App Library".into(),
+            List::Shelf => "Shelf".into(),
         }
     }
 
@@ -200,8 +213,10 @@ impl Editor {
         } else {
             0
         };
-        let mut ids: Vec<_> = [List::Dock]
+        let library = self.show_library.then_some(List::Library);
+        let mut ids: Vec<_> = [List::Dock, List::Shelf]
             .into_iter()
+            .chain(library)
             .chain(
                 pages(&self.draft, self.active)
                     .into_iter()
@@ -243,9 +258,20 @@ impl Editor {
     }
 
     fn go(&mut self, pos: Position, window: &mut Window, cx: &mut Context<Self>) {
-        if pos.list != List::Dock {
-            self.active = pos.list;
-            self.scroll.scroll_to_item(page_number(pos.list));
+        match pos.list {
+            List::Page(_) | List::Folder(..) => {
+                self.active = pos.list;
+                self.scroll.scroll_to_item(page_number(pos.list));
+            }
+            List::Library => {
+                self.show_library = true;
+                self.library_scroll.scroll_to_item(pos.index);
+            }
+            List::Shelf => {
+                self.show_shelf = true;
+                self.shelf_scroll.scroll_to_item(pos.index);
+            }
+            List::Dock => {}
         }
         self.hover = None;
         self.review = None;
@@ -281,6 +307,11 @@ impl Editor {
             ),
             Error::EmptyFolder(id) => format!("Keep at least one item in {}", self.name(id)),
             Error::NestedFolder(_) => "Folders can only move to pages or the dock".into(),
+            Error::UnsupportedWidget(_) => "Widgets can only sit on a page or the shelf".into(),
+            Error::InvalidPosition(pos) if pos.list == List::Library => {
+                "Only apps can go back to the App Library".into()
+            }
+            Error::InvalidList(List::Page(_)) => "There is no page on that side".into(),
             other => other.to_string(),
         }
     }
@@ -341,6 +372,25 @@ impl Editor {
             Err(error) => {
                 self.status = self.explain(error);
                 self.hover = None;
+                cx.notify();
+            }
+        }
+    }
+
+    // Move the whole page, keeping it in view. One undo puts it back.
+    fn move_page(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if from == to {
+            return;
+        }
+        match self.draft.move_page(from, to) {
+            Ok(()) => {
+                self.clear(window, cx);
+                self.sync_slots(cx);
+                self.jump(List::Page(to), window, cx);
+                self.status = format!("Page {} is now page {}", from + 1, to + 1);
+            }
+            Err(error) => {
+                self.status = self.explain(error);
                 cx.notify();
             }
         }
@@ -446,6 +496,24 @@ impl Editor {
                 "=" | "+" => self.set_zoom(self.zoom + 0.1, cx),
                 "-" => self.set_zoom(self.zoom - 0.1, cx),
                 "0" => self.set_zoom(1., cx),
+                "l" => {
+                    if shift {
+                        self.show_shelf = !self.show_shelf;
+                    } else {
+                        self.show_library = !self.show_library;
+                    }
+                    cx.notify();
+                }
+                "left" | "right" if key.modifiers.alt => {
+                    if let List::Page(page) = self.active {
+                        let to = if k == "left" {
+                            page.saturating_sub(1)
+                        } else {
+                            page + 1
+                        };
+                        self.move_page(page, to, window, cx);
+                    }
+                }
                 "r" if !self.connection.busy() => self.read_usb(window, cx),
                 "v" if self.query.is_some() => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {

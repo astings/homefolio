@@ -51,7 +51,22 @@ pub fn load() -> Draft {
         }
         source.get_mut("inventory").unwrap().as_array_mut().unwrap().extend(inventory);
     }
-    Draft::new(Snapshot::parse(fixture).expect("valid demo"))
+    // Installed apps with no icon yet. They start in the App Library.
+    let mut names =
+        std::collections::BTreeMap::from([("example.unplaced".to_owned(), "Parcel".to_owned())]);
+    for name in "Harbor Ledger Quill Relay Voyage Meadow Kite".split_whitespace() {
+        let bundle = format!("example.{}", name.to_lowercase());
+        let mut app = Dictionary::new();
+        app.insert("CFBundleIdentifier".into(), bundle.clone().into());
+        source
+            .get_mut("inventory")
+            .unwrap()
+            .as_array_mut()
+            .unwrap()
+            .push(app.into());
+        names.insert(bundle, name.to_owned());
+    }
+    Draft::new(Snapshot::parse_named(fixture, &names).expect("valid demo"))
 }
 
 pub fn load_icons(cx: &mut Context<Editor>) {

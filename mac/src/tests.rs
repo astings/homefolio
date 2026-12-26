@@ -148,3 +148,62 @@ fn wallpaper_is_checked_by_content_saved_per_phone_and_zoom_stays_in_range() {
         assert_eq!(e.zoom, board::ZOOM_MIN);
     });
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn library_apps_park_on_the_shelf_and_widgets_and_pages_move_with_one_undo_each() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(1200.), px(786.)));
+    cx.simulate_keystrokes("cmd-l cmd-shift-l");
+    let unplaced = editor.read_with(cx, |e, _| {
+        assert!(e.show_library && e.show_shelf);
+        e.draft.layout()[&List::Library].len()
+    });
+    for id in ["Library-0", "Shelf-0"] {
+        draw(cx);
+        let target = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(target.center(), Default::default());
+    }
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        assert_eq!(e.draft.layout()[&List::Library].len(), unplaced - 1);
+        let parked = e.draft.shelf()[0];
+        let widget = *e.draft.layout()[&List::Page(0)]
+            .iter()
+            .find(|id| e.draft.snapshot().widget(**id))
+            .unwrap();
+        e.select(widget, cx);
+        e.place(
+            Position {
+                list: List::Shelf,
+                index: 1,
+            },
+            window,
+            cx,
+        );
+        assert_eq!(e.draft.shelf(), [parked, widget]);
+        // The App Library takes apps only.
+        e.select(widget, cx);
+        e.place(
+            Position {
+                list: List::Library,
+                index: 0,
+            },
+            window,
+            cx,
+        );
+        assert_eq!(e.draft.shelf(), [parked, widget]);
+        e.clear(window, cx);
+        let first = e.draft.layout()[&List::Page(0)].clone();
+        e.move_page(0, 2, window, cx);
+        assert_eq!(e.draft.layout()[&List::Page(2)], first);
+        assert_eq!(e.status, "Page 1 is now page 3");
+        e.history(false, window, cx);
+        assert_eq!(e.draft.layout()[&List::Page(0)], first);
+    });
+    cx.simulate_keystrokes("cmd-z cmd-z");
+    assert!(editor.read_with(cx, |e, _| e.draft.preview().is_empty()));
+}

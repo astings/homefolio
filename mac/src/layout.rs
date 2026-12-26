@@ -99,10 +99,15 @@ pub fn pages(draft: &Draft, active: List) -> Vec<List> {
         .collect()
 }
 
+// Lists drawn as screens in the strip, as opposed to the dock and the side panels.
+pub fn canvas(list: List) -> bool {
+    matches!(list, List::Page(_) | List::Folder(..))
+}
+
 pub fn page_number(list: List) -> usize {
     match list {
         List::Page(page) | List::Folder(_, page) => page,
-        List::Dock => 0,
+        List::Dock | List::Library | List::Shelf => 0,
     }
 }
 

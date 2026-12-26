@@ -1,9 +1,19 @@
 //! Filtered draft access for a single editor share. Replace the share when replacing the draft.
 
-use crate::{Change, Draft, Layout, PlacementId, Position, positions};
+use crate::{Change, Draft, Layout, List, PlacementId, Position, positions};
+
+// A share covers the dock, pages and folders. The App Library and the shelf stay private.
+fn private(list: List) -> bool {
+    matches!(list, List::Library | List::Shelf)
+}
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+// Assistants arrange apps and folders. Widgets move only by hand in the editor.
+fn movable(draft: &Draft, id: PlacementId) -> bool {
+    draft.snapshot().movable(id) && !draft.snapshot().widget(id)
+}
 
 fn label(draft: &Draft, id: PlacementId) -> &str {
     draft
@@ -16,10 +26,11 @@ fn label(draft: &Draft, id: PlacementId) -> &str {
 
 pub fn read(draft: &Draft, share: &str) -> Value {
     let items: Vec<_> = positions(draft.layout())
+        .filter(|(_, position)| !private(position.list))
         .map(|(id, position)| {
             json!({
                 "id": id, "label": label(draft, id),
-                "movable": draft.snapshot().movable(id), "position": position
+                "movable": movable(draft, id), "position": position
             })
         })
         .collect();
@@ -61,8 +72,11 @@ pub fn prepare(draft: &Draft, share: &str, args: Value) -> Result<Pending, Strin
     let mut sources = BTreeSet::new();
     let mut targets = BTreeMap::new();
     for Move { id, to } in request.moves {
-        if !draft.snapshot().movable(id) {
+        if !movable(draft, id) {
             return Err(format!("Unknown or fixed placement {}", id.0));
+        }
+        if private(to.list) {
+            return Err("Unknown destination list.".into());
         }
         if !sources.insert(id) || targets.insert(to, id).is_some() {
             return Err("Each placement and destination must be unique.".into());
