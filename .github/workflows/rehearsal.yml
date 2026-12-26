@@ -40,7 +40,13 @@ jobs:
         with:
           name: unsigned-${{ github.run_attempt }}
           path: target/release
-      - run: ./mac/package.sh --candidate "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+      - name: Assemble candidate
+        id: package
+        run: |
+          # Build 1.1 was notarized locally before the first CI run.
+          build="$((GITHUB_RUN_NUMBER + 1)).$GITHUB_RUN_ATTEMPT"
+          ./mac/package.sh --candidate "$build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - name: Sign, notarize and staple
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -52,7 +58,7 @@ jobs:
       - run: ./mac/stage.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Homefolio-${{ github.run_number }}.${{ github.run_attempt }}
+          name: Homefolio-${{ steps.package.outputs.build }}
           path: dist/
           if-no-files-found: error
           retention-days: 7

@@ -1,13 +1,32 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+app=target/candidate/Homefolio.app
+if [[ $# == 1 && $1 == --local ]]; then
+    if [[ -e target/candidate/notary || -e dist ]]; then
+        echo "Preserve the previous submission and start with a fresh build before signing." >&2
+        exit 1
+    fi
+    codesign --verify --strict "$app"
+    [[ $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") == com.homefolio.app ]]
+    identity=$(security find-identity -v -p codesigning |
+        awk '/"Developer ID Application: / {print $2}' | sort -u)
+    if ! [[ $identity =~ ^[[:xdigit:]]{40}$ ]]; then
+        echo "Expected one distinct Developer ID Application identity in Keychain" >&2
+        exit 1
+    fi
+    codesign --force --sign "$identity" --timestamp --options runtime "$app"
+    codesign --verify --strict "$app"
+    echo "Local Developer ID signature verified."
+    exit 0
+fi
+[[ $# == 0 ]] || exit 2
 : "${APPLE_CERTIFICATE:?Missing APPLE_CERTIFICATE}"
 : "${APPLE_CERTIFICATE_PASSWORD:?Missing APPLE_CERTIFICATE_PASSWORD}"
 : "${APPLE_ID:?Missing APPLE_ID}"
 : "${APPLE_PASSWORD:?Missing APPLE_PASSWORD}"
 : "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
 
-app=target/candidate/Homefolio.app
 umask 077
 work=$(mktemp -d "${RUNNER_TEMP:?}/sign.XXXXXXXX")
 keychain="$work/sign.keychain-db"
@@ -30,22 +49,4 @@ if ! [[ $identity =~ ^[[:xdigit:]]{40}$ ]]; then
     exit 1
 fi
 codesign --force --keychain "$keychain" --sign "$identity" --timestamp --options runtime "$app"
-codesign --verify --strict "$app"
-signature=$(codesign -dvv "$app" 2>&1)
-grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$signature"
-grep -q '^Timestamp=' <<< "$signature"
-grep -q 'flags=.*(runtime)' <<< "$signature"
-
-ditto -c -k --keepParent "$app" "$work/submit.zip"
-auth=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
-xcrun notarytool submit "$work/submit.zip" "${auth[@]}" --wait --timeout 45m \
-    --output-format json > "$work/result.json"
-id=$(plutil -extract id raw "$work/result.json")
-echo "Notary submission $id"
-xcrun notarytool log "$id" "${auth[@]}" "$work/log.json"
-if [[ $(plutil -extract status raw "$work/result.json") != Accepted ]] ||
-    ! jq -e '.status == "Accepted" and (.issues | length == 0)' "$work/log.json" >/dev/null; then
-    echo "Review the Apple notary log for $id before proceeding" >&2
-    exit 1
-fi
-xcrun stapler staple "$app"
+./mac/notarize.command --ci
