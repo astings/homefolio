@@ -6,12 +6,17 @@
 
 Each checkbox covers one working session. Use [the log](../../LOG.md) for active work and handoffs. Plan implementation details when the preceding evidence is available. If a check fails, record the result and resume that ID. Do not silently drop the check.
 
+**Next work** — The [v1 implementation plan](#v1-implementation-plan) continues S01–S10. It keeps the original acceptance checks open until the corresponding evidence exists.
+
 | Milestone | What someone can demonstrate |
 | --- | --- |
 | S01–S03 | Explain device limitations, show the chosen Mac interface and test layout changes offline. |
 | S04–S05 | Use the smallest complete editor to move an icon, apply the change and restore the old arrangement. |
 | S06–S08 | Switch between profiles and prepare a Business / Entertainment layout by hand, by category or through an assistant. |
 | S09–S10 | Install a notarized build on a clean Mac and receive a verified update from CI. |
+| S11–S13 | Integrate the current editor and updater, protect drafts and establish which layouts could safely be written. |
+| S14–S15 | Verify Apply and Restore on an authorized test phone and extend organizing and MCP to real drafts. |
+| S16–S17 | Rehearse the signed upgrade, document supported configurations and obtain launch approval. |
 
 ## S01 — Find out what USB can read
 
@@ -92,3 +97,67 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 - [ ] **Deliver the updater, publication workflow and recovery runbook.** Use the S02 choice and S09 artifacts. Automate update signing, feed generation, artifact checks and publication from a trusted release trigger. Make automatic checks and installation preferences clear. Defer restarts while editing or writing.
 
 **Pass when** a clean Mac installs candidate A and updates to B through a staging feed. Profiles and recovery data survive. A tampered update, interrupted download or failed notarization leaves the last good version usable. Rehearse withdrawing a bad release. Confirm all preceding product checks, publish supported configurations and limitations, and obtain release authorization before the first public launch.
+
+## V1 implementation plan
+
+**2026-12-27 · Proposed release scope.** Keep the [merged editor](../../LOG.md#2026-12-26--ui2-icon1-and-ui3-merged-into-main) as the design baseline. The largest uncertainty is whether iOS preserves what the editor shows. Prioritize a verified round trip for one documented layout. A private read-only beta can proceed while that work is open. Reserve public v1 for a build that can apply and restore a proven subset safely.
+
+### Starting order and ownership
+
+S11, S12 and S13 can start independently. Take one session by default. If the owner requests parallel execution, use separate branches, worktrees and Cargo target directories. Record ownership in [the log](../../LOG.md) first.
+
+| Priority | Session | Starting point and dependency |
+| --- | --- | --- |
+| P0 | S13 | Start here if working alone. Assess device compatibility offline. S14 depends on the result. |
+| P1 | S11 | Integrate the existing S10 branch with current main. Own packaging, updater and shared integration checks. |
+| P1 | S12 | Protect unsaved edits and reopen compatible profiles. Agree with S11 on how to detect pending edits across windows. |
+| P0 | S14 | Requires S13 evidence. Live operations also require an explicitly authorized test device and a reviewed change. |
+| P2 | S15 | Extend S07 and S08 independently of live writes. |
+| P1 | S16 | Rehearse an integrated candidate after S11 and S12. Repeat with the actual release scope before launch. |
+| Release | S17 | Review S14–S16 results, document limitations and obtain explicit public release approval. |
+
+### S11 — Integrate signed updates with the current editor
+
+- [ ] Integrate `s10/updates` at `793d6b1` with the UI2, ICON1 and UI3 changes on main. Read `git show s10/updates:docs/UPDATES.md` before merging. Preserve both handoff histories and the unconditional icon copy in [packaging](../../../mac/package.sh). Keep update checks opt-in and installation user-confirmed.
+
+**Pass when** the [workspace checks](../../../README.md#check-the-workspace) and S10 local rehearsal pass together. Verify the icon, menus and bundled MCP in both build modes. Exercise two windows and a delayed download. A drag, an uncommitted folder name, a rename without any move, a changed draft, active sharing or a busy device must postpone restart. Repeat after resolving the edits. Leave signed distribution checks for S16.
+
+### S12 — Protect drafts and reopen compatible profiles
+
+- [ ] Cover Close Window, the window close button and Quit across all windows. Offer save, discard and cancel for unsaved work. Reuse the same edit detection for S11. Extend [profile loading](../../../mac/src/profiles/files.rs) beyond exact source equality on the same phone. Preview new, missing, offloaded or ambiguous apps and grid differences. Keep the saved profile and current draft intact when identity or placement is uncertain.
+
+**Pass when** cancellation and a failed save preserve work in every affected window. Test profile versions 1–3, folder names, gaps, changed inventory, incompatible grids and a different phone. An unambiguous change such as an unrelated installation can be reviewed and opened as one undoable edit. A rejected switch changes nothing. No phone writes.
+
+### S13 — Define what the editor can safely send
+
+- [ ] Resume [S05's fake-phone rehearsal](../../RESEARCH.md#s05-recovery-simulation) using the [current serializer](../../../src/snapshot.rs) and [recovery tests](../../../tests/recovery.rs). Compare the editor's draft, serialized layout and reconstructed layout. Record what can be read, preserved and intentionally changed for each case in the [device matrix](../../RESEARCH.md#the-first-experiment). The serializer currently omits gap markers. A successful local round trip cannot establish physical placement.
+
+Start with `cargo test --locked --offline -p homefolio --test recovery`. Extend the [invented layout](../../../tests/fixtures/recovery.plist) with one uncertain feature at a time. Compare all pages, the dock, untouched records and the set of apps kept off the Home Screen after both the move and its reversal.
+
+**Pass when** invented fixtures demonstrate a reversible two-app swap on one visible page with the dock and off-page inventory intact. Reject a nonempty shelf, stale review, ambiguous identities and any unproven preservation of gaps, empty or hidden pages, folder changes, widgets, stacks, web clips or unknown records. Hand S14 the precise eligible layout, rejection reasons and physical comparison checklist. Zero device writes.
+
+### S14 — Apply one reviewed change and restore it
+
+- [ ] Implement the [Apply and Restore safeguards](../../PRODUCT.md#applying-a-draft) for the S13 subset. Bind approval to the phone, fresh source and exact draft. Show Home Screen removals explicitly. Skip unchanged drafts. Require Mac confirmation and a durable, validated recovery copy before sending once. Retain prior backups through Restore. Treat a timeout or disconnect as an unknown outcome and offer a fresh read without automatic retry or rollback.
+
+**Pass when** fake-device tests cover conflicts, backup failure and uncertain results. On an explicitly authorized disposable test layout, perform the reviewed swap, compare the whole phone visually and by rereading, then review and restore through the same safeguards. Verify again, including untouched pages, dock and App Library. Record the device model, OS build and limits without personal data. Close S05 only on that evidence. Otherwise keep live support unavailable.
+
+### S15 — Extend categorization and MCP to real drafts
+
+- [ ] Investigate [category sources](../../RESEARCH.md#s07-category-sources) for installed apps. Prefer local corrections. Evaluate an optional, locally cached App Store lookup with consent before sending identifiers. Label genres accurately and leave unresolved apps in place. Extend [MCP sharing](../../MCP.md) to one explicitly chosen real draft, with a privacy warning, minimal metadata, revocation and human review in the editor.
+
+**Pass when** the [Work example](../../MCP.md#try-the-work-example) works with an authorized draft. Declining lookup sends nothing. Check ambiguous apps, offline use, stale proposals, edits during review, switching drafts and revocation. A client cannot apply or restore, access other windows, or retrieve raw device IDs, backups, wallpaper or icons.
+
+### S16 — Rehearse the release candidate on a clean Mac
+
+- [ ] Preserve the unpublished [6.2 draft](../../LOG.md#2026-12-26--s09-verified-draft) for the outstanding [S09 checklist](../../RELEASE.md#check-the-downloaded-candidate). It predates the new editor and updater. Confirm private HTTPS hosting and signing key custody with the owner. Follow the integrated S10 runbook to produce two fresh, notarized, update-enabled Homefolio builds from reviewed commits.
+
+**Pass when** a clean Apple silicon Mac at the macOS 26 target accepts A through Gatekeeper and upgrades to B from the private feed. Verify Work and Weekend, older profiles and recovery data survive. Test a modified feed and ZIP, an interrupted download, failed notarization and withdrawal of B. Check the installed icon, menus, folder drawer, pinch zoom, wallpaper, authorized USB read and MCP. Listen for the moved icon and destination with VoiceOver to close S02. Record separate results for S02, S09 and S10. Keep any unverified check open.
+
+### S17 — Document support and authorize launch
+
+- [ ] Prepare the verified macOS, iOS and device support matrix for publication with the release, distinguishing read-only layouts from those eligible for Apply and Restore. Explain local storage, privacy, optional lookups, MCP sharing, backups and recovery. Review dependency licenses and notices, release notes, production feed, key custody and withdrawal steps.
+
+**Pass when** the release record identifies the exact candidate, test evidence, supported subset and known limitations. Resolve the preceding open product checks, including S05 and the remaining S10 launch conditions. Obtain explicit owner authorization for the public launch before publishing any build or feed. Until then keep release assets private.
+
+**Deferred beyond v1** — Wi-Fi, iPad, cloud sync, cross-device profile migration, widget creation or configuration, changing the iPhone wallpaper and further major redesigns. Existing out-of-scope items still require preservation checks before a write.

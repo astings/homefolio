@@ -114,5 +114,5 @@ The bundle check uses `jq` to verify the MCP version and both tools without shar
 | --- | --- |
 | Walk through the intended experience | [Product brief](docs/PRODUCT.md) |
 | Understand what the reference projects found and what we still need to test | [Research notes](docs/RESEARCH.md) |
-| See the ten sessions, dependencies and completion checks | [Roadmap](docs/superpowers/plans/2026-12-25-homefolio.md) |
+| See the original milestones and remaining work | [Roadmap](docs/superpowers/plans/2026-12-25-homefolio.md) and [v1 implementation plan, S11–S17](docs/superpowers/plans/2026-12-25-homefolio.md#v1-implementation-plan) |
 | Pick up work from another agent | [Agent instructions](AGENTS.md) and [live handoff log](docs/LOG.md) |

@@ -4,17 +4,16 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [UI1](#2026-12-26--ui1-phase-3-menus-sheets-search-field-and-motion) · canvas redesign, shelf, App Library, menus and sheets merged into main. Simulated only. [S04 follow-ups](#2026-12-26--s04-follow-ups) · merged all three fixes after S08 |
-| Partial | [UI2](#2026-12-26--ui2-free-placement-pages-and-the-phone-wallpaper), [ICON1](#2026-12-26--icon1-app-icon-in-the-bundle) and [UI3](#2026-12-26--ui3-folders) · merged into main at the owner's request ([merge](#2026-12-26--ui2-icon1-and-ui3-merged-into-main)). The owner used the build in a real window with their own phone. Checks were otherwise simulated. [S09](#2026-12-26--s09-verified-draft) · hosted notarization passed. Draft 6.2 passed Gatekeeper and MCP after download. [S02](#2026-12-25--s02) · spoken VoiceOver feedback deferred by owner. [S05](#2026-12-25--s05s07) · fake-phone rehearsal passed. Live Apply and Restore remain unavailable. |
-| Next | [S09](RELEASE.md#check-the-downloaded-candidate) · test the existing 6.2 draft on a clean Apple silicon Mac running macOS 26. |
+| Last completed | [V1 planning](#2026-12-27--s11s17-planning) · seven follow-up sessions documented. [UI2, ICON1 and UI3](#2026-12-26--ui2-icon1-and-ui3-merged-into-main) · merged on main at `05524e9`. |
+| Partial | [S02](#2026-12-25--s02) · VoiceOver listening deferred. [S05](#2026-12-25--s05s07) · fake phone only. [S09](#2026-12-26--s09-verified-draft) · clean Mac check open for draft 6.2. S10 · private updater on `s10/updates` at `793d6b1`. Only a disposable app completed an upgrade. |
+| Next | [S13](superpowers/plans/2026-12-25-homefolio.md#s13--define-what-the-editor-can-safely-send) · offline preservation tests. [S11 and S12](superpowers/plans/2026-12-25-homefolio.md#starting-order-and-ownership) can run alongside it if parallel work is requested. |
 | Active owner | Unclaimed |
-| Open input | Owner approved a manual workflow in the public repository with downloads kept in a draft. Private staging signing stays disabled. No device write or restore authorization. UI2: the owner looked at it in a real window and did a read-only USB read on 2026-12-26, then tried the UI2 build with their phone and said "This is pretty good". Whether the clock is hidden on their Lock Screen ([round 3](#2026-12-26--ui2-owner-round-3)) was not reported. ICON1: no look at the icon in the Dock and Finder is recorded yet. UI3: the owner tried the folder panel in a real window, asked for a drawer that hides no icons, then asked for pinch zoom and the merge. No report yet on the drawer or the pinch in the merged build. |
+| Open input | The owner approved a manual workflow in the public repository with downloads kept in a draft. Private repository signing stays disabled. No device write, restore or public launch authorization. Confirm the private HTTPS destination and signing key custody before S16. |
+| UI checks to carry forward | The owner used the development build with a phone. Confirm the [wallpaper](#2026-12-26--ui2-owner-round-3), Dock and Finder [icon](#2026-12-26--icon1-app-icon-in-the-bundle), folder drawer and pinch zoom in the signed candidate. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md, docs/LOG.md and docs/RELEASE.md. Resume S09 with the unpublished 6.2 draft from the public repository. Keep the existing ZIPs and checksums. No new submission is needed. Verify the clean installation, UI1 menus, authorized USB read, separate sample and Work example before checking off S09.
->
-> UI2 (free placement, pages, the phone wallpaper), ICON1 (app icon) and UI3 (folders, pinch zoom) are merged into main. The 6.2 draft predates them. The packaged app was only built for development since.
+> Read AGENTS.md, docs/LOG.md, docs/PRODUCT.md, docs/RESEARCH.md and the S11–S17 plan in docs/superpowers/plans/2026-12-25-homefolio.md. Start S13 offline. Use tests/recovery.rs as the baseline and compare the current Rust draft, serialized layout and reconstructed layout. Prove a reversible two-app swap with invented data and document the cases that must stay read-only. Leave S14 for a separately authorized test device and reviewed change. Preserve the existing 6.2 draft and the S10 worktree.
 
 ## How to hand off
 
@@ -396,3 +395,15 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **For S09** — The 6.2 draft predates UI2, ICON1 and UI3. Its checklist still applies to that draft. A later build would carry the icon, the new editor and `CFBundleIconFile`.
 
 **For S10** — Main now copies `AppIcon.icns` into `Contents/Resources` in `mac/package.sh` right after the executable is installed. `s10/updates` edits the same lines. Keep the icon copy outside any conditional when rebasing.
+
+### 2026-12-27 — S11–S17 planning
+
+**Codex · planning complete · main** — Added the [v1 implementation plan](superpowers/plans/2026-12-25-homefolio.md#v1-implementation-plan) to the roadmap and linked it from the README. Keep the current design as the baseline. The proposed private beta is read-only. Public v1 depends on verified Apply and Restore for a documented subset and explicit release approval. S11–S17 remain unstarted.
+
+**Checks** — Reviewed main and the separate S10 handoff. Checked relative Markdown links and anchors, the seven session IDs and their completion checks, and `git diff --check`. Documentation only. No builds, hardware tests, signing or publication.
+
+**For S11 and S12** — The latest editor stores folder names separately from placement order. Test a rename with no move and a name still being typed before allowing an update restart, Close or Quit. Read `git show s10/updates:docs/UPDATES.md` before integration. Keep the [merged icon and editor](#2026-12-26--ui2-icon1-and-ui3-merged-into-main) and both branches' log entries.
+
+**For S13 and S14** — Start with the [S05 simulation](RESEARCH.md#s05-recovery-simulation). Record which layouts the serializer cannot preserve and which require physical verification. The current [device safeguards](PRODUCT.md#applying-a-draft) apply to both Apply and Restore.
+
+**For S16** — Carry forward the [6.2 clean Mac checklist](RELEASE.md#check-the-downloaded-candidate). That draft predates UI2, ICON1, UI3 and Sparkle. Use two new notarized candidates for the staged upgrade.
