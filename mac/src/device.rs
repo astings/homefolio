@@ -451,9 +451,7 @@ impl Editor {
         self.device_panel = Some(Panel::Working(label));
         w.focus(&self.review_focus, cx);
         cx.notify();
-        if cfg!(test) {
-            panic!("tests must not start a USB job: run_device");
-        }
+        crate::connection::usb_guard("run_device");
         cx.spawn_in(w, async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -620,6 +618,8 @@ impl Editor {
             Ok(review) => review,
             Err(error) => {
                 self.device_panel = Some(Panel::Stopped(NOT_SENT, error));
+                // The pressed button is gone, so give the dialog the focus for Esc.
+                w.focus(&self.review_focus, cx);
                 cx.notify();
                 return;
             }

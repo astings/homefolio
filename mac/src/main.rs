@@ -961,8 +961,22 @@ impl Editor {
         if self.rehearsal.is_some() || self.device_panel.is_some() {
             match k {
                 "escape" => self.close_panel(window, cx),
-                "tab" if shift => window.focus_prev(cx),
-                "tab" => window.focus_next(cx),
+                "tab" => {
+                    if shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    // A job's dialog holds the focus itself. Keep Tab inside it, so Space
+                    // cannot press the toolbar it covers and dismiss a result.
+                    let dialog = self
+                        .device_panel
+                        .as_ref()
+                        .is_some_and(|p| !matches!(p, device::Panel::Copies { .. }));
+                    if dialog && !self.review_focus.contains_focused(window, cx) {
+                        window.focus(&self.review_focus, cx);
+                    }
+                }
                 _ => return,
             }
             window.prevent_default();

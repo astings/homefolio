@@ -12,6 +12,18 @@ use std::{
 const LOADING: Duration = Duration::from_secs(8);
 
 // Only a development build can change the phone.
+// A phone may be plugged in while the tests run. Only the opt-in USB test may reach it.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static USB_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// Called where USB work is about to start. A test build stops here instead.
+pub(crate) fn usb_guard(_what: &str) {
+    #[cfg(test)]
+    assert!(USB_TEST.get(), "tests must not start USB work: {_what}");
+}
+
 const CONNECTED: &str = if cfg!(debug_assertions) {
     "Connected"
 } else {
@@ -110,9 +122,7 @@ impl Editor {
         let revision = self.draft.revision();
         self.connection.comparing = true;
         self.status = "Comparing with the iPhone…".into();
-        if cfg!(test) {
-            panic!("tests must not start a USB read: compare_iphone");
-        }
+        usb_guard("compare_iphone");
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -145,9 +155,7 @@ impl Editor {
         self.connection.busy = true;
         self.connection.ended = false;
         self.connection.notice = "Reading iPhone…";
-        if cfg!(test) {
-            panic!("tests must not start a USB read: read_usb");
-        }
+        usb_guard("read_usb");
         self.connection.session = Some(cx.spawn_in(window, async move |this, cx| {
             if let Err(message) = read_and_watch(&this, confirmed, force, cx).await {
                 let _ = this.update_in(cx, |editor, window, cx| {
@@ -497,6 +505,7 @@ mod tests {
     #[ignore = "requires one trusted multi-page USB iPhone and writes a temporary local copy"]
     fn usb_multi_page_review_and_in_memory_restore_are_read_only() {
         use homefolio::recovery::{Device, Review, Simulator, Status};
+        USB_TEST.set(true);
         let phone = usb::read().expect("Read one unlocked phone");
         let draft = Draft::new(Snapshot::parse_named(phone.source.clone(), &phone.names).unwrap());
         assert!(draft.layout().contains_key(&List::Page(1)));

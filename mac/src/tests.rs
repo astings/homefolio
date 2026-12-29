@@ -1334,6 +1334,8 @@ fn the_layout_changed_dialog_keeps_the_draft_on_esc_and_on_keep_draft() {
     // It can appear while you type, so Return alone, a repeat of ⌘Return and ⇧⌘Return load
     // nothing. A click and ⌘Return do, by reading the iPhone, so neither is sent here.
     press(cx, "enter");
+    // Its Load button holds the focus, and Space would press a focused button.
+    press(cx, "space");
     cx.simulate_event(held("cmd-enter"));
     cx.simulate_keystrokes("cmd-shift-enter");
     editor.read_with(cx, |e, _| {
@@ -2464,6 +2466,15 @@ fn result_screens_name_one_next_step() {
     );
     assert!(cx.debug_bounds("load-iphone").is_none());
     assert!(ended(cx));
+    // Tab stays inside the dialog, so the toolbar it covers can never be focused and pressed.
+    for key in ["tab", "tab", "tab", "tab", "tab", "shift-tab", "shift-tab"] {
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        let inside = editor.update_in(cx, |e, window, cx| {
+            e.review_focus.contains_focused(window, cx)
+        });
+        assert!(inside, "{key} left the dialog");
+    }
     closed(cx);
     show(cx, result(Status::Verified, Some("Cannot write")));
     dialog(cx, "iPhone updated", &["load-iphone"]);

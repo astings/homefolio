@@ -2254,8 +2254,11 @@ impl Editor {
                             .track_focus(&self.review_focus)
                             .aria_label("Load iPhone Layout")
                             .aria_keyshortcuts("Meta+Enter")
+                            // The dialog can open under your hands with the focus here. The
+                            // key handler swallows keys then; this keeps a key press from
+                            // loading even if that changes. A mouse click or ⌘Return loads.
                             .on_click(cx.listener(|this, event: &ClickEvent, w, cx| {
-                                if deliberate(event) {
+                                if deliberate(event) && !matches!(event, ClickEvent::Keyboard(_)) {
                                     this.read_usb(true, w, cx);
                                 }
                             })),
