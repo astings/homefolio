@@ -41,6 +41,50 @@ fn keyboard_finds_moves_reviews_and_undoes_while_icons_load() {
     assert!(editor.read_with(cx, |e, _| e.draft.preview().is_empty()));
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn recovery_requires_separate_confirmations_and_keeps_the_editors_draft() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(610.), px(650.)));
+    draw(cx);
+    cx.simulate_keystrokes("d space right enter cmd-i");
+    let before = editor.read_with(cx, |e, _| e.draft.layout().clone());
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        draw(cx);
+        let target = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        assert!(target.bottom() <= px(650.));
+        cx.simulate_click(target.center(), Default::default());
+    };
+    click(cx, "try-recovery");
+    draw(cx);
+    assert!(cx.debug_bounds("confirm-apply").is_some());
+    assert!(cx.debug_bounds("confirm-restore").is_none());
+    cx.simulate_keystrokes("escape");
+    assert!(!editor.read_with(cx, |e, _| e.data_root.path().join("Rehearsals").exists()));
+    click(cx, "try-recovery");
+    click(cx, "confirm-apply");
+    click(cx, "review-restore");
+    click(cx, "confirm-restore");
+    draw(cx);
+    assert!(cx.debug_bounds("restore-verified").is_some());
+    assert!(cx.debug_bounds("confirm-restore").is_none());
+    cx.simulate_keystrokes("escape");
+    editor.read_with(cx, |e, _| {
+        assert!(e.rehearsal.is_none());
+        assert!(e.review);
+        assert_eq!(e.draft.layout(), &before);
+        assert_eq!(e.draft.preview().len(), 2);
+        let mut copies = e.data_root.path().join("Rehearsals").read_dir().unwrap();
+        let dir = copies.next().unwrap().unwrap().path();
+        assert!(copies.next().is_none());
+        assert!(dir.join("before-apply.plist").is_file());
+        assert!(dir.join("before-restore.plist").is_file());
+    });
+}
+
 // GPUI records element bounds only in debug builds.
 #[cfg(debug_assertions)]
 #[test]
@@ -78,6 +122,114 @@ fn click_to_move_between_distant_pages_and_undo_both_edits() {
         draw(cx);
     }
     assert!(editor.read_with(cx, |e, _| e.draft.preview().is_empty()));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn dragging_an_app_and_folder_in_either_direction_previews_swap_above_and_add_below() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(940.), px(786.)));
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let original = editor.read_with(cx, |e, _| e.draft.layout().clone());
+    let page = List::Page(0);
+    let (folder, camera) = (original[&page][0], original[&page][3]);
+    let last = List::Folder(folder, 1);
+    for (from, to) in [("Page(0)-3", "Page(0)-0"), ("Page(0)-0", "Page(0)-3")] {
+        for add in [false, true] {
+            editor.update(cx, |e, _| e.slides.clear());
+            settle(cx);
+            let start = cx.debug_bounds(from).unwrap().center();
+            let tile = cx.debug_bounds(to).unwrap();
+            let upper = tile.center() - point(px(0.), tile.size.height * 0.25);
+            let lower = tile.center() + point(px(0.), tile.size.height * 0.25);
+            cx.simulate_mouse_move(start, None, mods);
+            cx.simulate_mouse_down(start, left, mods);
+            cx.simulate_mouse_move(start + point(px(10.), px(2.)), Some(left), mods);
+            draw(cx);
+            cx.simulate_mouse_move(lower, Some(left), mods);
+            draw(cx);
+            assert!(cx.debug_bounds("drop-add").unwrap().center().y > tile.center().y);
+            cx.simulate_mouse_move(upper, Some(left), mods);
+            cx.background_executor
+                .advance_clock(std::time::Duration::from_millis(650));
+            draw(cx);
+            assert!(cx.debug_bounds("drop-swap").unwrap().center().y < tile.center().y);
+            assert!(cx.debug_bounds("drop-add").is_none());
+            assert!(cx.debug_bounds("status-text").is_none());
+            assert!(
+                editor.read_with(cx, |e, _| e.open.is_none()),
+                "{from} to {to}, add {add}"
+            );
+            let end = if add { lower } else { upper };
+            cx.simulate_mouse_move(end, Some(left), mods);
+            draw(cx);
+            let status = editor.update(cx, |e, cx| {
+                let mut board = board::Board::default();
+                board.target = e.hover;
+                e.feedback(&mut board, cx.has_active_drag())
+            });
+            assert!(
+                status.starts_with(if add { "Add Camera to Travel" } else { "Swap " }),
+                "{status}"
+            );
+            cx.simulate_mouse_up(end, left, mods);
+            let mut expected = original.clone();
+            if add {
+                expected.get_mut(&page).unwrap()[3] = PlacementId::GAP;
+                expected.get_mut(&last).unwrap().push(camera);
+            } else {
+                expected.get_mut(&page).unwrap().swap(0, 3);
+            }
+            editor.read_with(cx, |e, _| assert_eq!(e.draft.layout(), &expected));
+            if add {
+                cx.simulate_keystrokes("escape");
+            }
+            cx.simulate_keystrokes("cmd-z");
+            editor.read_with(cx, |e, _| assert_eq!(e.draft.layout(), &original));
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn folder_over_a_dock_app_switches_between_insertion_add_and_swap() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(610.), px(650.)));
+    draw(cx);
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let start = cx.debug_bounds("Page(0)-0").unwrap().center();
+    let dock = cx.debug_bounds("Dock-0").unwrap();
+    cx.simulate_mouse_move(start, None, mods);
+    cx.simulate_mouse_down(start, left, mods);
+    cx.simulate_mouse_move(start + point(px(10.), px(2.)), Some(left), mods);
+    draw(cx);
+    let lower = dock.center() + point(px(0.), dock.size.height * 0.25);
+    cx.simulate_mouse_move(lower, Some(left), mods);
+    draw(cx);
+    assert!(cx.debug_bounds("drop-add").is_some());
+    cx.simulate_mouse_move(
+        lower + point(dock.size.width * 0.4, px(0.)),
+        Some(left),
+        mods,
+    );
+    draw(cx);
+    assert!(cx.debug_bounds("insert-bar").is_some());
+    assert!(cx.debug_bounds("drop-add").is_none());
+    let upper = dock.center() - point(px(0.), dock.size.height * 0.25);
+    cx.simulate_mouse_move(upper, Some(left), mods);
+    draw(cx);
+    assert!(cx.debug_bounds("insert-bar").is_none());
+    assert!(cx.debug_bounds("drop-swap").is_some());
+    cx.simulate_mouse_up(upper, left, mods);
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.name(e.draft.layout()[&List::Dock][0]), "Travel");
+        assert_eq!(e.name(e.draft.layout()[&List::Page(0)][0]), "Calls");
+        assert_eq!(e.draft.preview().len(), 2);
+    });
 }
 
 #[cfg(debug_assertions)]
@@ -988,6 +1140,7 @@ fn an_app_dropped_on_the_left_edge_of_another_inserts_before_it() {
         e.feedback(&mut board, cx.has_active_drag())
     });
     assert_eq!(status, "Insert Camera before Weather · shifts 5");
+    assert!(cx.debug_bounds("status-text").is_some());
     cx.simulate_mouse_up(edge, left, mods);
     draw(cx);
     editor.read_with(cx, |e, _| {
@@ -999,9 +1152,9 @@ fn an_app_dropped_on_the_left_edge_of_another_inserts_before_it() {
         assert_eq!(cell(weather), (2, 2));
         assert_eq!(cell(podcasts), (3, 2));
         assert_eq!(e.draft.preview().len(), 6);
-        assert_eq!(e.edge, None);
+        assert_eq!(e.zone, None);
     });
-    // The middle of a tile still swaps.
+    // Moving up the center swaps instead of inserting.
     cx.simulate_keystrokes("cmd-z");
     editor.update(cx, |e, _| e.slides.clear());
     draw(cx);
@@ -1010,10 +1163,12 @@ fn an_app_dropped_on_the_left_edge_of_another_inserts_before_it() {
     cx.simulate_mouse_down(start, left, mods);
     cx.simulate_mouse_move(start + point(px(6.), px(2.)), Some(left), mods);
     draw(cx);
-    cx.simulate_mouse_move(tile.center(), Some(left), mods);
+    let top = tile.center() - point(px(0.), tile.size.height * 0.25);
+    cx.simulate_mouse_move(top, Some(left), mods);
     draw(cx);
     assert!(cx.debug_bounds("insert-bar").is_none());
-    cx.simulate_mouse_up(tile.center(), left, mods);
+    assert!(cx.debug_bounds("drop-swap").is_some());
+    cx.simulate_mouse_up(top, left, mods);
     editor.read_with(cx, |e, _| {
         assert_eq!(e.draft.preview().len(), 2);
         assert_eq!(cell_of(e, weather).row, 1);
@@ -1375,6 +1530,48 @@ fn return_opens_a_focused_folder_arrows_move_inside_and_esc_returns_to_its_tile(
     });
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn new_folder_toolbar_button_groups_only_the_selected_apps() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(610.), px(650.)));
+    draw(cx);
+    let button = cx.debug_bounds("new-folder").unwrap();
+    assert!(cx.debug_bounds("shelf").unwrap().right() <= px(610.));
+    cx.simulate_click(button.center(), Default::default());
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.status, "Select apps to put in a new folder");
+        assert!(!e.draft.has_history());
+    });
+
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    draw(cx);
+    let add = gpui::Modifiers {
+        platform: true,
+        ..Default::default()
+    };
+    for tile in ["Page(0)-2", "Page(0)-3"] {
+        let target = cx.debug_bounds(tile).unwrap().center();
+        cx.simulate_click(target, add);
+        draw(cx);
+    }
+    let apps = editor.read_with(cx, |e, _| e.selected.clone());
+    assert_eq!(apps.len(), 2);
+    let button = cx.debug_bounds("new-folder").unwrap();
+    cx.simulate_click(button.center(), Default::default());
+    settle(cx);
+    editor.read_with(cx, |e, _| {
+        let (folder, _) = e.open.unwrap();
+        assert_eq!(e.folder_apps(folder), apps);
+        assert_eq!(e.naming, Some(("Folder".into(), true)));
+    });
+    cx.simulate_keystrokes("escape cmd-z");
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.draft.layout(), e.draft.snapshot().original())
+    });
+}
+
 #[test]
 fn two_selected_apps_make_a_folder_named_inline_and_listed_in_the_review() {
     let mut app = TestAppContext::single();
@@ -1524,48 +1721,60 @@ fn stepping_to_a_search_match_in_a_folder_opens_its_page_and_names_the_folder() 
 
 #[cfg(debug_assertions)]
 #[test]
-fn option_dropping_an_app_on_another_makes_a_folder_of_both() {
+fn lower_drop_or_option_on_an_app_creates_a_folder_at_the_target() {
     use gpui::{Modifiers, MouseButton, point};
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
     cx.simulate_resize(size(px(1280.), px(800.)));
     draw(cx);
     let left = MouseButton::Left;
-    let alt = Modifiers {
-        alt: true,
-        ..Default::default()
-    };
+    let original = editor.read_with(cx, |e, _| e.draft.layout().clone());
     let (camera, music, at) = editor.read_with(cx, |e, _| {
         let at = found(e, "Music");
         (e.item(found(e, "Camera")).unwrap(), e.item(at).unwrap(), at)
     });
-    let start = cx.debug_bounds("Page(0)-3").unwrap().center();
-    let over = cx
-        .debug_bounds(format!("Page(0)-{}", at.index).leak())
-        .unwrap()
-        .center();
-    cx.simulate_mouse_move(start, None, Modifiers::default());
-    cx.simulate_mouse_down(start, left, Modifiers::default());
-    cx.simulate_mouse_move(start + point(px(6.), px(2.)), Some(left), alt);
-    draw(cx);
-    cx.simulate_mouse_move(over, Some(left), alt);
-    draw(cx);
-    let status = editor.update(cx, |e, cx| {
-        let mut board = board::Board::default();
-        board.target = e.hover;
-        board.option = true;
-        e.feedback(&mut board, cx.has_active_drag())
-    });
-    assert_eq!(status, "New folder with Music and Camera");
-    cx.simulate_mouse_up(over, left, alt);
-    draw(cx);
-    editor.read_with(cx, |e, _| {
-        let folder = e.item(at).unwrap();
-        assert!(e.is_folder(folder));
-        assert_eq!(e.draft.layout()[&List::Folder(folder, 0)], [music, camera]);
-        assert_eq!(e.open, Some((folder, 0)));
-        assert_eq!(e.naming, Some(("Folder".into(), true)));
-    });
+    for alt in [false, true] {
+        let mods = Modifiers {
+            alt,
+            ..Default::default()
+        };
+        editor.update(cx, |e, _| e.slides.clear());
+        settle(cx);
+        let start = cx.debug_bounds("Page(0)-3").unwrap().center();
+        let tile = cx
+            .debug_bounds(format!("Page(0)-{}", at.index).leak())
+            .unwrap();
+        let upper = tile.center() - point(px(0.), tile.size.height * 0.25);
+        let lower = tile.center() + point(px(0.), tile.size.height * 0.25);
+        cx.simulate_mouse_move(start, None, mods);
+        cx.simulate_mouse_down(start, left, mods);
+        cx.simulate_mouse_move(start + point(px(6.), px(2.)), Some(left), mods);
+        draw(cx);
+        let over = if alt { upper } else { lower };
+        cx.simulate_mouse_move(over, Some(left), mods);
+        draw(cx);
+        let status = editor.update(cx, |e, cx| {
+            let mut board = board::Board::default();
+            board.target = e.hover;
+            board.option = alt;
+            e.feedback(&mut board, cx.has_active_drag())
+        });
+        assert_eq!(status, "New folder with Music and Camera");
+        assert!(cx.debug_bounds("drop-add").is_some());
+        assert!(cx.debug_bounds("drop-swap").is_none());
+        assert!(cx.debug_bounds("status-text").is_none());
+        cx.simulate_mouse_up(over, left, mods);
+        draw(cx);
+        editor.read_with(cx, |e, _| {
+            let folder = e.item(at).unwrap();
+            assert!(e.is_folder(folder));
+            assert_eq!(e.draft.layout()[&List::Folder(folder, 0)], [music, camera]);
+            assert_eq!(e.open, Some((folder, 0)));
+            assert_eq!(e.naming, Some(("Folder".into(), true)));
+        });
+        cx.simulate_keystrokes("escape escape cmd-z");
+        editor.read_with(cx, |e, _| assert_eq!(e.draft.layout(), &original));
+    }
 }
 
 #[cfg(debug_assertions)]

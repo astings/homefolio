@@ -17,8 +17,8 @@
       <dict><key>bundleIdentifier</key><string>example.maps</string></dict>
     </array>
     <array>
-      <dict><key>bundleIdentifier</key><string>example.clock</string><key>opaque</key><data>AQID</data></dict>
-      <dict><key>bundleIdentifier</key><string>example.notes</string></dict>
+      <dict><key>bundleIdentifier</key><string>example.clock</string><key>displayName</key><string>Clock</string><key>opaque</key><data>AQID</data></dict>
+      <dict><key>bundleIdentifier</key><string>example.notes</string><key>displayName</key><string>Notes</string></dict>
     </array>
   </array>
   <key>inventory</key>

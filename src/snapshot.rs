@@ -136,6 +136,28 @@ impl Snapshot {
         matches!(self.kind(id), Some(Kind::Widget(..)))
     }
 
+    /// App icons in the original dock, pages and folders, including display-only records.
+    pub fn placed_apps(&self) -> impl Iterator<Item = (PlacementId, &str)> {
+        crate::positions(&self.original)
+            .filter(|(_, pos)| pos.list != List::Library)
+            .filter_map(|(id, _)| Some((id, self.app_identifier(id)?)))
+    }
+
+    pub(super) fn app_identifier(&self, id: PlacementId) -> Option<&str> {
+        if self.widget(id) || self.folder(id) {
+            return None;
+        }
+        let record = self.record(id)?.as_dictionary()?;
+        if record.contains_key("webClipURL")
+            || record.get("iconType").and_then(Value::as_string) == Some("webClip")
+        {
+            return None;
+        }
+        ["displayIdentifier", "bundleIdentifier"]
+            .into_iter()
+            .find_map(|key| record.get(key)?.as_string().filter(|s| !s.is_empty()))
+    }
+
     /// An original or created folder, whether or not it is in a layout now.
     pub(super) fn folder(&self, id: PlacementId) -> bool {
         matches!(self.kind(id), Some(Kind::Folder))

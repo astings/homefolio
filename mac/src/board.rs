@@ -63,7 +63,7 @@ fn theme(window: &Window) -> &'static Theme {
     }
 }
 
-const GLYPHS: [(&str, &str); 17] = [
+const GLYPHS: [(&str, &str); 18] = [
     ("up", "m6 15 6-6 6 6"),
     ("down", "m6 9 6 6 6-6"),
     ("clear", "M7 7l10 10M17 7 7 17"),
@@ -84,6 +84,10 @@ const GLYPHS: [(&str, &str); 17] = [
     (
         "organize",
         "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    ),
+    (
+        "new-folder",
+        "M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM12 10v7M8.5 13.5h7",
     ),
     (
         "mcp",
@@ -211,12 +215,16 @@ impl Render for Drag {
         } else {
             picture(editor.name(id), editor.icons.get(&id), icon).shadow_lg()
         };
+        let split = matches!(
+            editor.hover_zone(),
+            Some(DropZone::Swap | DropZone::Add { .. } | DropZone::NewFolder)
+        );
         row()
             .w(px(width))
             .h(px(height))
             .flex_col()
             .justify_center()
-            .opacity(0.8)
+            .opacity(if split { 0. } else { 0.8 })
             .debug_selector(|| "drag-preview".into())
             .child(body)
             .when(self.count > 1, |el| el.child(badge(self.count)))
@@ -273,8 +281,7 @@ impl Render for Chip {
 
 pub(super) const PANEL: f32 = 68.;
 // Shown in the review while a page has an empty cell. Gaps are not written to the phone.
-const EMPTY_CELLS: &str = "Empty cells and empty pages exist in this editor only. \
-    Whether iOS keeps them over USB is untested.";
+const EMPTY_CELLS: &str = "USB sends icons in order. iOS may close gaps or remove empty pages.";
 pub(super) const PROTECTED_PAGE: &str = "This page holds an item Homefolio cannot move";
 pub(super) const ONLY_PAGE: &str = "Keep at least one page";
 const SLIDE: std::time::Duration = std::time::Duration::from_millis(260);
@@ -306,6 +313,17 @@ pub(super) enum Popup {
 
 pub(super) type Run = Box<dyn Fn(&mut Editor, &mut Window, &mut Context<Editor>)>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DropZone {
+    Insert(bool),
+    Swap,
+    NewFolder,
+    Add {
+        app: PlacementId,
+        folder: PlacementId,
+    },
+}
+
 #[derive(Default)]
 pub(super) struct Board {
     pub(super) target: Option<Position>,
@@ -315,8 +333,9 @@ pub(super) struct Board {
     next: Option<Layout>,
     // The page cell a dragged item is aimed at, when it is over its own tile.
     anchor: Option<(usize, usize)>,
-    // The item a drag would insert before, or after when true.
-    insert: Option<(Position, bool)>,
+    // A single app or folder picked up from a page or the dock.
+    source: Option<PlacementId>,
+    zone: Option<DropZone>,
     // The selection would move. Its own tiles fade so the outlines read.
     moving: bool,
     // A sheet covers the pages, so their icons leave the tab order.
@@ -327,7 +346,36 @@ pub(super) struct Board {
     found: Vec<Position>,
 }
 
+impl Board {
+    fn split_cue(&self) -> bool {
+        match self.zone {
+            Some(DropZone::NewFolder) => true,
+            Some(DropZone::Swap | DropZone::Add { .. }) => self.next.is_some(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn split_target(&self, list: List) -> Option<PlacementId> {
+        self.source
+            .filter(|_| matches!(list, List::Page(_) | List::Dock))
+    }
+
+    // The app moves into the folder even if the user picked up the folder.
+    fn movers<'a>(&'a self, selected: &'a [PlacementId]) -> &'a [PlacementId] {
+        match &self.zone {
+            Some(DropZone::Add { app, .. }) => std::slice::from_ref(app),
+            _ => selected,
+        }
+    }
+}
+
 impl Editor {
+    fn hover_zone(&self) -> Option<DropZone> {
+        self.zone
+            .filter(|&(at, _)| Some(at) == self.hover)
+            .map(|(_, zone)| zone)
+    }
+
     pub(super) fn selection_label(&self) -> String {
         match self.selected.as_slice() {
             [id] => self.name(*id).to_owned(),
@@ -335,18 +383,21 @@ impl Editor {
         }
     }
 
-    fn drop_at(&self, pos: Position) -> Position {
-        if let Some(id) = self.item(pos)
-            && self.is_folder(id)
-            && !self.selected.iter().any(|&item| self.is_folder(item))
-        {
-            let list = List::Folder(id, self.draft.folder_pages(id) - 1);
-            Position {
-                list,
-                index: self.draft.layout()[&list].len(),
+    fn drop_at(&self, pos: Position, zone: Option<DropZone>) -> Position {
+        let folder = match zone {
+            Some(DropZone::Add { folder, .. }) => folder,
+            None if let Some(id) = self.item(pos)
+                && self.is_folder(id)
+                && !self.selected.iter().any(|&item| self.is_folder(item)) =>
+            {
+                id
             }
-        } else {
-            pos
+            _ => return pos,
+        };
+        let list = List::Folder(folder, self.draft.folder_pages(folder) - 1);
+        Position {
+            list,
+            index: self.draft.layout()[&list].len(),
         }
     }
 
@@ -380,16 +431,24 @@ impl Editor {
             let selection = self.selection_label();
             if let Some(pos) = board.target {
                 let folder = self.item(pos).is_some_and(|id| self.is_folder(id));
-                let target = if dragging { self.drop_at(pos) } else { pos };
-                let to = destination(&self.draft, &self.selected, target);
+                let target = if dragging {
+                    board.zone = self.hover_zone();
+                    self.drop_at(pos, board.zone)
+                } else {
+                    pos
+                };
+                let movers = board.movers(&self.selected);
+                let to = destination(&self.draft, movers, target);
                 let prefix = if folder && !dragging {
                     "Return opens folder · Shift + Return: "
                 } else {
                     ""
                 };
                 let anchor = self.anchor.filter(|a| dragging && a.0 == pos.list);
-                let edge = self.edge.filter(|&(at, _)| dragging && at == pos);
-                if let Some(ids) = self.option_folder(pos).filter(|_| board.option && dragging) {
+                if dragging && let Some(ids) = self.folder_drop(pos, board.zone, board.option) {
+                    if board.zone == Some(DropZone::Swap) {
+                        board.zone = Some(DropZone::NewFolder);
+                    }
                     let names: Vec<_> = ids.iter().map(|&id| self.name(id)).collect();
                     return match names.as_slice() {
                         [a, b] => format!("New folder with {a} and {b}"),
@@ -397,18 +456,17 @@ impl Editor {
                         _ => String::new(),
                     };
                 }
-                let proposed = match (anchor, edge) {
+                let proposed = match (anchor, board.zone) {
                     (Some((list, row, column)), _) => {
                         board.anchor = Some((row, column));
                         self.draft.proposed_at(&self.selected, list, row, column)
                     }
-                    (None, Some((at, after))) => {
-                        board.insert = edge;
-                        let index = at.index + usize::from(after);
+                    (None, Some(DropZone::Insert(after))) => {
+                        let index = pos.index + usize::from(after);
                         self.draft
-                            .proposed_insert(&self.selected, Position { index, ..at })
+                            .proposed_insert(&self.selected, Position { index, ..pos })
                     }
-                    (None, None) => self.draft.proposed(&self.selected, to),
+                    _ => self.draft.proposed(movers, to),
                 };
                 let to = if anchor.is_some() { pos } else { to };
                 board.to = Some(to);
@@ -420,6 +478,9 @@ impl Editor {
                 match preview {
                     Err(error) => return format!("{prefix}{}", self.explain(error)),
                     Ok(changes) if !changes.is_empty() => {
+                        if let Some(DropZone::Add { app, folder }) = board.zone {
+                            return format!("Add {} to {}", self.name(app), self.name(folder));
+                        }
                         board.moving = true;
                         board.shifted = changes
                             .into_iter()
@@ -428,24 +489,24 @@ impl Editor {
                             .collect();
                         let snapshot = self.draft.snapshot();
                         let widget = self.selected.iter().any(|&id| snapshot.widget(id));
-                        let action = match (board.insert, board.shifted.as_slice()) {
-                            (Some((at, after)), shifted) => format!(
+                        let action = match (board.zone, board.shifted.as_slice()) {
+                            (Some(DropZone::Insert(after)), shifted) => format!(
                                 "Insert {selection} {} {} · shifts {}",
                                 if after { "after" } else { "before" },
-                                self.item(at).map_or("", |id| self.name(id)),
+                                self.item(pos).map_or("", |id| self.name(id)),
                                 shifted.len()
                             ),
-                            (None, []) => {
+                            (_, []) => {
                                 // Where it lands, which a widget clamps inside the page.
                                 let next = board.next.as_ref().expect("next");
                                 let landing = positions(next, self.selected[0]).unwrap_or(to);
                                 format!("Place {selection} at {}", self.location_in(next, landing))
                             }
-                            (None, [other]) if !widget => {
+                            (_, [other]) if !widget => {
                                 format!("Swap {selection} with {}", self.name(*other))
                             }
-                            (None, [_]) => format!("Move {selection} · moves 1 other"),
-                            (None, others) => {
+                            (_, [_]) => format!("Move {selection} · moves 1 other"),
+                            (_, others) => {
                                 format!("Move {selection} · moves {} others", others.len())
                             }
                         };
@@ -484,12 +545,23 @@ impl Editor {
         .drag_over::<PlacementId>(|s, _, _, _| s.bg(rgba(0xffffff38)).border_color(rgb(WHITE)))
         .on_drop(cx.listener(move |this, _: &PlacementId, window, cx| {
             let anchor = this.anchor.take().filter(|a| a.0 == pos.list);
-            match (anchor, this.edge.take().filter(|e| e.0 == pos)) {
+            let zone = this
+                .zone
+                .take()
+                .filter(|e| e.0 == pos)
+                .map(|(_, zone)| zone);
+            match (anchor, zone) {
                 (Some(cell), _) => this.place_at_cell(cell, window, cx),
-                (None, Some((_, after))) => this.insert(pos, after, window, cx),
-                (None, None) => match this.option_folder(pos) {
-                    Some(ids) if window.modifiers().alt => this.new_folder(ids, window, cx),
-                    _ => this.place(this.drop_at(pos), window, cx),
+                (None, Some(DropZone::Insert(after))) => this.insert(pos, after, window, cx),
+                _ => match this.folder_drop(pos, zone, window.modifiers().alt) {
+                    Some(ids) => this.new_folder(ids, window, cx),
+                    _ => {
+                        let to = this.drop_at(pos, zone);
+                        if let Some(DropZone::Add { app, .. }) = zone {
+                            this.selected = vec![app];
+                        }
+                        this.place(to, window, cx);
+                    }
                 },
             }
         }))
@@ -848,6 +920,7 @@ impl Editor {
                 }
             });
         };
+        let split = board.target == Some(pos) && board.split_cue();
         let mut tile = if widget {
             tile.p(px((side - icon_size) / 2.))
                 .child(self.widget(id, width > height, side))
@@ -857,15 +930,17 @@ impl Editor {
             } else {
                 picture(name, self.icons.get(&id), icon_size)
             };
-            tile.child(icon).when(frame.labels && side >= 40., |tile| {
-                tile.child(
-                    div()
-                        .max_w_full()
-                        .px(px(2.))
-                        .truncate()
-                        .child(name.to_owned()),
-                )
-            })
+            tile.child(icon.when(split, |icon| icon.opacity(0.22)))
+                .when(frame.labels && side >= 40., |tile| {
+                    tile.child(
+                        div()
+                            .when(split, |label| label.opacity(0.))
+                            .max_w_full()
+                            .px(px(2.))
+                            .truncate()
+                            .child(name.to_owned()),
+                    )
+                })
         };
         if folder {
             let found = board
@@ -873,7 +948,7 @@ impl Editor {
                 .iter()
                 .any(|at| matches!(at.list, List::Folder(f, _) if f == id));
             let size = (width * side, height * frame.cell_h);
-            tile = self.folder_tile(tile, id, host, size, found, board, cx);
+            tile = self.folder_tile(tile, pos, host, size, found, board, cx);
         }
         let marker = |el: Div| el.absolute().top_0().right_0().size(px(18.)).rounded_full();
         if let Some(order) = self.selected.iter().position(|&item| item == id) {
@@ -883,7 +958,7 @@ impl Editor {
                 .aria_selected(true)
                 .when(board.moving, |tile| tile.opacity(0.35))
                 .when(self.selected.len() > 1, |tile| tile.child(badge(order + 1)));
-        } else if board.shifted.contains(&id) {
+        } else if board.shifted.contains(&id) && !split {
             tile = tile.child(
                 marker(row())
                     .justify_center()
@@ -891,8 +966,7 @@ impl Editor {
                     .child(img(self.glyph("shift", LIGHT.ink)).size(px(12.))),
             );
         }
-        // A single app or folder dragged over another: the outer quarters insert, the middle
-        // swaps or drops into a folder.
+        // The side quarters insert. Two folders can swap but cannot nest.
         let snapshot = self.draft.snapshot();
         let inserts = matches!(self.selected.as_slice(), [one] if *one != id && !snapshot.widget(*one))
             && movable
@@ -900,6 +974,20 @@ impl Editor {
             && !frame.flow
             && matches!(pos.list, List::Page(_) | List::Dock | List::Folder(..));
         if inserts {
+            let lower = board.split_target(pos.list).and_then(|source| {
+                match (self.is_folder(source), folder) {
+                    (false, false) => Some(DropZone::NewFolder),
+                    (false, true) => Some(DropZone::Add {
+                        app: source,
+                        folder: id,
+                    }),
+                    (true, false) => Some(DropZone::Add {
+                        app: id,
+                        folder: source,
+                    }),
+                    (true, true) => None,
+                }
+            });
             tile = tile.on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<PlacementId>, _, cx| {
                     let (at, bounds) = (event.event.position, event.bounds);
@@ -907,16 +995,28 @@ impl Editor {
                         return;
                     }
                     let x = (at.x - bounds.origin.x) / bounds.size.width;
-                    let edge = (!(0.25..=0.75).contains(&x)).then_some((pos, x > 0.75));
-                    if this.edge != edge || this.hover != Some(pos) {
-                        this.edge = edge;
+                    let zone = if !(0.25..=0.75).contains(&x) {
+                        Some(DropZone::Insert(x > 0.75))
+                    } else {
+                        lower.map(|action| {
+                            if at.y < bounds.center().y {
+                                DropZone::Swap
+                            } else {
+                                action
+                            }
+                        })
+                    }
+                    .map(|zone| (pos, zone));
+                    if this.zone != zone || this.hover != Some(pos) {
+                        this.zone = zone;
                         this.hover = Some(pos);
                         cx.notify();
                     }
                 },
             ));
         }
-        if let Some((_, after)) = board.insert.filter(|(at, _)| *at == pos) {
+        let zone = board.zone.filter(|_| board.target == Some(pos));
+        if let Some(DropZone::Insert(after)) = zone {
             tile = tile.child(
                 div()
                     .absolute()
@@ -936,6 +1036,40 @@ impl Editor {
                     })
                     .debug_selector(|| "insert-bar".into()),
             );
+        } else if split {
+            let swap = zone == Some(DropZone::Swap);
+            let diameter = (side * 0.46).min(34.);
+            for (top, glyph) in [(true, "shift"), (false, "new-folder")] {
+                let active = top == swap;
+                let cue = row()
+                    .size(px(diameter))
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgba(0x0000009e))
+                    .opacity(if active { 1. } else { 0.38 })
+                    .when(active, |el| {
+                        el.border_1()
+                            .border_color(rgba(0xffffffba))
+                            .debug_selector(move || {
+                                if top {
+                                    "drop-swap".into()
+                                } else {
+                                    "drop-add".into()
+                                }
+                            })
+                    })
+                    .child(img(self.glyph(glyph, WHITE)).size(px(diameter * 0.66)));
+                tile = tile.child(
+                    row()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .h(gpui::relative(0.5))
+                        .map(|el| if top { el.top_0() } else { el.bottom_0() })
+                        .justify_center()
+                        .child(cue),
+                );
+            }
         }
         tile = tile.on_mouse_down(
             MouseButton::Right,
@@ -962,7 +1096,7 @@ impl Editor {
                 this.held = None;
                 this.peek = None;
                 this.anchor = None;
-                this.edge = None;
+                this.zone = None;
                 this.confirm_reset = false;
                 this.status.clear();
                 if !this.selected.contains(id) {
@@ -1080,7 +1214,7 @@ impl Editor {
                 .zip(self.draft.cells(list, ids))
                 .filter_map(|(&id, cell)| {
                     let selector = move || format!("outline-{id:?}");
-                    if self.selected.contains(&id) {
+                    if board.movers(&self.selected).contains(&id) {
                         Some(at(&cell).border_2().bg(rgba(0xffffff1f)))
                     } else if board.shifted.contains(&id) {
                         Some(at(&cell).border_1())
@@ -1438,6 +1572,13 @@ impl Editor {
             self.tool("organize", "organize", "Organize", wide, t)
                 .aria_keyshortcuts("Meta+O")
                 .on_click(cx.listener(|this, _, w, cx| this.open_panel(false, w, cx))),
+        )
+        .child(
+            self.tool("new-folder", "new-folder", "New Folder", wide, t)
+                .aria_keyshortcuts("Alt+Meta+N")
+                .on_click(cx.listener(|this, _, w, cx| {
+                    this.new_folder(this.folder_candidates(None), w, cx);
+                })),
         )
         .child(
             button("review", summary)
@@ -1878,11 +2019,18 @@ impl Editor {
             .children(changes.iter().enumerate().map(|(i, c)| {
                 let pos = c.to;
                 let title = self.name(c.id).to_owned();
-                let route = format!(
-                    "{} → {}",
-                    self.location_in(before, c.from),
-                    self.location_in(after, pos)
-                );
+                let route = if pos.list == List::Library {
+                    format!(
+                        "Remove from Home Screen · {}",
+                        self.location_in(before, c.from)
+                    )
+                } else {
+                    format!(
+                        "{} → {}",
+                        self.location_in(before, c.from),
+                        self.location_in(after, pos)
+                    )
+                };
                 let item = row()
                     .id(("change", i))
                     .debug_selector(move || format!("change-{i}"))
@@ -2039,7 +2187,16 @@ impl Render for Editor {
             to: None,
             next: None,
             anchor: None,
-            insert: None,
+            source: match self.selected.as_slice() {
+                [id] if cx.has_active_drag()
+                    && !snapshot.widget(*id)
+                    && matches!(locate(&self.draft, *id).list, List::Page(_) | List::Dock) =>
+                {
+                    Some(*id)
+                }
+                _ => None,
+            },
+            zone: None,
             moving: false,
             inert: false,
             option: window.modifiers().alt,
@@ -2067,8 +2224,16 @@ impl Render for Editor {
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()));
         app = Self::commands(app, cx);
         // Panels and the review open as a sheet over the pages.
-        let modal = self.sharing || self.profiles.is_some() || self.organizer.is_some();
-        let sheet = if self.sharing {
+        let modal = self.sharing
+            || self.profiles.is_some()
+            || self.organizer.is_some()
+            || self.rehearsal.is_some()
+            || self.device_panel.is_some();
+        let sheet = if let Some(panel) = &self.device_panel {
+            Some(("iPhone · Apply and Recovery", panel.render(cx)))
+        } else if let Some(trial) = &self.rehearsal {
+            Some(("Apply and Restore · Simulation", trial.panel(cx)))
+        } else if self.sharing {
             Some(("MCP server", self.sharing_panel(cx)))
         } else if self.profiles.is_some() {
             Some(("Profiles", self.profile_panel(cx)))
@@ -2090,7 +2255,8 @@ impl Render for Editor {
                             self.draft.layout().clone(),
                         );
                         self.details(&changes, &before, &after, cx)
-                    }),
+                    })
+                    .child(self.device_actions(cx)),
             ))
         } else {
             None
@@ -2454,16 +2620,19 @@ impl Render for Editor {
                                     .id("status")
                                     .role(Role::Status)
                                     .aria_label(status.clone())
-                                    .max_w_full()
-                                    .truncate()
-                                    .px(px(12.))
-                                    .py(px(5.))
-                                    .rounded_full()
-                                    .bg(rgb(0x3a3a3c))
-                                    .shadow_md()
-                                    .text_color(rgb(WHITE))
-                                    .text_size(px(12.))
-                                    .child(status),
+                                    .when(!board.split_cue(), |el| {
+                                        el.debug_selector(|| "status-text".into())
+                                            .max_w_full()
+                                            .truncate()
+                                            .px(px(12.))
+                                            .py(px(5.))
+                                            .rounded_full()
+                                            .bg(rgb(0x3a3a3c))
+                                            .shadow_md()
+                                            .text_color(rgb(WHITE))
+                                            .text_size(px(12.))
+                                            .child(status)
+                                    }),
                             ),
                     )
                 })
@@ -2610,7 +2779,14 @@ impl Render for Editor {
                                         .min_w_0()
                                         .truncate()
                                         .text_color(rgb(t.muted))
-                                        .child(self.connection.label().to_owned()),
+                                        .child(
+                                            if self.rehearsal.is_some() {
+                                                "Offline sample"
+                                            } else {
+                                                self.connection.label()
+                                            }
+                                            .to_owned(),
+                                        ),
                                 )
                                 .when(!self.sharing && self.share.is_some(), |el| {
                                     el.child(self.sharing_label())

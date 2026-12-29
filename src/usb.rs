@@ -1,4 +1,6 @@
-//! Read-only USB access for the editor and probe. Run on a dedicated worker thread.
+//! USB reads for the editor and probe. Only development builds can send a reviewed test swap.
+//! Run on a dedicated worker thread.
+use crate::recovery::Reading;
 use idevice::{
     IdeviceError, IdeviceService,
     installation_proxy::InstallationProxyClient,
@@ -22,6 +24,11 @@ const TRUST: &str = "Unlock the iPhone and confirm trust in Finder, then retry";
 pub struct DeviceKey(String);
 
 impl DeviceKey {
+    /// An OS update invalidates an earlier inspection, even on the same handset.
+    pub fn recovery_id(&self, label: &str) -> String {
+        format!("{} / {label}", self.storage_key())
+    }
+
     /// Stable local storage namespace, without the raw device ID in files or paths.
     pub fn storage_key(&self) -> String {
         ring::digest::digest(&ring::digest::SHA256, self.0.as_bytes())
@@ -222,12 +229,96 @@ async fn snapshot(provider: &UsbmuxdProvider) -> Result<Read> {
 
 /// Read the only USB iPhone using an existing pairing. No network discovery or pairing.
 pub fn read() -> Result<Phone> {
+    read_selected(None)
+}
+
+/// Read a fresh source only if the previously selected phone is the sole USB device.
+pub fn read_source(key: &DeviceKey) -> Result<Value> {
+    Ok(read_selected(Some(key))?.source)
+}
+
+/// Take two independent reads before saving a reference copy or reviewing Restore.
+pub fn recovery_read(key: &DeviceKey, label: &str) -> Result<Reading> {
+    let mut phone = read_selected(Some(key))?;
+    if phone.label != label {
+        return Err("The iOS build changed. Read the iPhone again.");
+    }
+    let source = std::mem::replace(&mut phone.source, Value::Array(Vec::new()));
+    phone.reread()?;
+    if phone.source != source {
+        return Err("The two iPhone reads differed. Check the phone before continuing.");
+    }
+    Ok(Reading {
+        device: key.recovery_id(label),
+        source,
+        inspected: false,
+    })
+}
+
+// The simulator exercises this exact one-frame send over its in-memory pipe.
+pub(crate) async fn send_icons(
+    board: &mut SpringBoardServicesClient,
+    archive: &Dictionary,
+) -> Result<()> {
+    timeout(
+        Duration::from_secs(6),
+        board.set_icon_state(Value::Dictionary(archive.clone())),
+    )
+    .await
+    .map_err(|_| "Send timed out")?
+    .map_err(|_| "Send failed")
+}
+
+/// No raw USB setter. Only a consumed review can access the private transport.
+#[cfg(debug_assertions)]
+pub fn apply_test(
+    key: &DeviceKey,
+    review: crate::recovery::Review,
+    draft: &crate::Draft,
+    directory: &std::path::Path,
+) -> Result<crate::recovery::Report> {
+    struct Session<'a> {
+        key: &'a DeviceKey,
+        phone: Option<Phone>,
+    }
+    impl crate::recovery::Device for Session<'_> {
+        fn read(&mut self) -> Option<Reading> {
+            if let Some(phone) = self.phone.as_mut() {
+                phone.reread().ok()?;
+            } else {
+                self.phone = Some(read_selected(Some(self.key)).ok()?);
+            }
+            let phone = self.phone.as_ref()?;
+            Some(Reading {
+                device: self.key.recovery_id(&phone.label),
+                source: phone.source.clone(),
+                inspected: true,
+            })
+        }
+
+        fn send(&mut self, archive: &Dictionary) -> Result<()> {
+            let phone = self.phone.as_mut().ok_or(LOST)?;
+            // Stay on the same USB attachment throughout backup, send and read-back.
+            if !phone.connected() {
+                return Err("USB connection lost");
+            }
+            let mut board = phone.board.take().ok_or(LOST)?;
+            phone.runtime.block_on(send_icons(&mut board, archive))
+        }
+    }
+    review.apply_recorded(&mut Session { key, phone: None }, draft, directory)
+}
+
+fn read_selected(expected: Option<&DeviceKey>) -> Result<Phone> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "Cannot start USB reader")?;
     let (device, label, board, source, names) = wait(&runtime, Duration::from_secs(12), async {
         let device = selected().await?;
+        if expected.is_some_and(|key| key.0 != device.udid) {
+            return Err("Different iPhone. Reconnect the phone used for this draft.");
+        }
         let provider = device.to_provider(UsbmuxdAddr::default(), "homefolio");
         let label = identify(&provider).await?;
         let (board, source, names) = snapshot(&provider).await?;

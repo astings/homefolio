@@ -1,6 +1,6 @@
 # Research notes
 
-See [S08](#s08-results) for the local MCP client, [S07](#s07-category-sources) for categorization, [S05](#s05-recovery-simulation) for the recovery rehearsal, [S04](#s04-results) and [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac trial.
+See the [S13 preservation matrix](#s13-preservation-matrix) and [S14 physical checklist](#s14-physical-checklist) for the current write boundary. Earlier results cover [S08](#s08-results) for the local MCP client, [S07](#s07-category-sources) for categorization, [S05](#s05-recovery-simulation) for the recovery rehearsal, [S04](#s04-results) and [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac trial.
 
 ## S08 results
 
@@ -162,6 +162,86 @@ Start with [idevice](https://docs.rs/idevice/latest/idevice/) as a Rust candidat
 | Icon artwork | Compare normal, alternate, missing and offloaded icons. Record sizes, failures and cold versus cached load time. | Confirm moves keep artwork attached to the right item after reload. |
 
 [IconState](https://github.com/Jubstaaa/iconstate/blob/b1c3f47149f2e6193a4d6c67f48036c656d46f5c/README.md#what-the-device-will-and-will-not-do) reports limitations around free placement and widgets. [Homescreen](https://github.com/kats1123/homescreen-mcp/blob/1bf46f6304a3b7b04a07a86c63ce86b647b04e2f/README.md#gaps-and-hidden-pages-what-ios-allows-over-usb) distinguishes gaps created in its editor from those created on the phone. [IconShuffle](https://github.com/YakupEmreYerli/IconShuffle/blob/1e5af2c8bb351a95c089bb6a38763ca400ab4f8a/docs/reference.md#limitations) flags widget settings, hidden pages and gaps. These experiments used different representations and OS versions. Test reading, preserving and intentionally editing each feature separately.
+
+### S13 preservation matrix
+
+**2026-12-27 · Simulation only.** Run `cargo test --locked --offline -p homefolio --test recovery` to repeat the [S13 rehearsal](LOG.md#2026-12-27--s13). The [tests](../tests/recovery.rs) compare the editor cells and records with the binary plist decoded into a fresh snapshot. Placement IDs belong to one snapshot. The expected result comes from swapping just two entire records in the [invented source](../tests/fixtures/recovery.plist).
+
+| Case | What the model reads and preserves locally | Permitted change in the rehearsal |
+| --- | --- | --- |
+| One inspected 4 × 6 page | Clock and Notes occupy the first two cells. The complete source matches after swapping and again after restoring, including the opaque field on Clock. | Exchange those two apps. Skip an unchanged draft. |
+| Dock and off-page inventory | Calls and Maps keep their dock order. The fifth app stays off the page and dock in both directions. The editor infers Library entries from inventory. | No dock edits, additions or Home Screen removals. Check actual Library membership independently. |
+| Identity | A readable layout may have repeated placements, display-only IDs, missing or duplicate inventory, conflicting identifiers, hidden tags, placeholders or demoted apps. | Refuse if any record is ambiguous or an inventory ID cannot be accounted for exactly once. |
+| Shelf and gaps | Parking the off-page app produces the same plist as leaving it in the Library. Moving Clock to cell three leaves a leading gap but encodes the same order as the swap. Rebuilding loses both distinctions. | Refuse any shelf item or gap before or between apps. Trailing unused cells are expected. |
+| Empty and hidden pages | An appended empty list survives local reconstruction with zero moves in the preview. The lists cannot establish page visibility or the absence of physical gaps. | Refuse extra or empty pages, changed page count and missing or stale inspection. |
+| Folders | Created records and renamed titles reparse. A rename alone has no placement changes. Dissolving can reproduce the plain app list. | Refuse folders in either source or draft, including creation, renaming and removal. |
+| Widget, stack, web clip, unknown record | Each isolated record survives a neighboring swap and reversal locally. This says nothing about iOS keeping settings, placement or identity. | Refuse even when untouched. |
+| Stale review | Two different drafts can share a revision and encoded order. Undo and redo can restore the same cells at a new revision. | Recheck the full draft and revision, then compare the fresh phone, inspection, layout, metrics, inventory and metadata. A conflict stops before backup or send. |
+
+[Draft::rehearse_swap](../src/swap.rs) checks the structure. The fake phone additionally requires independent inspection and an exact match to one of the two fixture states. An inventory with hidden system entries fails this conservative test. A simpler-looking Home Screen alone cannot qualify a phone.
+
+### S13 read-only USB comparison
+
+**2026-12-27 · Observed** on iPhone 16 Pro (`iPhone17,1`), iOS 27.2.1 (24B156), macOS 27.2.1 (26B131), idevice 0.1.68. The [probe](../README.md#run-the-probe) matched layout, metrics and inventory across two fresh reads. Four pages held 14, 17, 18 and 15 items, with 24 folders, eight widgets and four dock items. Six display-only records matched placeholders or demoted apps.
+
+A temporary read-only check ran `Snapshot::parse_named`, `Draft::materialize`, binary plist encoding and decoding, then parsed again in memory. The unedited source, cells and records across all 35 lists matched. A fresh USB read also matched. Of 430 inventory IDs, 223 had no corresponding icon and 203 carried a hidden tag. The editor inferred 20 Library entries. Physical membership, page visibility and spacing remain **unknown**. The rehearsal stopped at page count. No device writes, restores or personal captures.
+
+### S14 Mac rehearsal and USB comparison
+
+**2026-12-27 · Simulation only.** The [Mac sheet](../mac/src/recovery.rs) and [fault tests](../tests/recovery.rs) use the same [review and recovery code](../src/recovery.rs). Only the two exact inspected fixture states qualify. In the [GPUI test](../mac/src/tests.rs) at 610 × 650, cancellation created no copy. Separate confirmations swapped Clock and Notes and restored the original. Both copies survived and the open draft stayed intact. Damaging the original after reviewing Restore now stops confirmation before a second backup or send.
+
+The simulator connects idevice 0.1.68 to an in-memory pipe. For each confirmed action it checks one framed plist containing only `command = setIconState`, `formatVersion = 2` and the approved `iconState`. The client call alone cannot establish acceptance. The simulator updates the sample and compares a new read with the approved state. Injected timeouts and disconnects retain an unknown result even when a change landed. Read-back differences retain the approved and observed records in memory. There is no automatic retry or rollback. The exercise cannot establish iOS acceptance or recover a physical phone.
+
+**2026-12-27 · Observed over USB.** On the [S13 iPhone 16 Pro](#s13-read-only-usb-comparison), iOS 27.2.1 (24B156), macOS 27.2.1 (26B131), idevice 0.1.68, a temporary GPUI test read the original and ran [Compare with iPhone](../mac/src/connection.rs) twice. A dock swap in the Mac draft produced a difference. The first attempt to undo missed the shortcut when the busy button lost focus. After returning focus to Review, undo removed both changed positions and a fresh comparison matched. The comparison kept the draft revision unchanged on each read. Dock and page-specific messages were checked offline. No capture, iPhone edit, physical write, restore or visual comparison. Physical preservation remains **unknown**. See the [S14 handoff](LOG.md#2026-12-27--s14-and-s05).
+
+### S14 development build after the iOS update
+
+**2026-12-27 · Observed over USB.** The owner authorized their iPhone for testing. During the reboot, lockdown and USB reads failed. After reconnect, the probe reported an iPhone 16 Pro (`iPhone17,1`) on iOS 27.3.1 (24C101), macOS 27.2.1 (26B131), idevice 0.1.68. Two independent reads agreed. Four pages still contained 14, 17, 18 and 15 items, with 24 folders, eight widgets and four dock items. Inventory now held 432 entries including 205 hidden tags and seven placeholders. These counts differ from the earlier build.
+
+The [opt-in GPUI check](../mac/src/connection.rs) made a dock swap in a Mac draft. **Apply to iPhone** stopped at page count without a send control. **Save phone layout** read the phone twice, wrote a private temporary copy and reopened it. **Review Restore** compared two fresh reads to that copy and skipped the matching layout. Undo still worked. No personal capture was retained. No physical send, restore or independent visual inspection occurred. The [multi-page review check](#s14-multi-page-apply) supersedes this earlier test.
+
+**Implementation and offline evidence.** The [development review](../mac/src/device.rs) accepts the [S13 swap](#s13-preservation-matrix) on a 4 × 6 grid with ordinary app records and a separate inspection step. The [USB test transport](../src/usb.rs) is compiled only with debug assertions. Firmware changes invalidate the review and old copies. The [recovery engine](../src/recovery.rs) verifies a checksum and reconstruction, saves the intended state and original in a new directory, then checks the result from a new service connection. Only original snapshots are offered for Restore. The [failure tests](../tests/recovery.rs) cover changed builds, stale edits, missing or damaged copies, unexpected replies and unknown outcomes. The simulator still sends only to its in-memory receiver.
+
+**Unknown on hardware.** No physical layout has passed an Apply and Restore cycle. A stable USB match cannot prove that iOS will preserve app visibility, page placement, Library membership or widget settings after a send. The owner subsequently opted into [multi-page testing](#s14-multi-page-apply). See the [handoff](LOG.md#2026-12-27--s14-development-apply-and-recovery).
+
+### S14 multi-page Apply
+
+**2026-12-27 · Development scope.** The owner accepted the possibility of manually rebuilding the Home Screen on the authorized iPhone. The development app now offers [full layout Apply and Restore](../README.md#apply-and-restore-an-iphone-layout). The S13 two-app rehearsal remains a narrow regression check. The app validates the actual draft and reopens the serialized target and backup. Restore uses the selected snapshot's complete icon state. The original source, device, build, inventory, grid and non-layout metadata must remain compatible. The final confirmation is required for every physical send.
+
+**Observed over USB.** On the same iPhone 16 Pro running iOS 27.3.1 (24C101), macOS 27.2.1 (26B131), idevice 0.1.68, the opt-in [GPUI test](../mac/src/connection.rs) reached the Apply confirmation at 610 × 650 with a Mac-only dock change. It cancelled the sheet, saved a temporary reference and verified a matching Restore was skipped. No USB write, physical restore or retained capture. Repeat with an authorized multi-page phone using `cargo test --locked --offline -p homefolio-mac usb_multi_page_review_and_in_memory_restore_are_read_only -- --ignored`.
+
+**In-memory only.** A separate receiver processed the reviewed dock edit and reverse operation with the same decoded records. The saved copy restored the original exactly. The [synthetic tests](../tests/recovery.rs) also exercised new folders, a rename without any moves, folder reordering, hidden inventory, repeated app placements, widgets and protected records. Physical acceptance, placement, visibility and widget preservation remain unknown. Release builds exclude the USB write path.
+
+### S14 first owner Apply
+
+**2026-12-27 · Owner report.** The owner reported that Apply worked on the authorized iPhone. The saved target shows an order change on page 2. Compare the following USB findings separately from what is visible on the screen.
+
+**Observed over USB.** iPhone 16 Pro (`iPhone17,1`), iOS 27.3.1 (24C101), macOS 27.2.1 (26B131), idevice 0.1.68. All three saved files passed device, checksum and reconstruction checks. Three fresh USB reads matched the saved read-back. The grid and app inventory matched the approved state. The dock and the order of icons on the four approved pages matched. No original app placements disappeared.
+
+**Exact preservation failed.** The approved layout had four pages. The read-back had an additional fifth list of 12 distinct installed apps previously absent from the pages and dock. Eleven had bundle IDs and one was a display-only record. A page 2 widget no longer contained `userSelectedElementIdentifier`. Excluding that field, all records on the intended pages and dock matched. USB alone cannot establish page visibility or what the missing field means for widget content.
+
+**Recovery.** The original backup passed Restore review preparation against the fresh state. No additional write or physical Restore was attempted. Reapplying the original layout could produce the same extra page. Keep the saved copies and avoid automatic retries. See the [handoff](LOG.md#2026-12-27--s14-first-owner-apply).
+
+### S14 extra page recovery
+
+**2026-12-27 · Owner observation.** The owner confirmed that the [fifth page](#s14-first-owner-apply) was visible and contained 12 icons that had previously been off the Home Screen. The effect of the missing widget selection on page 2 remains unknown.
+
+**Possible cause.** The first write used the list returned by the reader. It omitted any indication of which installed apps should stay off the pages. [Unjiggle's iOS 27 report](https://github.com/chungty/unjiggle/pull/4) describes the same symptom and an explicit `ignored` list. [IconShuffle](https://github.com/YakupEmreYerli/IconShuffle/blob/main/CONTRIBUTING.md) documents user and system app inventory and display identifiers. [homescreen-mcp](https://github.com/kats1123/homescreen-mcp#why-other-tools-dump-app-library-apps-onto-your-home-screen) also describes the archive form, with different filtering and widget handling. These reports informed an independent Rust implementation. No code or assets were copied.
+
+**Development build.** [Apply and Restore](../src/recovery.rs) now send a dictionary containing `buttonBar`, `iconLists` and `ignored`. The latter contains inventory identifiers absent from the approved dock, pages and folders, including hidden and offloaded entries. Widget providers and web clips do not count as placed apps. The original icon dictionaries, saved records and USB read format stay intact. The [Mac review](../mac/src/device.rs) distinguishes the extra page from a missing widget selection. Both remain discrepancies.
+
+**Offline evidence.** A temporary GPUI test replayed the saved records locally. Recovery listed all 12 removals, including the display-only icon. The outgoing frame explicitly excluded all 12. The in-memory receiver reconstructed the approved four pages with the page 2 edit. Both review and confirmation controls fit at 610 × 650. [Synthetic tests](../tests/recovery.rs) cover the archive, membership changes and mismatches. [Mac tests](../mac/src/device.rs) reject later phone edits and check that removals include apps missing from the inferred Library panel.
+
+**Hardware still open.** No new send or restore during this investigation. [Review extra page](../README.md#apply-and-restore-an-iphone-layout) targets the approved layout. Review Restore targets the pre-Apply layout. Each requires its own confirmation, backup and single full write. After any confirmed correction, compare the dock and all pages, check the page 2 widget and verify the 12 apps are still available off the Home Screen. Reread once and investigate any difference before another change.
+
+### S14 physical checklist
+
+The original S13 qualification procedure below is for validating the narrow release baseline. The owner-authorized multi-page development test uses the same review, backup, read-back and separate Restore checks, comparing every page, dock, folder, widget and off-page app with its actual starting state.
+
+1. Use a separately authorized disposable test layout. Independently inspect the page overview for hidden or empty pages, verify exactly two ordinary apps in the first two cells of one visible page and check the remaining cells, dock order, artwork and every app kept off the Home Screen. Stop for any uncertainty or unsupported case above.
+2. Follow the [Apply safeguards](PRODUCT.md#applying-a-draft). Review the exact exchange on the selected phone in the Mac app. Require confirmation, a matching fresh read and a durable, reopened recovery copy that can reconstruct the reverse change before sending once.
+3. Reread and compare the entire source. On the phone check every page, visibility, spacing, icons, dock and Library against step 1 with only the two positions exchanged. On a mismatch, timeout or disconnect, keep the evidence locally and offer a fresh read. Never retry or roll back automatically.
+4. After a verified match, review and confirm Restore separately with the same checks and a new backup. Retain the earlier copy. Repeat the full read and visual comparison against the original. Record only the model family, OS builds, aggregate results and limits.
 
 ### Recording results
 

@@ -54,7 +54,7 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [ ] **Deliver reviewed Apply and Restore for a verified subset.** Requires S01 hardware evidence and S03–S04. Follow the [device safeguards](../../PRODUCT.md#applying-a-draft). Build and check recovery before attempting a live change. Start with a fake phone and an explicitly authorized test layout.
 
-**Partial** — The [fake-phone rehearsal](../../RESEARCH.md#s05-recovery-simulation) passed. There is no live write path. An authorized disposable layout, reviewed change, Mac confirmation and physical verification are still required.
+**Partial** — The [Mac rehearsal](../../RESEARCH.md#s14-mac-rehearsal-and-usb-comparison) passed separate Apply and Restore confirmations on an invented layout. The [first owner Apply](../../RESEARCH.md#s14-first-owner-apply) produced the requested order and an extra page. The [correction](../../RESEARCH.md#s14-extra-page-recovery) passed offline. Physical Restore remains untested.
 
 **Pass when** tests block stale or wrong devices, invalid drafts and failed backups, and demonstrate safe behavior after a timeout, disconnect or unexpected read-back. On the authorized test phone, move one icon, verify the whole layout visually and by rereading, then restore and check both ways again. Record exactly which configurations passed. Leave unverified cases read-only.
 
@@ -104,14 +104,14 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 ### Starting order and ownership
 
-S11, S12 and S13 can start independently. Take one session by default. If the owner requests parallel execution, use separate branches, worktrees and Cargo target directories. Record ownership in [the log](../../LOG.md) first.
+S11, S12 and the offline portion of S14 can proceed independently. Take one session by default. If the owner requests parallel execution, use separate branches, worktrees and Cargo target directories. Record ownership in [the log](../../LOG.md) first.
 
 | Priority | Session | Starting point and dependency |
 | --- | --- | --- |
-| P0 | S13 | Start here if working alone. Assess device compatibility offline. S14 depends on the result. |
+| P0 | S13 | Complete offline. See the [preservation matrix](../../RESEARCH.md#s13-preservation-matrix) before S14. |
 | P1 | S11 | Integrate the existing S10 branch with current main. Own packaging, updater and shared integration checks. |
 | P1 | S12 | Protect unsaved edits and reopen compatible profiles. Agree with S11 on how to detect pending edits across windows. |
-| P0 | S14 | Requires S13 evidence. Live operations also require an explicitly authorized test device and a reviewed change. |
+| P0 | S14 | Verify the revised write format, off-page apps and widget selection after owner review. Physical Restore still needs separate confirmation. |
 | P2 | S15 | Extend S07 and S08 independently of live writes. |
 | P1 | S16 | Rehearse an integrated candidate after S11 and S12. Repeat with the actual release scope before launch. |
 | Release | S17 | Review S14–S16 results, document limitations and obtain explicit public release approval. |
@@ -130,7 +130,9 @@ S11, S12 and S13 can start independently. Take one session by default. If the ow
 
 ### S13 — Define what the editor can safely send
 
-- [ ] Resume [S05's fake-phone rehearsal](../../RESEARCH.md#s05-recovery-simulation) using the [current serializer](../../../src/snapshot.rs) and [recovery tests](../../../tests/recovery.rs). Compare the editor's draft, serialized layout and reconstructed layout. Record what can be read, preserved and intentionally changed for each case in the [device matrix](../../RESEARCH.md#the-first-experiment). The serializer currently omits gap markers. A successful local round trip cannot establish physical placement.
+- [x] Resume [S05's fake-phone rehearsal](../../RESEARCH.md#s05-recovery-simulation) using the [current serializer](../../../src/snapshot.rs) and [recovery tests](../../../tests/recovery.rs). Compare the editor's draft, serialized layout and reconstructed layout. Record what can be read, preserved and intentionally changed for each case in the [device matrix](../../RESEARCH.md#the-first-experiment). The serializer currently omits gap markers. A successful local round trip cannot establish physical placement.
+
+**Result** — The [preservation matrix](../../RESEARCH.md#s13-preservation-matrix) covers the reversible synthetic swap and rejected layouts. The [connected phone](../../RESEARCH.md#s13-read-only-usb-comparison) remained read-only. Use the [physical checklist](../../RESEARCH.md#s14-physical-checklist) for S14.
 
 Start with `cargo test --locked --offline -p homefolio --test recovery`. Extend the [invented layout](../../../tests/fixtures/recovery.plist) with one uncertain feature at a time. Compare all pages, the dock, untouched records and the set of apps kept off the Home Screen after both the move and its reversal.
 
@@ -139,6 +141,8 @@ Start with `cargo test --locked --offline -p homefolio --test recovery`. Extend 
 ### S14 — Apply one reviewed change and restore it
 
 - [ ] Implement the [Apply and Restore safeguards](../../PRODUCT.md#applying-a-draft) for the S13 subset. Bind approval to the phone, fresh source and exact draft. Show Home Screen removals explicitly. Skip unchanged drafts. Require Mac confirmation and a durable, validated recovery copy before sending once. Retain prior backups through Restore. Treat a timeout or disconnect as an unknown outcome and offer a fresh read without automatic retry or rollback.
+
+**Partial** — The [first owner Apply](../../RESEARCH.md#s14-first-owner-apply) changed the intended order. The owner confirmed the extra page of 12 icons. Three reads also showed a missing widget field. [Extra page recovery](../../RESEARCH.md#s14-extra-page-recovery) kept the intended edit in memory. The revised write format and Restore still need physical verification. Keep release builds read-only.
 
 **Pass when** fake-device tests cover conflicts, backup failure and uncertain results. On an explicitly authorized disposable test layout, perform the reviewed swap, compare the whole phone visually and by rereading, then review and restore through the same safeguards. Verify again, including untouched pages, dock and App Library. Record the device model, OS build and limits without personal data. Close S05 only on that evidence. Otherwise keep live support unavailable.
 

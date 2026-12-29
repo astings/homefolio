@@ -9,7 +9,7 @@ use homefolio::FolderEdit;
 use std::time::Duration;
 
 pub(super) const UNTESTED: &str =
-    "New, renamed and removed folders have never been written to an iPhone. This is untested.";
+    "Folder changes are experimental. Check the names and contents on the iPhone after applying.";
 const PEEK: Duration = Duration::from_millis(500);
 const SPRING: Duration = Duration::from_millis(600);
 const OPEN: Duration = Duration::from_millis(200);
@@ -189,8 +189,18 @@ impl Editor {
         }
     }
 
-    // Option-drop on an app makes a folder of it and the dragged apps, at its place.
-    pub(super) fn option_folder(&self, pos: Position) -> Option<Vec<PlacementId>> {
+    // The target goes first so the new folder takes its position.
+    pub(super) fn folder_drop(
+        &self,
+        pos: Position,
+        zone: Option<board::DropZone>,
+        option: bool,
+    ) -> Option<Vec<PlacementId>> {
+        if matches!(zone, Some(board::DropZone::Insert(_)))
+            || (!option && zone != Some(board::DropZone::NewFolder))
+        {
+            return None;
+        }
         let target = self.item(pos)?;
         if self.selected.is_empty()
             || self.selected.contains(&target)
@@ -341,18 +351,19 @@ impl Editor {
     }
 
     // A folder tile: marked while open or holding a search match, with its preview beside it,
-    // spring-loaded while an app is dragged over its middle.
+    // spring-loaded only while a drop would put an app inside.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn folder_tile(
         &self,
         mut tile: Stateful<Div>,
-        id: PlacementId,
+        pos: Position,
         host: Option<List>,
         extent: (f32, f32),
         found: bool,
         board: &Board,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let id = self.item(pos).expect("folder");
         let open = self.open.is_some_and(|open| open.0 == id);
         if open || found {
             tile = tile.border_color(rgb(ACCENT));
@@ -362,11 +373,14 @@ impl Editor {
         }
         let apps = !self.selected.is_empty() && !self.selected.iter().any(|&s| self.is_folder(s));
         if apps && !open {
+            let split = board.split_target(pos.list).is_some();
             tile = tile.on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<PlacementId>, _, cx| {
                     let (at, bounds) = (event.event.position, event.bounds);
                     let x = (at.x - bounds.origin.x) / bounds.size.width;
-                    let inside = bounds.contains(&at) && (0.25..=0.75).contains(&x);
+                    let inside = bounds.contains(&at)
+                        && (0.25..=0.75).contains(&x)
+                        && (!split || at.y >= bounds.center().y);
                     let held = this.held.is_some_and(|h| h.0 == id && h.1 == host);
                     if inside && !held {
                         this.hold(id, host, SPRING, cx);

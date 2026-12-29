@@ -4,16 +4,16 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [V1 planning](#2026-12-27--s11s17-planning) · seven follow-up sessions documented. [UI2, ICON1 and UI3](#2026-12-26--ui2-icon1-and-ui3-merged-into-main) · merged on main at `05524e9`. |
-| Partial | [S02](#2026-12-25--s02) · VoiceOver listening deferred. [S05](#2026-12-25--s05s07) · fake phone only. [S09](#2026-12-26--s09-verified-draft) · clean Mac check open for draft 6.2. S10 · private updater on `s10/updates` at `793d6b1`. Only a disposable app completed an upgrade. |
-| Next | [S13](superpowers/plans/2026-12-25-homefolio.md#s13--define-what-the-editor-can-safely-send) · offline preservation tests. [S11 and S12](superpowers/plans/2026-12-25-homefolio.md#starting-order-and-ownership) can run alongside it if parallel work is requested. |
-| Active owner | Unclaimed |
-| Open input | The owner approved a manual workflow in the public repository with downloads kept in a draft. Private repository signing stays disabled. No device write, restore or public launch authorization. Confirm the private HTTPS destination and signing key custody before S16. |
+| Last completed | [UI3 follow-up](#2026-12-29--ui3-swap-or-group-two-apps) · Icon-only drag cues for swapping and grouping apps. [S13](#2026-12-27--s13) · reversible swap verified offline. |
+| Partial | [S14 and S05](#2026-12-27--s14-extra-page-recovery) · Owner reports the correction seems to work. A detailed comparison and physical Restore remain open. [S02](#2026-12-25--s02) · VoiceOver listening deferred. [S09](#2026-12-26--s09-verified-draft) · clean Mac check open for draft 6.2. S10 · private updater on `s10/updates` at `793d6b1`. Only a disposable app completed an upgrade. |
+| Next | [S14](superpowers/plans/2026-12-25-homefolio.md#s14--apply-one-reviewed-change-and-restore-it) · After owner review, compare any confirmed correction with a fresh read and visual check. Preserve the page 2 edit and recovery copies. [S11 and S12](superpowers/plans/2026-12-25-homefolio.md#starting-order-and-ownership) can proceed independently. |
+| Active owner | None. |
+| Open input | The owner authorized multi-page write and recovery testing on the current iPhone and accepted manual rearrangement risk. The owner chooses and confirms the exact change in the Mac app. The owner approved a manual workflow in the public repository with downloads kept in a draft. Private repository signing stays disabled. No public launch authorization. Confirm the private HTTPS destination and signing key custody before S16. |
 | UI checks to carry forward | The owner used the development build with a phone. Confirm the [wallpaper](#2026-12-26--ui2-owner-round-3), Dock and Finder [icon](#2026-12-26--icon1-app-icon-in-the-bundle), folder drawer and pinch zoom in the signed candidate. |
 
 **Starter prompt for the next session**
 
-> Read AGENTS.md, docs/LOG.md, docs/PRODUCT.md, docs/RESEARCH.md and the S11–S17 plan in docs/superpowers/plans/2026-12-25-homefolio.md. Start S13 offline. Use tests/recovery.rs as the baseline and compare the current Rust draft, serialized layout and reconstructed layout. Prove a reversible two-app swap with invented data and document the cases that must stay read-only. Leave S14 for a separately authorized test device and reviewed change. Preserve the existing 6.2 draft and the S10 worktree.
+> Read AGENTS.md, docs/LOG.md, docs/PRODUCT.md, docs/RESEARCH.md and the relevant plan in docs/superpowers/plans/2026-12-25-homefolio.md. The owner opted into experimental multi-page Apply on the current iPhone. Start with the S14 extra page recovery handoff and read mac/src/device.rs, src/recovery.rs and src/usb.rs. The owner confirmed 12 extra icons after the first Apply and later reported the correction seemed to work. Compare any new observation with the approved four pages, page 2 edit and widget selection. Review Restore would undo the edit. Never retry automatically. Require a reviewed change and separate Mac confirmation for each action. Otherwise S11 and S12 can proceed independently. Preserve the existing 6.2 draft and S10 worktree.
 
 ## How to hand off
 
@@ -407,3 +407,99 @@ Following [S03](#2026-12-25--s03), the [reader](../src/usb.rs) (`9398926`) and [
 **For S13 and S14** — Start with the [S05 simulation](RESEARCH.md#s05-recovery-simulation). Record which layouts the serializer cannot preserve and which require physical verification. The current [device safeguards](PRODUCT.md#applying-a-draft) apply to both Apply and Restore.
 
 **For S16** — Carry forward the [6.2 clean Mac checklist](RELEASE.md#check-the-downloaded-candidate). That draft predates UI2, ICON1, UI3 and Sparkle. Use two new notarized candidates for the staged upgrade.
+
+### 2026-12-27 — S13
+
+**Codex · complete · main** — Following the [planning handoff](#2026-12-27--s11s17-planning), added a [Rust check for the two-app swap](../src/swap.rs) and extended the [fake-phone rehearsal](../tests/recovery.rs). Apply and Restore match the expected source, binary plist and rebuilt cells in both directions. The original review missed gaps and shelf edits with identical serialized output, an appended empty page with no moves and an approval reused after undo and redo. All four regressions are covered. See the [matrix](RESEARCH.md#s13-preservation-matrix) for the other exclusions.
+
+**Hardware** — Ran `cargo build --locked --offline --bin probe` and `target/debug/probe --usb` with local socket access. After the phone became available, two fresh reads matched. A temporary read-only Rust binary also checked the unedited layout in memory and reread it, then its source was removed. All 35 lists matched. The [four-page layout](RESEARCH.md#s13-read-only-usb-comparison) failed the one-page requirement. No personal captures saved, no writes or restores and no visual comparison.
+
+**Checks** — `cargo test --locked --offline -p homefolio --test recovery` passed with seven tests before the change and 16 afterwards. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` passed (148 tests). Six Mac sharing tests needed local socket access after the sandbox denied it. Checked relative Markdown links and anchors, `git diff --check` and `git diff --cached --check`.
+
+**For S14** — Start with the fake and implement the [Mac safeguards](PRODUCT.md#applying-a-draft). The [physical checklist](RESEARCH.md#s14-physical-checklist) requires an independently inspected, authorized disposable layout. Hidden inventory entries alone can block the rehearsal even on a phone with a single visible page. Leave S05 open until a reviewed swap and a separately confirmed restore both pass on hardware.
+
+### 2026-12-27 — S13 USB recheck
+
+**Codex · complete · main** — After the owner confirmed connection, ran `cargo build --locked --offline --bin probe`, `target/debug/probe` on the fixture and `target/debug/probe --usb` with local socket access. Two fresh reads agreed on layout, metrics and inventory. The model, OS and aggregate counts matched the [earlier observation](RESEARCH.md#s13-read-only-usb-comparison). No captures, writes, restores or visual inspection. Checked relative links and Git whitespace. No Rust changes.
+
+**For S14** — Keep this four-page layout read-only. Continue with the simulated Mac confirmation and recovery flow.
+
+### 2026-12-27 — UI3 New Folder button
+
+**Codex · complete · main** — Added a [New Folder toolbar button](../mac/src/board.rs) between Organize and Review. The folder with a plus sign gains a text label in wide windows. It uses the existing folder command on the selection and prompts for apps when nothing is selected. Updated the [controls](../README.md#try-the-mac-prototype).
+
+**Checks** — The [GPUI test](../mac/src/tests.rs) clicked the compact button at 610 × 650, then grouped two selected apps, checked inline naming and undid the edit at 1280 × 800. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (149 passed with local socket access), `./mac/package.sh`, `./mac/check-mcp.sh target/Homefolio.app`, relative links and Git whitespace checks passed. Launched the development build with `open -n target/Homefolio.app`. No visual inspection of the live window or phone access.
+
+**For S14** — Continue with the fake phone. Folder changes remain outside the verified swap.
+
+### 2026-12-27 — S14 and S05
+
+**Codex · partial · main** — Following [S13](#2026-12-27--s13) and [UI3](#2026-12-27--ui3-new-folder-button), moved recovery checks into [shared Rust code](../src/recovery.rs). Added [separate Mac confirmations](../mac/src/recovery.rs), verified recovery files and a single framed request per simulated action. A changed or unreadable original blocks Restore even after review. Review explicitly labels removals from the Home Screen. See [Compare with iPhone](../README.md#compare-a-draft-with-your-iphone) and [the offline exercise](../README.md#practice-apply-and-restore).
+
+**Hardware** — A temporary GPUI test ran with local USB access using `cargo test --locked --offline -p homefolio-mac temporary_read_only_comparison_on_attached_phone -- --nocapture`. Compare detected a Mac-only dock change and matched after undo. Fixed focus loss when the button disappeared during the read. Removed the temporary test. See [observations and limits](RESEARCH.md#s14-mac-rehearsal-and-usb-comparison). No personal capture, live write, restore or physical visual comparison.
+
+**Checks** — `cargo test --locked --offline -p homefolio --test recovery` passed (17 tests). `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (153 passed with local socket access), `./mac/package.sh`, `./mac/check-mcp.sh target/Homefolio.app` and `codesign --verify --strict target/Homefolio.app` passed. Opened a separate development instance with `open -n target/Homefolio.app`. Checked relative Markdown links and anchors, `git diff --check` and `git diff --cached --check`.
+
+**For S14** — The owner has only the four-page personal iPhone. USB remains read-only. The sample allowlist cannot qualify any physical phone. With a separately authorized disposable device, start with [independent inspection](RESEARCH.md#s14-physical-checklist) and reconcile the raw inventory before considering a device-specific implementation. Require a reviewed swap and a separately reviewed restore, checking both visually and by rereading. S05 stays open until both pass.
+
+### 2026-12-27 — S14 development Apply and Recovery
+
+**Codex · partial · main** — Following [S14 and S05](#2026-12-27--s14-and-s05), the owner explicitly authorized testing on the current iPhone. Added [Mac Apply and Recovery](../mac/src/device.rs), [device and build binding](../src/usb.rs) and [verified recovery files](../src/recovery.rs). Debug builds can send a reviewed, inspected S13 test swap. Release builds exclude the USB setter for a physical device. See [instructions and limits](../README.md#apply-and-restore-an-iphone-layout).
+
+**Hardware** — Ran `cargo build --locked --offline --bin probe`, `target/debug/probe` and `target/debug/probe --usb`. After the update, two reads agreed on iOS 27.3.1 (24C101). Ran `cargo test --locked --offline -p homefolio-mac usb_recovery_reference_and_blocked_apply_are_read_only -- --ignored` with local USB access. It passed, including after the permissions fix. Apply blocked multiple pages, a temporary reference reopened, Restore skipped an exact match and Undo survived. See [observations](RESEARCH.md#s14-development-build-after-the-ios-update). No retained personal capture, physical send, restore or visual comparison.
+
+**Checks** — `cargo test --locked --offline -p homefolio --test recovery` passed (21 tests). The new directory permissions check caught a broadly readable subdirectory. Fixed creation and adjusted the damaged-file test to use the same private directory setup as the app. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (160 passed with local socket access, the USB test run separately), `cargo check --release --locked --offline -p homefolio-mac`, `./mac/package.sh`, `./mac/check-mcp.sh target/Homefolio.app` and `codesign --verify --strict target/Homefolio.app` passed. Launched with `open -n target/Homefolio.app`. Checked relative Markdown links and anchors, `git diff --check` and `git diff --cached --check`.
+
+**For S14** — No reviewed exchange qualifies on this four-page layout. Do not send an unchanged layout as a test. With an authorized disposable layout, check inventory, dock, page visibility and spacing independently before any confirmed swap. Verify visually and by rereading, then repeat for a separately confirmed restore. Keep S05 and S14 open until both pass.
+
+### 2026-12-27 — S14 multi-page Apply
+
+**Codex · partial · main** — Following [S14 development Apply and Recovery](#2026-12-27--s14-development-apply-and-recovery), the owner accepted the possibility of manual rearrangement and requested Apply on the current iPhone. The [Mac review](../mac/src/device.rs) now shows the full proposed layout and explicit Home Screen removals with one final confirmation. The [shared recovery engine](../src/recovery.rs) accepts validated multi-page drafts and restores the selected complete icon state. It binds the device, iOS build, full source, revision, placements and target, checks the shelf, skips unchanged records and verifies a new backup before a single send. The S13 rehearsal still has its own narrow eligibility check. See [instructions](../README.md#apply-and-restore-an-iphone-layout).
+
+**Hardware and simulation** — Ran `cargo test --locked --offline -p homefolio-mac usb_multi_page_review_and_in_memory_restore_are_read_only -- --ignored` with local USB access. The [four-page iPhone](RESEARCH.md#s14-multi-page-apply) reached final confirmation at 610 × 650. Cancelled without sending. The separate in-memory receiver accepted the same records, a dock exchange and full restoration. The temporary Mac reference matched fresh USB reads. No retained personal capture or physical write, restore or independent visual check.
+
+**Checks** — `cargo test --locked --offline -p homefolio --test recovery` passed (24 tests). `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (164 passed with local socket access, the USB test run separately), `cargo check --release --locked --offline -p homefolio-mac`, `./mac/package.sh`, `./mac/check-mcp.sh target/Homefolio.app` and `codesign --verify --strict target/Homefolio.app` passed. Launched a new instance with `open -n target/Homefolio.app`. Checked relative Markdown links and anchors, `git diff --check` and `git diff --cached --check`.
+
+**For S14** — Ask for the owner's observed result if they already confirmed Apply. Verify each page, dock, folders, widgets and off-page inventory against a fresh read. Investigate discrepancies without retrying. Review Restore separately. S05 and S14 remain open and release builds stay read-only pending hardware verification.
+
+### 2026-12-27 — S14 first owner Apply
+
+**Codex · partial · main** — Following [S14 multi-page Apply](#2026-12-27--s14-multi-page-apply), the owner reported success. The requested page 2 order was present. [Saved and fresh USB records](RESEARCH.md#s14-first-owner-apply) showed a fifth page with 12 previously off-page entries and one missing widget selection field. No missing original app placements. Record physical Apply as observed and exact preservation as failed.
+
+**Checks** — Built the library with `cargo build --locked --offline --lib`. Used a temporary read-only helper outside the repository to call `usb::read`, `usb::recovery_read`, `recovery::load` for the latest original, approved and observed copies, and prepare a Restore review without sending. Three fresh reads agreed with the recorded result. All three files validated. Compared only aggregate differences. Checked relative Markdown links and anchors, `git diff --check` and `git diff --cached --check`. Documentation only. No added personal captures or new write, retry or restore.
+
+**For S14** — Preserve the original and the current layout. Use synthetic data to reproduce an extra page and changed widget metadata. Make the differences clear in the result sheet. Physical Restore still needs its own review and confirmation. Leave S05 and S14 open.
+
+### 2026-12-27 — S14 extra page recovery
+
+**Codex · partial · main** — Following [the first owner Apply](#2026-12-27--s14-first-owner-apply), the owner confirmed a visible fifth page with 12 previously unplaced apps. [Apply and Restore](../src/recovery.rs) now specify all installed apps to keep off the pages. Compare and the result sheet identify the extra page and missing widget selection. [Review extra page](../README.md#apply-and-restore-an-iphone-layout) targets the approved edit and checks the phone against the saved observation. Ordinary Restore still targets the earlier layout.
+
+**Offline evidence** — A temporary GPUI test ran with `cargo test --locked --offline -p homefolio-mac temporary_replay_saved_extra_page_on_mac_only -- --nocapture`. It showed all 12 removals, included all 12 identifiers in the exclusion list and recovered the approved four pages in memory. Removed the temporary test. No new USB operation, retained personal capture or physical write. See [evidence and limits](RESEARCH.md#s14-extra-page-recovery).
+
+**Checks** — `cargo test --locked --offline -p homefolio --test recovery` (27 passed), `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (168 passed with local socket access, one opt-in USB test skipped), `cargo check --release --locked --offline -p homefolio-mac`, `./mac/package.sh`, `./mac/check-mcp.sh target/Homefolio.app` and `codesign --verify --strict target/Homefolio.app` passed. Launched a new instance with `open -n target/Homefolio.app`. Checked relative Markdown links and anchors, `git diff --check`, `git diff --cached --check` and new files for whitespace errors.
+
+**For S14** — After an owner-confirmed correction, compare the new observation and a fresh read with the approved layout. Check first-hand that page 5 is gone, the apps remain available, the page 2 edit remains and the widget still shows its chosen content. Keep the original backup. Physical Restore needs a separate review and confirmation. S05 and S14 remain open.
+
+### 2026-12-29 — UI3 app and folder swaps
+
+**Codex · complete · main** — In the [Mac editor](../mac/src/board.rs), dragging a single app and a folder together on pages or the dock shows **Swap** above **Add** in either direction. The selected half has a white outline and blue fill. At small zoom the icons remain and the status names both items. Add moves the app to the end of the folder in either direction. Holding the app over Add opens the [drawer](../mac/src/folder.rs). The outer quarters still insert. See the [walkthrough](../README.md#try-the-mac-prototype).
+
+**Checks** — [GPUI tests](../mac/src/tests.rs) covered both directions, both halves, the drawer timer, one-step undo and switching between the two actions and insertion over the dock. A temporary offscreen Metal harness rendered the demo at 940 × 786 and 610 × 650 with `gpui/test-support,gpui_platform/test-support`. Removed the harness. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (170 passed, one opt-in USB test skipped), `cargo check --release --locked --offline -p homefolio-mac`, `./mac/package.sh`, `./mac/check-mcp.sh target/Homefolio.app` and `codesign --verify --strict target/Homefolio.app` passed. Opened a separate development instance with `open -n target/Homefolio.app`. Checked relative Markdown links and anchors, `git diff --check` and `git diff --cached --check`. No physical iPhone access.
+
+**For S14** — The owner said the extra page correction seemed to work. No item-by-item comparison or widget confirmation was reported. Check any new saved observation against the approved target before drawing conclusions about preservation. Keep Restore separate.
+
+### 2026-12-29 — ICON1 local launch
+
+**Codex · complete · main** — Only the background MCP process was running. Left it in place and opened the packaged editor with `open -n target/Homefolio.app`. Updated the [local launch instructions](../README.md#try-the-mac-prototype) to distinguish the app bundle from the direct Cargo executable.
+
+**Checks** — `plutil` reported `AppIcon`, `cmp` matched the bundled resource to the approved icon, and `codesign --verify --strict target/Homefolio.app` and `./mac/check-mcp.sh target/Homefolio.app` passed. AppKit reported one visible, fully launched regular instance. The icons returned by `NSWorkspace` and `NSRunningApplication` matched byte for byte and displayed the approved artwork. Checked relative links, anchors and Git whitespace. No code or phone changes.
+
+**For S11** — Keep the visual Dock and Finder checks for the signed builds. This check inspected the icons macOS returned for the development app. It did not capture the Dock.
+
+### 2026-12-29 — UI3 swap or group two apps
+
+**Codex · complete · main** — Extended the [app and folder gesture](#2026-12-29--ui3-app-and-folder-swaps) to two apps on pages and the dock. The upper half swaps. The lower half uses the [existing folder command](../mac/src/folder.rs) at the target and opens naming. The [editor](../mac/src/board.rs) now shows translucent arrows and a folder with a plus. It dims the artwork, hides the floating text for these actions and keeps the accessibility label. Option-drop and edge insertion remain available. See the [controls](../README.md#try-the-mac-prototype).
+
+**Checks** — [GPUI tests](../mac/src/tests.rs) verified swap, folder creation and undo, Option over the upper half, and the existing folder and dock gestures. A temporary Metal harness rendered the demo at 940 × 786 and 610 × 650. Removed the harness before packaging. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (170 passed, one USB test skipped), `cargo check --release --locked --offline -p homefolio-mac`, `./mac/package.sh`, `./mac/check-mcp.sh target/Homefolio.app`, `codesign --verify --strict target/Homefolio.app` and Markdown link and Git whitespace checks passed. Opened a separate development instance with `open -n target/Homefolio.app`. No phone access or spoken VoiceOver check.
+
+**For S14** — This changes Mac editing only. The [existing hardware follow-up](#2026-12-29--ui3-app-and-folder-swaps) remains open.

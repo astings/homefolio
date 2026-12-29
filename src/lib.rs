@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod grid;
 pub mod proposals;
+pub mod recovery;
 mod snapshot;
+mod swap;
 pub mod usb;
 pub use snapshot::{SIDE_COLUMNS, Snapshot};
 

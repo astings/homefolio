@@ -16,6 +16,8 @@ pub(super) struct Connection {
     device: Option<(usb::DeviceKey, String)>,
     notice: &'static str,
     busy: bool,
+    comparing: bool,
+    comparison: Option<(u64, String)>,
     // Dropping the previous task cancels delivery of late artwork and connection events.
     session: Option<Task<()>>,
     // A new layout arrived at this time and this many of its icon requests are answered.
@@ -39,8 +41,26 @@ impl Connection {
         self.device.is_some()
     }
 
+    pub(super) fn selected(&self) -> Option<&(usb::DeviceKey, String)> {
+        self.device.as_ref()
+    }
+
+    pub(super) fn clear_comparison(&mut self) {
+        self.comparison = None;
+    }
+
     pub fn busy(&self) -> bool {
-        self.busy
+        self.busy || self.comparing
+    }
+
+    pub fn comparison(&self, revision: u64) -> Option<&str> {
+        if self.comparing {
+            return Some("Comparing the draft with a fresh USB read…");
+        }
+        self.comparison
+            .as_ref()
+            .filter(|(at, _)| *at == revision)
+            .map(|(_, text)| text.as_str())
     }
 
     pub fn notice(&self) -> &str {
@@ -48,7 +68,9 @@ impl Connection {
     }
 
     pub fn button(&self) -> &'static str {
-        if self.busy {
+        if self.comparing {
+            "Comparing…"
+        } else if self.busy {
             "Reading…"
         } else if self.live() {
             "Recheck iPhone"
@@ -59,8 +81,39 @@ impl Connection {
 }
 
 impl Editor {
+    pub(super) fn compare_usb(&mut self, cx: &mut Context<Self>) {
+        let Some((key, _)) = &self.connection.device else {
+            return;
+        };
+        if self.connection.busy() || !self.draft.shelf().is_empty() {
+            return;
+        }
+        let key = key.clone();
+        let revision = self.draft.revision();
+        self.confirm_read = false;
+        self.connection.comparing = true;
+        self.connection.clear_comparison();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { usb::read_source(&key) })
+                .await;
+            let _ = this.update(cx, |editor, cx| {
+                editor.connection.comparing = false;
+                let message = match result {
+                    Ok(source) => comparison(&editor.draft, revision, &source),
+                    Err(message) => message.into(),
+                };
+                editor.connection.comparison = Some((editor.draft.revision(), message));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn read_usb(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.connection.busy {
+        if self.connection.busy() {
             return;
         }
         // A different layout replaces the draft and its history, so ask first.
@@ -70,6 +123,7 @@ impl Editor {
             return;
         }
         self.confirm_read = false;
+        self.connection.clear_comparison();
         self.connection.loading = None;
         let confirmed = self.draft.revision();
         self.revoke();
@@ -109,6 +163,41 @@ impl Editor {
         };
         format!("{verb} the iPhone? {lost}. Press Return to {again}, Esc to keep editing.",)
     }
+}
+
+fn comparison(draft: &Draft, revision: u64, source: &Value) -> String {
+    if revision != draft.revision() {
+        return "Draft edited during the read. Compare again.".into();
+    }
+    let expected = draft.materialize();
+    match homefolio::recovery::source_difference(&expected, source) {
+        Some("metrics") => "The iPhone grid differs. Your draft is unchanged.",
+        Some("inventory") => "The app inventory differs. Your draft is unchanged.",
+        Some("widget selection") => "A widget selection is missing from the USB records. Check your widgets.",
+        Some("iconState") => {
+            if let Some(delta) = homefolio::recovery::extra_page(&expected, source) {
+                return crate::device::extra_message(delta);
+            }
+            fn lists(value: &Value) -> Option<&Vec<Value>> {
+                value.as_dictionary()?.get("iconState")?.as_array()
+            }
+            if let (Some(wanted), Some(actual)) = (lists(&expected), lists(source)) {
+                if wanted.len() != actual.len() {
+                    return "The page count differs. Your draft is unchanged.".into();
+                }
+                match wanted.iter().zip(actual).position(|(a, b)| a != b) {
+                    Some(0) => return "The dock differs. Your draft is unchanged.".into(),
+                    Some(page) => return format!("First difference on page {page}. Your draft is unchanged."),
+                    None => {}
+                }
+            }
+            "The iPhone layout differs. Your draft is unchanged."
+        }
+        Some(_) => "The phone data differs. Your draft is unchanged.",
+        None => {
+            "USB records matched at last check. Verify spacing, hidden pages and widget settings on the iPhone."
+        }
+    }.into()
 }
 
 // Whether a read replaces the draft. The same layout from the same phone keeps the draft and
@@ -325,6 +414,91 @@ mod tests {
         });
     }
 
+    // Explicit opt-in only. Editor tests store the reference under a temporary home.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[ignore = "requires one trusted multi-page USB iPhone and writes a temporary local copy"]
+    fn usb_multi_page_review_and_in_memory_restore_are_read_only() {
+        use homefolio::recovery::{Device, Review, Simulator, Status};
+        let phone = usb::read().expect("Read one unlocked phone");
+        let draft = Draft::new(Snapshot::parse_named(phone.source.clone(), &phone.names).unwrap());
+        assert!(draft.layout().contains_key(&List::Page(1)));
+        let mut before = usb::recovery_read(&phone.key, &phone.label).unwrap();
+        assert!(before.source == phone.source);
+        before.inspected = true;
+        let mut app = gpui::TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        cx.simulate_resize(gpui::size(gpui::px(610.), gpui::px(650.)));
+        editor.update_in(cx, |e, w, cx| {
+            e.connection.device = Some((phone.key.clone(), phone.label.clone()));
+            e.install(draft, w, cx);
+        });
+        drop(phone);
+        cx.simulate_keystrokes("d space right enter cmd-i");
+        let click = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            cx.run_until_parked();
+            cx.update(|w, app| w.draw(app).clear(app));
+            assert!(cx.debug_bounds("send-test").is_none());
+            let btn = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(btn.bottom() <= gpui::px(650.));
+            cx.simulate_click(btn.center(), Default::default());
+        };
+        click(cx, "apply-iphone");
+        cx.run_until_parked();
+        cx.update(|w, app| w.draw(app).clear(app));
+        let confirm = cx
+            .debug_bounds("send-test")
+            .expect("visible Apply confirmation");
+        assert!(confirm.bottom() <= gpui::px(650.));
+        let (review, approved) = editor.read_with(cx, |e, _| {
+            let Some(crate::device::Panel::Pending(pending)) = &e.device_panel else {
+                panic!("expected review");
+            };
+            (
+                pending.check(&before.device, &e.draft).unwrap(),
+                e.draft.clone(),
+            )
+        });
+        // Never press the physical confirmation. Only an in-memory pipe receives these frames.
+        cx.simulate_keystrokes("escape");
+        let mut receiver = Simulator::replay(before.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let result = review
+            .apply_recorded(&mut receiver, &approved, dir.path())
+            .unwrap();
+        assert!(result.status == Status::Verified);
+        let after = receiver.read().unwrap();
+        assert!(after.source == approved.materialize());
+        let path = dir.path().join("before.plist");
+        let target = after.restore(&path).unwrap();
+        let review = Review::prepare_restore(&after, &target, &path)
+            .unwrap()
+            .unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let restored = review
+            .apply_recorded(&mut receiver, &target, second.path())
+            .unwrap();
+        assert!(restored.status == Status::Verified);
+        assert!(receiver.read() == Some(before));
+        click(cx, "recovery-iphone");
+        click(cx, "backup-iphone");
+        click(cx, "review-iphone-restore");
+        cx.run_until_parked();
+        editor.read_with(cx, |e, _| {
+            assert!(matches!(
+                e.device_panel,
+                Some(crate::device::Panel::Stopped(
+                    "USB records already match this copy. No restore is needed."
+                ))
+            ));
+            assert_eq!(e.draft.preview().len(), 2);
+        });
+        cx.simulate_keystrokes("escape escape cmd-z");
+        assert!(editor.read_with(cx, |e, _| e.draft.preview().is_empty()));
+    }
+
     fn sample() -> Draft {
         let source =
             Value::from_reader_xml(&include_bytes!("../../tests/fixtures/phone.plist")[..])
@@ -358,6 +532,47 @@ mod tests {
         // Undone edits still leave a redo history to protect.
         assert!(draft.undo());
         assert!(replace_draft(&draft, &changed, true, fresh).is_err());
+    }
+
+    #[test]
+    fn comparing_a_hand_edit_never_replaces_the_draft_or_overstates_a_match() {
+        let mut draft = sample();
+        let original = draft.snapshot().source().clone();
+        let dock = List::Dock;
+        draft
+            .move_item(
+                draft.layout()[&dock][0],
+                Position {
+                    list: dock,
+                    index: 1,
+                },
+            )
+            .unwrap();
+        let changed = draft.materialize();
+        let revision = draft.revision();
+        assert!(comparison(&draft, revision, &original).contains("dock differs"));
+        assert!(comparison(&draft, revision, &changed).contains("Verify"));
+        let mut phone = changed.clone();
+        let icons = phone.as_dictionary_mut().unwrap()["iconState"]
+            .as_array_mut()
+            .unwrap();
+        icons[2].as_array_mut().unwrap().pop();
+        assert!(comparison(&draft, revision, &phone).contains("page 2"));
+        phone.as_dictionary_mut().unwrap()["iconState"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert!(comparison(&draft, revision, &phone).contains("page count"));
+        let mut stale = changed;
+        stale.as_dictionary_mut().unwrap()["inventory"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert!(comparison(&draft, revision, &stale).contains("inventory"));
+        assert_eq!(draft.revision(), revision);
+        assert!(draft.undo());
+        assert!(comparison(&draft, revision, &original).contains("edited"));
+        assert_eq!(draft.materialize(), original);
     }
 
     #[test]

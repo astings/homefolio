@@ -2,12 +2,14 @@ mod art;
 mod board;
 mod bridge;
 mod connection;
+mod device;
 mod folder;
 mod layout;
 mod mcp;
 mod organize;
 mod organizer_panel;
 mod profiles;
+mod recovery;
 mod sample;
 mod sharing;
 mod storage;
@@ -157,9 +159,8 @@ struct Editor {
     // The page cell under the pointer while a dragged item is over its own tile. The entry
     // there is the item itself, so the cell is the target.
     anchor: Option<(List, usize, usize)>,
-    // An app or folder dragged over the outer quarter of another inserts before it, or after
-    // it on the right edge, instead of swapping.
-    edge: Option<(Position, bool)>,
+    // The part of an occupied tile under the pointer during a drag.
+    zone: Option<(Position, board::DropZone)>,
     // The pointer's offset from the dragged tile's top-left when the drag started.
     grab: gpui::Point<gpui::Pixels>,
     popup: Option<(gpui::Point<gpui::Pixels>, board::Popup)>,
@@ -168,6 +169,8 @@ struct Editor {
     query: Option<String>,
     result: usize,
     review: bool,
+    rehearsal: Option<recovery::Rehearsal>,
+    device_panel: Option<device::Panel>,
     review_scroll: gpui::ScrollHandle,
     review_focus: FocusHandle,
     confirm_reset: bool,
@@ -219,13 +222,15 @@ impl Editor {
             selected: Vec::new(),
             hover: None,
             anchor: None,
-            edge: None,
+            zone: None,
             grab: gpui::Point::default(),
             popup: None,
             page_drop: None,
             query: None,
             result: 0,
             review: false,
+            rehearsal: None,
+            device_panel: None,
             review_scroll: gpui::ScrollHandle::new(),
             review_focus: cx.focus_handle().tab_stop(true),
             confirm_reset: false,
@@ -276,13 +281,15 @@ impl Editor {
         self.selected.clear();
         self.hover = None;
         self.anchor = None;
-        self.edge = None;
+        self.zone = None;
         self.popup = None;
         self.page_drop = None;
         self.held = None;
         self.peek = None;
         self.query = None;
         self.review = false;
+        self.rehearsal = None;
+        self.device_panel = None;
         self.profiles = None;
         self.organizer = None;
         self.sharing = false;
@@ -316,6 +323,14 @@ impl Editor {
     }
 
     fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.device_panel, Some(device::Panel::Working)) {
+            return;
+        }
+        if self.rehearsal.take().is_some() || self.device_panel.take().is_some() {
+            window.focus(&self.review_focus, cx);
+            cx.notify();
+            return;
+        }
         if self.sharing {
             self.status.clear();
         }
@@ -857,8 +872,23 @@ impl Editor {
                 return;
             }
         }
+        if matches!(self.device_panel, Some(device::Panel::Working)) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if key.modifiers.platform && matches!(k, "q" | "w") {
             window.remove_window();
+            return;
+        }
+        if self.rehearsal.is_some() || self.device_panel.is_some() {
+            match k {
+                "escape" => self.close_panel(window, cx),
+                "tab" if shift => window.focus_prev(cx),
+                "tab" => window.focus_next(cx),
+                _ => return,
+            }
+            window.prevent_default();
             return;
         }
         if self.naming.is_some() && !self.review && self.organizer.is_none() {
