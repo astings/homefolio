@@ -8,8 +8,6 @@ use gpui::{
 use homefolio::FolderEdit;
 use std::time::Duration;
 
-pub(super) const UNTESTED: &str =
-    "Folder changes are experimental. Check the names and contents on the iPhone after applying.";
 const PEEK: Duration = Duration::from_millis(500);
 const SPRING: Duration = Duration::from_millis(600);
 const OPEN: Duration = Duration::from_millis(200);

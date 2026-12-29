@@ -275,8 +275,6 @@ impl Render for Chip {
 }
 
 pub(super) const PANEL: f32 = 68.;
-// Shown in the review while a page has an empty cell. Gaps are not written to the phone.
-const EMPTY_CELLS: &str = "USB sends icons in order. iOS may close gaps or remove empty pages.";
 pub(super) const PROTECTED_PAGE: &str = "This page holds an item Homefolio cannot move";
 pub(super) const ONLY_PAGE: &str = "Keep at least one page";
 const SLIDE: std::time::Duration = std::time::Duration::from_millis(260);
@@ -1281,6 +1279,48 @@ fn changed_lists(changes: &[Change]) -> BTreeSet<List> {
         .collect()
 }
 
+// "3 changes on Dock, Page 8 and Travel". More than three lists end in a count.
+pub(super) fn headline(changes: usize, lists: &[String]) -> String {
+    let count = match changes {
+        0 => return "No changes yet".into(),
+        1 => "1 change".to_owned(),
+        n => format!("{n} changes"),
+    };
+    match lists {
+        [] => count,
+        [a] => format!("{count} on {a}"),
+        [a, b] => format!("{count} on {a} and {b}"),
+        [a, b, c] => format!("{count} on {a}, {b} and {c}"),
+        [a, b, rest @ ..] => format!("{count} on {a}, {b} and {} more", rest.len()),
+    }
+}
+
+// A single click, or Space on the focused button. Return alone never applies, and a double
+// click counts once.
+#[cfg(any(debug_assertions, test))]
+pub(super) fn deliberate(event: &ClickEvent) -> bool {
+    event.click_count() <= 1
+        && !matches!(event, ClickEvent::Keyboard(key) if key.button == gpui::KeyboardButton::Enter)
+}
+
+// Show full layout, or Show layout. `Editor::full_layout` is closed again each time a sheet
+// opens.
+pub(super) fn disclosure(what: &str, open: bool, cx: &Context<Editor>) -> Div {
+    let (mark, verb) = if open {
+        ("▾", "Hide")
+    } else {
+        ("▸", "Show")
+    };
+    row().flex_none().child(
+        control("show-layout", format!("{verb} {what}"))
+            .child(format!("{mark}  {verb} {what}"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.full_layout = !this.full_layout;
+                cx.notify();
+            })),
+    )
+}
+
 impl Editor {
     pub(super) fn glyph(&self, name: &'static str, color: u32) -> Arc<Image> {
         self.glyphs[&(name, color)].clone()
@@ -1982,8 +2022,49 @@ impl Editor {
         cx.notify();
     }
 
-    // Every changed position in one scrolling list. Drawing it marks the changes as reviewed.
-    // `before` and `after` are the layouts the changes' positions index.
+    // Apply is offered in a development build, for a ready phone, an empty shelf and at least
+    // one change.
+    pub(super) fn apply_offered(&self) -> bool {
+        self.can_apply()
+            && self.draft.shelf().is_empty()
+            && !(self.draft.preview().is_empty() && self.draft.folder_edits().is_empty())
+    }
+
+    // The sheet's one sentence: what Apply does, or why it is not offered. Nothing changed
+    // needs none.
+    pub(super) fn apply_note(&self) -> Option<String> {
+        let folders = !self.draft.folder_edits().is_empty();
+        if self.draft.preview().is_empty() && !folders {
+            return None;
+        }
+        let note = if self.apply_offered() {
+            let backup =
+                "A backup is saved on this Mac first. iOS may close gaps or remove empty pages.";
+            if folders {
+                return Some(format!(
+                    "{backup} Folder changes are untested on a real iPhone, so check them afterwards."
+                ));
+            }
+            backup
+        } else if !self.connection.live() {
+            "This is a sample. Read an iPhone to apply changes to it."
+        } else if !self.connection.ready() {
+            "Read the iPhone again to apply."
+        } else if !cfg!(debug_assertions) {
+            "This version can't change the iPhone yet."
+        } else if !self.draft.shelf().is_empty() {
+            "Move everything off the shelf to apply."
+        } else {
+            // A read or a comparison is running.
+            return None;
+        };
+        Some(note.into())
+    }
+
+    // The Apply sheet's body: a headline, the folder edits and every changed position in one
+    // scrolling list, then the full layout on request, one note and the buttons. An MCP
+    // proposal shows the list alone. Drawing it marks the changes as reviewed. `before` and
+    // `after` are the layouts the changes' positions index.
     pub(super) fn details(
         &mut self,
         changes: &[Change],
@@ -1992,17 +2073,20 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         self.review = true;
+        let sheet = !self.sharing;
         let folders = self.folder_lines();
         let edited = !changes.is_empty() || !folders.is_empty();
-        // An empty page is all gaps, so any gap on a page covers both.
-        let empty = after
-            .iter()
-            .any(|(list, ids)| matches!(list, List::Page(_)) && ids.iter().any(|id| id.is_gap()));
-        let scope = changed_lists(changes)
-            .into_iter()
-            .map(|list| self.title(list))
-            .collect::<Vec<_>>()
-            .join("  ·  ");
+        // A folder counts once, whichever of its pages changed.
+        let mut lists = Vec::new();
+        for list in changed_lists(changes) {
+            let name = match list {
+                List::Folder(id, _) => self.name(id).to_owned(),
+                _ => self.title(list),
+            };
+            if !lists.contains(&name) {
+                lists.push(name);
+            }
+        }
         let list = div()
             .id("changes")
             .debug_selector(|| "changes".into())
@@ -2011,6 +2095,11 @@ impl Editor {
             .gap(px(6.))
             .flex_initial()
             .min_h_0()
+            // Beside the full layout, up to three changes stay in view: 38 points each and
+            // the gaps between them.
+            .when(sheet, |list| {
+                list.min_h(px((changes.len().min(3) * 44).saturating_sub(6) as f32))
+            })
             .overflow_y_scroll()
             .track_scroll(&self.review_scroll)
             .children(changes.iter().enumerate().map(|(i, c)| {
@@ -2060,7 +2149,7 @@ impl Editor {
                         .on_click(cx.listener(move |this, _, w, cx| this.go(pos, w, cx)))
                 }
             }));
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .flex_initial()
@@ -2068,57 +2157,78 @@ impl Editor {
             .w_full()
             .gap_2()
             .child(
-                row()
+                div()
                     .flex_none()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(17.))
-                            .child(if !edited {
-                                "No changes yet".into()
-                            } else {
-                                format!("{} changed positions", changes.len())
-                            }),
-                    )
-                    .when(edited && !self.sharing, |el| {
-                        el.child(button("reset", "Discard Changes").on_click(cx.listener(
-                            |this, event: &ClickEvent, w, cx| {
-                                if event.click_count() <= 1 {
-                                    this.reset(w, cx);
-                                }
-                            },
-                        )))
-                    }),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(17.))
+                    .child(headline(changes.len() + folders.len(), &lists)),
             )
-            .child(div().flex_none().truncate().child(scope))
-            .when(empty, |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .debug_selector(|| "empty-cells".into())
-                        .child(EMPTY_CELLS),
-                )
+            .children(folders.into_iter().enumerate().map(|(i, line)| {
+                div()
+                    .id(("folder-edit", i))
+                    .debug_selector(move || format!("folder-edit-{i}"))
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(line)
+            }))
+            .child(list);
+        if !sheet {
+            return body;
+        }
+        let offered = self.apply_offered();
+        let close = |id, label| {
+            button(id, label).on_click(cx.listener(|this, _, w, cx| this.review(w, cx)))
+        };
+        let footer = row()
+            .flex_none()
+            .pt_1()
+            .gap_2()
+            .when(edited, |el| {
+                el.child(button("reset", "Discard Changes").on_click(cx.listener(
+                    |this, event: &ClickEvent, w, cx| {
+                        if event.click_count() <= 1 {
+                            this.reset(w, cx);
+                        }
+                    },
+                )))
             })
-            .when(!folders.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .debug_selector(|| "folder-untested".into())
-                        .child(folder::UNTESTED),
-                )
-                .children(folders.into_iter().enumerate().map(|(i, line)| {
-                    div()
-                        .id(("folder-edit", i))
-                        .debug_selector(move || format!("folder-edit-{i}"))
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(line)
-                }))
-            })
-            .child(list)
+            .child(div().flex_1());
+        // Only a development build has a way to write.
+        #[cfg(debug_assertions)]
+        let footer = footer.when(offered, |el| {
+            el.child(close("cancel-review", "Cancel")).child(
+                accent(button("apply-iphone", "Apply  ⌘↩"))
+                    .aria_label("Apply to iPhone")
+                    .aria_keyshortcuts("Meta+Enter")
+                    .on_click(cx.listener(|this, event: &ClickEvent, w, cx| {
+                        if deliberate(event) {
+                            this.apply_now(w, cx);
+                        }
+                    })),
+            )
+        });
+        body.when(edited, |el| {
+            let removals = changes
+                .iter()
+                .filter(|c| c.to.list == List::Library)
+                .map(|c| self.name(c.id).to_owned())
+                .collect();
+            el.child(disclosure("full layout", self.full_layout, cx))
+                .when(self.full_layout, |el| {
+                    el.child(device::contents(&self.draft, removals).flex_initial())
+                })
+        })
+        .when_some(self.apply_note(), |el, note| {
+            el.child(
+                div()
+                    .id("apply-note")
+                    .debug_selector(|| "apply-note".into())
+                    .flex_none()
+                    .opacity(0.7)
+                    .child(note),
+            )
+        })
+        .child(footer.when(!offered, |el| el.child(close("close-review", "Done"))))
     }
 
     // The one question a read asks: the iPhone holds another layout, and loading it would lose
@@ -2243,6 +2353,16 @@ impl Render for Editor {
         // Panels and the review open as a sheet over the pages.
         let modal = self.modal();
         let dialog = self.confirm_read;
+        // The Apply sheet, with Apply offered.
+        let apply = !modal && self.review && self.apply_offered();
+        // Done closes a panel. A dialog, a device job's screens and the Apply sheet end with
+        // their own buttons.
+        let done = modal
+            && !dialog
+            && self
+                .device_panel
+                .as_ref()
+                .is_none_or(|panel| matches!(panel, device::Panel::Copies { .. }));
         let sheet = if dialog {
             // The focused tile is not drawn under a sheet. Keep Esc and Return reaching the editor.
             if !self.review_focus.is_focused(window) {
@@ -2250,7 +2370,7 @@ impl Render for Editor {
             }
             Some(("The iPhone's layout has changed", self.read_dialog(cx)))
         } else if let Some(panel) = &self.device_panel {
-            Some(("iPhone · Apply and Recovery", panel.render(cx)))
+            Some((panel.title(), panel.render(cx)))
         } else if let Some(trial) = &self.rehearsal {
             Some(("Apply and Restore · Simulation", trial.panel(cx)))
         } else if self.sharing {
@@ -2261,7 +2381,7 @@ impl Render for Editor {
             Some(("Organize", self.organizer_panel(cx)))
         } else if self.review {
             Some((
-                "Review",
+                if apply { "Apply to iPhone?" } else { "Changes" },
                 div()
                     .flex()
                     .flex_col()
@@ -2275,8 +2395,7 @@ impl Render for Editor {
                             self.draft.layout().clone(),
                         );
                         self.details(&changes, &before, &after, cx)
-                    })
-                    .child(self.device_actions(cx)),
+                    }),
             ))
         } else {
             None
@@ -2738,13 +2857,12 @@ impl Render for Editor {
             }
             return app;
         };
-        let close = if modal {
-            button("close-panel", "Done")
-                .track_focus(&self.review_focus)
-                .on_click(cx.listener(|this, _, w, cx| this.close_panel(w, cx)))
+        let phone = if self.rehearsal.is_some() {
+            "Offline sample".to_owned()
+        } else if apply {
+            format!("{} · Experimental", self.connection.label())
         } else {
-            button("close-review", "Done")
-                .on_click(cx.listener(|this, _, w, cx| this.review(w, cx)))
+            self.connection.label().to_owned()
         };
         app.child(
             div()
@@ -2775,6 +2893,11 @@ impl Render for Editor {
                         .when(modal && !dialog, |card| card.h_full())
                         .rounded_b(px(12.))
                         .when(modal, |card| card.rounded_t(px(12.)))
+                        // Without Done the card holds the focus, so Esc still reaches the
+                        // editor when the find field has replaced the toolbar's button.
+                        .when(modal && !dialog && !done, |card| {
+                            card.track_focus(&self.review_focus)
+                        })
                         .bg(rgb(t.bar))
                         .border_1()
                         .border_color(rgba(LINE))
@@ -2803,19 +2926,20 @@ impl Render for Editor {
                                                 .min_w_0()
                                                 .truncate()
                                                 .text_color(rgb(t.muted))
-                                                .child(
-                                                    if self.rehearsal.is_some() {
-                                                        "Offline sample"
-                                                    } else {
-                                                        self.connection.label()
-                                                    }
-                                                    .to_owned(),
-                                                ),
+                                                .child(phone),
                                         )
                                         .when(!self.sharing && self.share.is_some(), |el| {
                                             el.child(self.sharing_label())
                                         })
-                                        .child(close)
+                                        .when(done, |header| {
+                                            header.child(
+                                                button("close-panel", "Done")
+                                                    .track_focus(&self.review_focus)
+                                                    .on_click(cx.listener(|this, _, w, cx| {
+                                                        this.close_panel(w, cx)
+                                                    })),
+                                            )
+                                        })
                                 }),
                         )
                         .child(panel),

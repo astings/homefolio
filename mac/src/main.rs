@@ -190,6 +190,8 @@ struct Editor {
     query: Option<String>,
     result: usize,
     review: bool,
+    // Show full layout is open. It closes again whenever a sheet opens.
+    full_layout: bool,
     rehearsal: Option<recovery::Rehearsal>,
     device_panel: Option<device::Panel>,
     review_scroll: gpui::ScrollHandle,
@@ -250,6 +252,7 @@ impl Editor {
             query: None,
             result: 0,
             review: false,
+            full_layout: false,
             rehearsal: None,
             device_panel: None,
             review_scroll: gpui::ScrollHandle::new(),
@@ -341,7 +344,7 @@ impl Editor {
     }
 
     fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.device_panel, Some(device::Panel::Working)) {
+        if matches!(self.device_panel, Some(device::Panel::Working(_))) {
             return;
         }
         if self.rehearsal.take().is_some() || self.device_panel.take().is_some() {
@@ -379,7 +382,7 @@ impl Editor {
             return;
         }
         if self.connection.live() {
-            self.open_device(false, window, cx);
+            self.open_device(window, cx);
         } else {
             self.status = "Read an iPhone to see its backups".into();
             cx.notify();
@@ -876,6 +879,7 @@ impl Editor {
             self.jump(self.active, window, cx);
         } else {
             self.review = true;
+            self.full_layout = false;
             self.review_scroll.set_offset(gpui::Point::default());
             window.focus(&self.review_focus, cx);
             cx.notify();
@@ -925,7 +929,7 @@ impl Editor {
                 return;
             }
         }
-        if matches!(self.device_panel, Some(device::Panel::Working)) {
+        if matches!(self.device_panel, Some(device::Panel::Working(_))) {
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -1021,6 +1025,17 @@ impl Editor {
                 "up" => self.nudge(-1, 0, window, cx),
                 "down" => self.nudge(1, 0, window, cx),
                 "r" if !self.connection.busy() => self.read_usb(false, window, cx),
+                // The Apply sheet's shortcut. Return alone, a repeat or another modifier
+                // never applies, so a stray key cannot write to the phone.
+                #[cfg(debug_assertions)]
+                "enter"
+                    if self.review
+                        && !event.is_held
+                        && key.modifiers == gpui::Modifiers::command()
+                        && self.apply_offered() =>
+                {
+                    self.apply_now(window, cx)
+                }
                 "n" if key.modifiers.alt => {
                     let focused = self.focused(window).and_then(|pos| self.item(pos));
                     self.new_folder(self.folder_candidates(focused), window, cx);

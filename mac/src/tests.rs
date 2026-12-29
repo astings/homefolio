@@ -751,10 +751,18 @@ fn the_plus_tile_adds_a_page_and_the_caption_menu_adds_and_deletes_pages() {
         e.history(false, window, cx);
         assert_eq!(e.draft.layout(), &before);
     });
-    // The review says empty cells and pages are untested on the phone.
+    // With a phone ready, the Apply sheet says that iOS may not keep empty cells and pages.
+    editor.update_in(cx, |e, window, cx| {
+        move_into_empty_space(e, window, cx);
+        e.connection.connect_fixture();
+    });
     cx.simulate_keystrokes("cmd-i");
     draw(cx);
-    assert!(cx.debug_bounds("empty-cells").is_some());
+    assert!(cx.debug_bounds("apply-note").is_some());
+    editor.read_with(cx, |e, _| {
+        let note = e.apply_note().unwrap();
+        assert!(note.ends_with("iOS may close gaps or remove empty pages."));
+    });
 }
 
 #[cfg(debug_assertions)]
@@ -1639,9 +1647,20 @@ fn two_selected_apps_make_a_folder_named_inline_and_listed_in_the_review() {
     cx.simulate_keystrokes("cmd-i");
     draw(cx);
     #[cfg(debug_assertions)]
-    assert!(
-        cx.debug_bounds("folder-untested").is_some() && cx.debug_bounds("folder-edit-0").is_some()
-    );
+    assert!(cx.debug_bounds("folder-edit-0").is_some());
+    // With a phone ready, the sheet's note adds that folder changes are untested. The session
+    // ends again before any key is pressed, so nothing here can apply.
+    #[cfg(debug_assertions)]
+    editor.update(cx, |e, _| {
+        assert!(!e.apply_note().unwrap().contains("Folder"));
+        e.connection.connect_fixture();
+        assert!(
+            e.apply_note().unwrap().ends_with(
+                "Folder changes are untested on a real iPhone, so check them afterwards."
+            )
+        );
+        e.connection.ended = true;
+    });
     // Undoing a new folder while its tile has focus leaves the page in place.
     cx.simulate_keystrokes("escape escape cmd-z cmd-z");
     editor.read_with(cx, |e, _| assert!(!e.is_folder(e.item(at).unwrap())));
@@ -1921,6 +1940,8 @@ fn menu_commands_open_backups_and_the_simulation() {
     cx.dispatch_action(Backups);
     draw(cx);
     assert!(cx.debug_bounds("backup-iphone").is_some());
+    // Backups is a window to leave with Done, unlike a job's screens.
+    assert!(cx.debug_bounds("close-panel").is_some());
     editor.read_with(cx, |e, _| {
         assert!(matches!(e.device_panel, Some(device::Panel::Copies { .. })));
     });
@@ -1987,5 +2008,382 @@ fn discard_is_one_edit_that_undo_brings_back() {
     editor.read_with(cx, |e, _| {
         assert_eq!(e.draft.preview(), moves);
         assert_eq!(e.draft.folder_edits(), folders);
+    });
+}
+
+// A change iOS does not keep: the last icon of page 1 moves to that page's last empty cell.
+// The icon order is the same, so a test that presses Apply by mistake stops before any USB call.
+fn move_into_empty_space(e: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
+    let page = List::Page(0);
+    let ids = &e.draft.layout()[&page];
+    let from = ids.iter().rposition(|id| !id.is_gap()).unwrap();
+    let to = ids.iter().rposition(|id| id.is_gap()).unwrap();
+    assert!(to > from);
+    let id = ids[from];
+    e.select(id, cx);
+    e.activate(
+        Position {
+            list: page,
+            index: to,
+        },
+        false,
+        false,
+        window,
+        cx,
+    );
+    assert!(!e.draft.preview().is_empty() && e.draft.shelf().is_empty());
+    assert_eq!(e.draft.materialize(), *e.draft.snapshot().source());
+}
+
+#[test]
+fn the_headline_counts_changes_and_names_up_to_three_lists() {
+    let lists = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(board::headline(0, &[]), "No changes yet");
+    assert_eq!(board::headline(1, &lists(&["Dock"])), "1 change on Dock");
+    assert_eq!(
+        board::headline(2, &lists(&["Dock", "Page 8"])),
+        "2 changes on Dock and Page 8"
+    );
+    assert_eq!(
+        board::headline(3, &lists(&["Dock", "Page 8", "Travel"])),
+        "3 changes on Dock, Page 8 and Travel"
+    );
+    assert_eq!(
+        board::headline(
+            9,
+            &lists(&["Dock", "Page 1", "Page 2", "Page 3", "Page 4", "Travel"])
+        ),
+        "9 changes on Dock, Page 1 and 4 more"
+    );
+    // A renamed folder is a change with no changed position.
+    assert_eq!(board::headline(1, &[]), "1 change");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_sheet_offers_apply_only_when_the_phone_is_ready() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(610.), px(650.)));
+    draw(cx);
+    editor.update_in(cx, move_into_empty_space);
+    let open = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("cmd-i");
+        draw(cx);
+        assert!(editor.read_with(cx, |e, _| e.review));
+    };
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let target = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(target.center(), Default::default());
+        draw(cx);
+    };
+    // The offline sample: the changes, one sentence and Done. The header has no Done.
+    open(cx);
+    assert!(cx.debug_bounds("close-review").is_some());
+    assert!(cx.debug_bounds("apply-iphone").is_none());
+    assert!(cx.debug_bounds("cancel-review").is_none());
+    assert!(cx.debug_bounds("close-panel").is_none());
+    assert!(cx.debug_bounds("apply-note").is_some());
+    assert!(cx.debug_bounds("reset").is_some());
+    editor.read_with(cx, |e, _| {
+        assert!(!e.apply_offered());
+        assert_eq!(
+            e.apply_note().unwrap(),
+            "This is a sample. Read an iPhone to apply changes to it."
+        );
+    });
+    click(cx, "close-review");
+    assert!(!editor.read_with(cx, |e, _| e.review));
+    open(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(!editor.read_with(cx, |e, _| e.review));
+
+    // A ready phone: Cancel and Apply replace Done.
+    editor.update(cx, |e, cx| {
+        e.connection.connect_fixture();
+        cx.notify();
+    });
+    open(cx);
+    assert!(cx.debug_bounds("apply-iphone").is_some());
+    assert!(cx.debug_bounds("cancel-review").is_some());
+    assert!(cx.debug_bounds("close-review").is_none());
+    assert!(cx.debug_bounds("close-panel").is_none());
+    editor.read_with(cx, |e, _| {
+        assert!(e.apply_offered());
+        assert_eq!(
+            e.apply_note().unwrap(),
+            "A backup is saved on this Mac first. iOS may close gaps or remove empty pages."
+        );
+    });
+    // The full layout is one click away, and Apply stays in the smallest window.
+    assert!(cx.debug_bounds("layout-reference").is_none());
+    click(cx, "show-layout");
+    assert!(cx.debug_bounds("layout-reference").is_some());
+    let apply = cx.debug_bounds("apply-iphone").unwrap();
+    assert!(apply.bottom() <= px(650.) && apply.right() <= px(610.));
+    click(cx, "show-layout");
+    assert!(cx.debug_bounds("layout-reference").is_none());
+    // It is closed again each time the sheet opens.
+    click(cx, "show-layout");
+    click(cx, "cancel-review");
+    assert!(!editor.read_with(cx, |e, _| e.review));
+    open(cx);
+    assert!(cx.debug_bounds("layout-reference").is_none());
+    cx.simulate_keystrokes("escape");
+    assert!(!editor.read_with(cx, |e, _| e.review));
+
+    // A session that ended offers no Apply until the next read.
+    editor.update(cx, |e, cx| {
+        e.connection.ended = true;
+        cx.notify();
+    });
+    open(cx);
+    assert!(cx.debug_bounds("apply-iphone").is_none());
+    assert!(cx.debug_bounds("close-review").is_some());
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.apply_note().unwrap(), "Read the iPhone again to apply.");
+    });
+
+    // Neither does a shelf that holds something.
+    editor.update_in(cx, |e, window, cx| {
+        e.connection.ended = false;
+        let id = e.draft.layout()[&List::Dock][0];
+        e.select(id, cx);
+        e.place(
+            Position {
+                list: List::Shelf,
+                index: 0,
+            },
+            window,
+            cx,
+        );
+        assert_eq!(e.draft.shelf(), [id]);
+    });
+    open(cx);
+    assert!(cx.debug_bounds("apply-iphone").is_none());
+    assert!(cx.debug_bounds("close-review").is_some());
+    editor.read_with(cx, |e, _| {
+        assert!(!e.apply_offered());
+        assert_eq!(
+            e.apply_note().unwrap(),
+            "Move everything off the shelf to apply."
+        );
+    });
+
+    // With nothing changed there is nothing to say.
+    cx.simulate_keystrokes("escape cmd-z cmd-z");
+    open(cx);
+    assert!(cx.debug_bounds("apply-note").is_none());
+    assert!(cx.debug_bounds("show-layout").is_none());
+    assert!(cx.debug_bounds("reset").is_none());
+    assert!(editor.read_with(cx, |e, _| e.apply_note().is_none()));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn return_alone_never_applies() {
+    use gpui::{ClickEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Keystroke};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        move_into_empty_space(e, window, cx);
+        e.connection.connect_fixture();
+    });
+    cx.simulate_keystrokes("cmd-i");
+    draw(cx);
+    assert!(editor.read_with(cx, |e, _| e.review && e.apply_offered()));
+    // GPUI presses a focused button when Return is released, so send both halves.
+    cx.simulate_keystrokes("enter");
+    cx.update(|w, app| {
+        w.dispatch_event(
+            gpui::PlatformInput::KeyUp(KeyUpEvent {
+                keystroke: Keystroke::parse("enter").unwrap(),
+            }),
+            app,
+        );
+    });
+    assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
+    // Nor does Return on the focused Apply button. Space and a single click do.
+    let key = |button| {
+        ClickEvent::Keyboard(KeyboardClickEvent {
+            button,
+            bounds: Default::default(),
+        })
+    };
+    assert!(!board::deliberate(&key(KeyboardButton::Enter)));
+    assert!(board::deliberate(&key(KeyboardButton::Space)));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_change_that_only_moves_empty_space_stops_before_usb() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(610.), px(650.)));
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        move_into_empty_space(e, window, cx);
+        e.connection.connect_fixture();
+    });
+    cx.simulate_keystrokes("cmd-i");
+    draw(cx);
+    let stopped = |cx: &mut VisualTestContext| {
+        draw(cx);
+        // Nothing left the Mac: the job never started and no backup folder was made.
+        editor.read_with(cx, |e, _| {
+            let Some(device::Panel::Stopped(why)) = &e.device_panel else {
+                panic!("expected a stop before USB");
+            };
+            assert_eq!(
+                device::reason(why),
+                "These changes only move empty space, which iOS doesn't keep."
+            );
+            assert!(!e.connection.busy());
+            assert!(!e.data_dir().join("Recovery").exists());
+        });
+        assert!(cx.debug_bounds("nothing-sent").is_some());
+        assert!(cx.debug_bounds("close-stopped").is_some());
+        // The phone did not change, so reading it again is not the next step.
+        assert!(cx.debug_bounds("load-iphone").is_none());
+        assert!(cx.debug_bounds("close-panel").is_none());
+    };
+    let apply = cx.debug_bounds("apply-iphone").expect("Apply");
+    cx.simulate_click(apply.center(), Default::default());
+    stopped(cx);
+    // Esc goes back to the sheet with the draft as it was.
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    editor.read_with(cx, |e, _| {
+        assert!(e.device_panel.is_none() && e.review);
+        assert_eq!(e.draft.preview().len(), 1);
+    });
+    // ⌘Return runs the same checks.
+    cx.simulate_keystrokes("cmd-enter");
+    stopped(cx);
+    let close = cx.debug_bounds("close-stopped").unwrap();
+    cx.simulate_click(close.center(), Default::default());
+    assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn result_screens_name_one_next_step() {
+    use homefolio::recovery::{Reading, Report, Status, fixture};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    // The find field replaces the toolbar's Review button, so the sheet itself holds the focus.
+    cx.simulate_keystrokes("cmd-f");
+    let show = |cx: &mut VisualTestContext, panel: device::Panel| {
+        editor.update_in(cx, |e, window, cx| {
+            e.connection.connect_fixture();
+            e.device_panel = Some(panel);
+            window.focus(&e.review_focus, cx);
+            cx.notify();
+        });
+        draw(cx);
+        // These screens end with their own buttons.
+        assert!(cx.debug_bounds("close-panel").is_none());
+    };
+    // How a job ends. Only results that are not verified come this way: a verified and saved
+    // one would read the phone.
+    let finish = |cx: &mut VisualTestContext, result: Result<device::Panel, &'static str>| {
+        editor.update_in(cx, |e, window, cx| {
+            e.connection.connect_fixture();
+            window.focus(&e.review_focus, cx);
+            e.finish_device(result, "iPhone updated", window, cx);
+            assert!(e.device_panel.is_some() && !e.connection.busy());
+            assert!(e.status.is_empty());
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("close-panel").is_none());
+    };
+    let closed = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
+    };
+    let result = |status, recording_error| {
+        let read = Reading {
+            device: "test".into(),
+            source: fixture(),
+            inspected: true,
+        };
+        device::Panel::Result(
+            Box::new(Report {
+                status,
+                approved: read.clone(),
+                observed: Some(read),
+                recording_error,
+            }),
+            None,
+        )
+    };
+    finish(cx, Ok(result(Status::Different("iconState"), None)));
+    assert!(cx.debug_bounds("load-iphone").is_some());
+    assert!(cx.debug_bounds("view-backups").is_some());
+    assert!(cx.debug_bounds("check-iphone-again").is_none());
+    closed(cx);
+    finish(cx, Ok(result(Status::Unknown("Send timed out"), None)));
+    assert!(cx.debug_bounds("check-iphone-again").is_some());
+    assert!(cx.debug_bounds("view-backups").is_some());
+    assert!(cx.debug_bounds("load-iphone").is_none());
+    closed(cx);
+    show(cx, result(Status::Verified, Some("Cannot write")));
+    assert!(cx.debug_bounds("load-iphone").is_some());
+    assert!(cx.debug_bounds("view-backups").is_none());
+    assert!(cx.debug_bounds("check-iphone-again").is_none());
+    closed(cx);
+    // A stop offers a read only when the phone is no longer what was read.
+    finish(cx, Err("iconState"));
+    assert!(cx.debug_bounds("load-iphone").is_some());
+    assert!(cx.debug_bounds("close-stopped").is_some());
+    closed(cx);
+    show(cx, device::Panel::Stopped("Nonempty shelf"));
+    assert!(cx.debug_bounds("load-iphone").is_none());
+    let close = cx.debug_bounds("close-stopped").unwrap();
+    cx.simulate_click(close.center(), Default::default());
+    assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
+    // A job in progress cannot be closed.
+    show(cx, device::Panel::Working("Applying to iPhone…"));
+    cx.simulate_keystrokes("escape");
+    editor.read_with(cx, |e, _| {
+        assert!(matches!(e.device_panel, Some(device::Panel::Working(_))));
+    });
+}
+
+// An unconfirmed result is the only record that a write may have happened.
+#[test]
+fn check_again_keeps_the_result_when_no_read_can_start() {
+    use homefolio::recovery::{Reading, Report, Status, fixture};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    editor.update_in(cx, |e, window, cx| {
+        // No phone has been read, so nothing here can start a job.
+        assert!(e.connection.selected().is_none());
+        let read = Reading {
+            device: "test".into(),
+            source: fixture(),
+            inspected: true,
+        };
+        e.device_panel = Some(device::Panel::Result(
+            Box::new(Report {
+                status: Status::Unknown("Send timed out"),
+                approved: read,
+                observed: None,
+                recording_error: None,
+            }),
+            None,
+        ));
+        e.check_again(window, cx);
+        assert!(matches!(e.device_panel, Some(device::Panel::Result(..))));
     });
 }

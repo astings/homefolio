@@ -1,6 +1,6 @@
 use super::*;
 use board::{accent, button, row};
-use gpui::{ClickEvent, Div, FontWeight, Role, div};
+use gpui::{ClickEvent, Div, FontWeight, div};
 use homefolio::recovery::{Device, Report, Review, Simulator, Status, load, swap};
 use std::{
     fs,
@@ -208,34 +208,5 @@ impl Editor {
         self.rehearsal = Some(Rehearsal::new());
         w.focus(&self.review_focus, cx);
         cx.notify();
-    }
-
-    pub(super) fn device_actions(&self, cx: &mut Context<Self>) -> Div {
-        let message = if self.can_apply() {
-            if self.draft.shelf().is_empty() {
-                "Apply sends the full Home Screen. Homefolio saves a recovery copy first."
-            } else {
-                "Move every item off the shelf before applying or comparing."
-            }
-        } else if self.connection.live() {
-            "USB is read-only. You can save a layout copy in Recovery."
-        } else {
-            "Offline draft · Apply and Restore are available in a simulation only."
-        };
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .pt_3()
-            .gap_2()
-            .child(div().id("write-status").role(Role::Status).child(message))
-            .when(self.can_apply() && self.draft.shelf().is_empty(), |el| {
-                el.child(
-                    row().child(
-                        accent(button("apply-iphone", "Apply to iPhone…"))
-                            .on_click(cx.listener(|e, _, w, cx| e.open_device(true, w, cx))),
-                    ),
-                )
-            })
     }
 }

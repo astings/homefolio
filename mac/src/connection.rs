@@ -230,7 +230,8 @@ enum Load {
 // What a read does to the draft. The same layout from the same phone keeps the draft and its
 // history. Edits made since the read began (`confirmed`) are kept too. Another layout loads
 // when that loses nothing: no history, the offline sample, or a phone that already holds the
-// draft's layout, as after Apply. Otherwise ask, unless the owner already chose to load.
+// draft's layout, as after Apply. That layout leaves out the shelf, so the shelf must be empty.
+// Otherwise ask, unless the owner already chose to load.
 fn replace_draft(
     draft: &Draft,
     source: &Value,
@@ -243,7 +244,11 @@ fn replace_draft(
         Ok(Load::Keep)
     } else if draft.revision() != confirmed && draft.has_history() {
         Err("Edited during the read · Read again to load the iPhone")
-    } else if force || sample || !draft.has_history() || *source == draft.materialize() {
+    } else if force
+        || sample
+        || !draft.has_history()
+        || (draft.shelf().is_empty() && *source == draft.materialize())
+    {
         Ok(Load::Replace)
     } else {
         Ok(Load::Ask)
@@ -302,8 +307,9 @@ async fn read_and_watch(
         })
         .map_err(|_| "Window closed")??;
 
-    // One read of the wallpaper before the icons. A miss only sets a notice. `Err` means the
-    // session could not continue, so the read ends with that message.
+    // One read of the wallpaper before the icons. A miss only sets a notice, and only when
+    // nothing else is said: "iPhone updated" stays. `Err` means the session could not continue,
+    // so the read ends with that message.
     let wallpaper;
     (phone, wallpaper) = executor
         .spawn(async move {
@@ -315,7 +321,10 @@ async fn read_and_watch(
     this.update(cx, |editor, cx| {
         match wallpaper {
             Some((kind, png)) => editor.save_phone_wallpaper(kind, png, cx),
-            None => editor.status = "The iPhone did not provide its wallpaper".into(),
+            None if editor.status.is_empty() => {
+                editor.status = "The iPhone did not provide its wallpaper".into()
+            }
+            None => {}
         }
         cx.notify();
     })
@@ -487,24 +496,14 @@ mod tests {
             assert!(btn.bottom() <= gpui::px(650.));
             cx.simulate_click(btn.center(), Default::default());
         };
-        click(cx, "apply-iphone");
         cx.run_until_parked();
         cx.update(|w, app| w.draw(app).clear(app));
-        let confirm = cx
-            .debug_bounds("send-test")
-            .expect("visible Apply confirmation");
-        assert!(confirm.bottom() <= gpui::px(650.));
-        let (review, approved) = editor.read_with(cx, |e, _| {
-            let Some(crate::device::Panel::Pending(pending)) = &e.device_panel else {
-                panic!("expected review");
-            };
-            (
-                pending.check(&before.device, &e.draft).unwrap(),
-                e.draft.clone(),
-            )
-        });
-        // Never press the physical confirmation. Only an in-memory pipe receives these frames.
-        cx.simulate_keystrokes("escape");
+        // The sheet offers Apply. Never press it, or ⌘Return: only an in-memory pipe receives
+        // the frames of the change that Apply would send.
+        let apply = cx.debug_bounds("apply-iphone").expect("visible Apply");
+        assert!(apply.bottom() <= gpui::px(650.));
+        let (review, approved) = editor.read_with(cx, |e, _| e.approve().unwrap());
+        assert!(review.approved().device == before.device);
         let mut receiver = Simulator::replay(before.clone());
         let dir = tempfile::tempdir().unwrap();
         let result = review
@@ -600,6 +599,24 @@ mod tests {
         assert_eq!(
             replace_draft(&draft, &applied, true, false, confirmed, false),
             Ok(Load::Replace)
+        );
+        // A parked item is in no layout the iPhone can hold, so loading would lose it.
+        let mut parked = draft.clone();
+        let shelf = Position {
+            list: List::Shelf,
+            index: 0,
+        };
+        parked.move_item(calls, shelf).unwrap();
+        assert_eq!(
+            replace_draft(
+                &parked,
+                &parked.materialize(),
+                true,
+                false,
+                parked.revision(),
+                false
+            ),
+            Ok(Load::Ask)
         );
         // The offline sample makes way for a phone, and Load iPhone Layout was the answer.
         assert_eq!(

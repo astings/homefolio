@@ -1,5 +1,5 @@
 use super::*;
-use board::{button, row};
+use board::{accent, button, row};
 use gpui::{Div, FontWeight, Role, div};
 #[cfg(any(debug_assertions, test))]
 use homefolio::recovery::Review;
@@ -15,6 +15,11 @@ use std::{
 
 type Check<T> = Result<T, &'static str>;
 
+// The draft holds the phone's icons in the phone's order.
+const UNCHANGED: &str = "No change to send. USB records icon order but omits empty cells.";
+// A fresh read after an unknown result found another layout.
+const DIFFERS: &str = "The iPhone differs from what was sent.";
+
 pub(super) struct Pending {
     before: Reading,
     draft: Draft,
@@ -22,13 +27,14 @@ pub(super) struct Pending {
 }
 
 impl Pending {
+    #[cfg(any(debug_assertions, test))]
     fn new(device: String, draft: Draft) -> Check<Self> {
         if !draft.shelf().is_empty() {
             return Err("Nonempty shelf");
         }
         let source = draft.snapshot().source().clone();
         if source == draft.materialize() {
-            return Err("No change to send. USB records icon order but omits empty cells.");
+            return Err(UNCHANGED);
         }
         Ok(Self {
             before: Reading {
@@ -105,7 +111,8 @@ impl Pending {
 }
 
 pub(super) enum Panel {
-    Working,
+    // A job is running, under this heading.
+    Working(&'static str),
     Stopped(&'static str),
     Copies {
         paths: Vec<PathBuf>,
@@ -185,19 +192,74 @@ pub(super) fn extra_message(delta: ExtraPage) -> String {
     message
 }
 
-fn reason(message: &'static str) -> &'static str {
+// The phone is no longer what was read, so reading it again is the next step.
+fn stale(message: &str) -> bool {
+    matches!(
+        message,
+        "Device" | "iconState" | "widget selection" | "metrics" | "inventory" | "Metadata"
+    )
+}
+
+pub(super) fn reason(message: &'static str) -> &'static str {
     match message {
-        "Nonempty shelf" => "Move every item off the shelf before applying or restoring.",
-        "Device" => "The connected phone or iOS build changed.",
-        "iconState" | "widget selection" | "metrics" | "inventory" | "Metadata" => {
-            "The phone changed since review. Read it again."
-        }
+        "Nonempty shelf" => "Move everything off the shelf first.",
+        "Device" => "The connected iPhone or its iOS version changed.",
+        UNCHANGED => "These changes only move empty space, which iOS doesn't keep.",
+        _ if stale(message) => "The iPhone changed since it was read.",
         _ => message,
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    Finished,
+    Unsaved,
+    Different(String),
+    Unknown(String),
+}
+
+// What a report means for the owner. Only a verified result that is also saved on this Mac
+// needs no screen.
+fn outcome(report: &Report) -> Outcome {
+    match report.status {
+        Status::Verified if report.recording_error.is_none() => Outcome::Finished,
+        Status::Verified => Outcome::Unsaved,
+        Status::Different("widget selection") => Outcome::Different(
+            "A widget lost its settings. Check your widgets on the iPhone.".into(),
+        ),
+        Status::Different(_) => Outcome::Different(
+            report
+                .observed
+                .as_ref()
+                .and_then(|actual| extra_page(&report.approved.source, &actual.source))
+                .map_or_else(
+                    || "iOS arranged some icons differently.".into(),
+                    extra_message,
+                ),
+        ),
+        Status::Unknown(reason) => Outcome::Unknown(reason.into()),
+    }
+}
+
+// What a fresh read means after a result that could not be confirmed. A match is the verified
+// result that the first read-back could not give.
+fn recheck(mut report: Box<Report>, read: Check<Reading>) -> Panel {
+    let check = match read {
+        Err(reason) => Some(reason),
+        Ok(read)
+            if read.device == report.approved.device && read.source == report.approved.source =>
+        {
+            report.status = Status::Verified;
+            None
+        }
+        Ok(_) => Some(DIFFERS),
+    };
+    Panel::Result(report, check)
+}
+
 impl Editor {
-    pub(super) fn open_device(&mut self, apply: bool, w: &mut Window, cx: &mut Context<Self>) {
+    // The Backups window. Listing reads this Mac's folder only.
+    pub(super) fn open_device(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some((key, label)) = self.connection.selected() else {
             return;
         };
@@ -205,45 +267,135 @@ impl Editor {
             return;
         }
         let id = key.recovery_id(label);
-        let panel = if apply {
-            Pending::new(id, self.draft.clone()).map(|p| Panel::Pending(Box::new(p)))
-        } else {
-            copies(&self.data_dir().join("Recovery")).map(|files| selected_copy(files, 0, &id))
-        };
+        let panel =
+            copies(&self.data_dir().join("Recovery")).map(|files| selected_copy(files, 0, &id));
+        self.full_layout = false;
         self.device_panel = Some(panel.unwrap_or_else(Panel::Stopped));
         w.focus(&self.review_focus, cx);
         cx.notify();
     }
 
+    // What Apply would send: the change built from the draft, then checked against the editor.
+    // Nothing here talks to the phone.
+    #[cfg(debug_assertions)]
+    pub(super) fn approve(&self) -> Check<(Review, Draft)> {
+        let (key, label) = self.connection.selected().ok_or("Read an iPhone first.")?;
+        let id = key.recovery_id(label);
+        let pending = Pending::new(id.clone(), self.draft.clone())?;
+        Ok((pending.check(&id, &self.draft)?, pending.draft))
+    }
+
+    // Apply, in one step. The sheet's Apply button and ⌘Return are the explicit confirmation.
+    // A change that fails its checks stops here, before any USB call.
+    #[cfg(debug_assertions)]
+    pub(super) fn apply_now(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_apply() || self.device_panel.is_some() {
+            return;
+        }
+        match self.approve() {
+            Ok((review, draft)) => {
+                self.review = false;
+                self.run_device(
+                    "Applying to iPhone…",
+                    "iPhone updated",
+                    w,
+                    cx,
+                    move |key, _, root| {
+                        let dir = new_directory(&root)?;
+                        let _lock = device_lock(&root)?;
+                        let result = usb::apply_test(&key, review, &draft, &dir)?;
+                        Ok(Panel::Result(Box::new(result), None))
+                    },
+                );
+            }
+            Err(error) => {
+                self.device_panel = Some(Panel::Stopped(error));
+                w.focus(&self.review_focus, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    // `label` heads the sheet while the job runs. `done` is the status once a write is
+    // verified and saved.
     fn run_device(
         &mut self,
+        label: &'static str,
+        done: &'static str,
         w: &mut Window,
         cx: &mut Context<Self>,
         job: impl FnOnce(usb::DeviceKey, String, PathBuf) -> Check<Panel> + Send + 'static,
     ) {
-        let Some((key, label)) = self.connection.selected().cloned() else {
+        let Some((key, phone)) = self.connection.selected().cloned() else {
             return;
         };
-        if self.connection.busy() || matches!(self.device_panel, Some(Panel::Working)) {
+        if self.connection.busy() || matches!(self.device_panel, Some(Panel::Working(_))) {
             return;
         }
         let root = self.data_dir().join("Recovery");
         // A comparison made before this job no longer holds.
         self.status.clear();
-        self.device_panel = Some(Panel::Working);
+        self.full_layout = false;
+        self.device_panel = Some(Panel::Working(label));
         w.focus(&self.review_focus, cx);
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(w, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { job(key, label, root) })
+                .spawn(async move { job(key, phone, root) })
                 .await;
-            let _ = this.update(cx, |e, cx| {
-                e.device_panel = Some(result.unwrap_or_else(Panel::Stopped));
-                cx.notify();
-            });
+            let _ = this.update_in(cx, |e, w, cx| e.finish_device(result, done, w, cx));
         })
         .detach();
+    }
+
+    // A verified and saved result needs no screen: the sheets close and the phone, which now
+    // holds the draft's layout, is read again. Anything else is shown.
+    pub(super) fn finish_device(
+        &mut self,
+        result: Check<Panel>,
+        done: &'static str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = result.unwrap_or_else(Panel::Stopped);
+        if matches!(&panel, Panel::Result(report, None) if outcome(report) == Outcome::Finished) {
+            // A read that cannot start would leave `after` for a later one.
+            if !self.connection.busy() {
+                self.connection.after = Some(done);
+            }
+            self.load_iphone(w, cx);
+        } else {
+            self.device_panel = Some(panel);
+            cx.notify();
+        }
+    }
+
+    // Check Again: a fresh read after a result that could not be confirmed.
+    pub(super) fn check_again(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // The result stays on screen when the read cannot start.
+        if self.connection.selected().is_none() || self.connection.busy() {
+            return;
+        }
+        let Some(Panel::Result(report, _)) = self.device_panel.take() else {
+            return;
+        };
+        // ponytail: a match after a restore also ends on "iPhone updated". Keep the job's text in the result if that matters.
+        self.run_device(
+            "Checking iPhone…",
+            "iPhone updated",
+            w,
+            cx,
+            move |key, label, _| Ok(recheck(report, usb::recovery_read(&key, &label))),
+        );
+    }
+
+    // Load iPhone Layout and Read iPhone: close the sheets and read the phone.
+    fn load_iphone(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.device_panel = None;
+        // The keyboard goes back to the page.
+        self.jump(self.active, w, cx);
+        self.read_usb(false, w, cx);
     }
 
     fn select_copy(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
@@ -279,7 +431,7 @@ impl Editor {
         let path = paths[*index].clone();
         let target = saved.snapshot().source().clone();
         let parked = !self.draft.shelf().is_empty();
-        self.run_device(w, cx, move |key, label, _| {
+        self.run_device("Checking iPhone…", "", w, cx, move |key, label, _| {
             let read = usb::recovery_read(&key, &label)?;
             if load(&path, &read.device)? != target {
                 return Err("The selected copy changed. Open Recovery again.");
@@ -329,18 +481,25 @@ impl Editor {
                 return;
             }
         };
-        self.run_device(w, cx, move |key, _, root| {
-            let dir = new_directory(&root)?;
-            let _lock = device_lock(&root)?;
-            let result = usb::apply_test(&key, review, &pending.draft, &dir)?;
-            Ok(Panel::Result(Box::new(result), None))
-        });
+        self.run_device(
+            "Restoring…",
+            "iPhone restored",
+            w,
+            cx,
+            move |key, _, root| {
+                let dir = new_directory(&root)?;
+                let _lock = device_lock(&root)?;
+                let result = usb::apply_test(&key, review, &pending.draft, &dir)?;
+                Ok(Panel::Result(Box::new(result), None))
+            },
+        );
     }
 }
 
-fn contents(draft: &Draft, removals: Vec<String>) -> impl IntoElement {
+pub(super) fn contents(draft: &Draft, removals: Vec<String>) -> gpui::Stateful<Div> {
     div()
         .id("layout-reference")
+        .debug_selector(|| "layout-reference".into())
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -386,6 +545,14 @@ fn contents(draft: &Draft, removals: Vec<String>) -> impl IntoElement {
 }
 
 impl Panel {
+    pub(super) fn title(&self) -> &'static str {
+        match self {
+            Self::Copies { .. } => "Backups",
+            Self::Pending(_) => "Restore from backup",
+            _ => "iPhone",
+        }
+    }
+
     pub(super) fn render(&self, cx: &mut Context<Editor>) -> Div {
         let body = div()
             .flex()
@@ -396,20 +563,50 @@ impl Panel {
             .flex_1()
             .min_h_0();
         let heading = div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD);
-        let recovery = || button("view-backups", "Recovery…");
+        let backups = || {
+            button("view-backups", "Backups…")
+                .on_click(cx.listener(|e, _, w, cx| e.open_device(w, cx)))
+        };
+        let load = |label| {
+            accent(button("load-iphone", label))
+                .on_click(cx.listener(|e, _, w, cx| e.load_iphone(w, cx)))
+        };
         match self {
-            Self::Working => body.child(heading.child("Checking iPhone…"))
-                .child("Keep the phone unlocked and connected. Wait for the result before closing Homefolio."),
+            Self::Working(label) => body
+                .child(heading.child(*label))
+                .child("Keep the iPhone unlocked and connected."),
             Self::Stopped(why) => body
-                .child(heading.child("Nothing sent to iPhone"))
-                .child(div().id("apply-blocked").role(Role::Status).child(reason(why)))
-                .child(row().child(recovery().on_click(cx.listener(|e, _, w, cx| e.open_device(false, w, cx))))),
-            Self::Copies { paths, index, layout, extra } => {
+                .child(
+                    heading
+                        .debug_selector(|| "nothing-sent".into())
+                        .child("Nothing was sent"),
+                )
+                .child(
+                    div()
+                        .id("apply-blocked")
+                        .role(Role::Status)
+                        .child(reason(why)),
+                )
+                .child(
+                    row()
+                        .gap_2()
+                        .when(stale(why), |r| r.child(load("Read iPhone")))
+                        .child(
+                            button("close-stopped", "Close")
+                                .on_click(cx.listener(|e, _, w, cx| e.close_panel(w, cx))),
+                        ),
+                ),
+            Self::Copies {
+                paths,
+                index,
+                layout,
+                extra,
+            } => {
                 let body = body.child(heading.child("Layout recovery"))
                     .child("Save the phone’s current USB records on this Mac. Copies include your app inventory and layout, stored locally without encryption. Spacing, hidden pages and widget settings may be missing.")
                     .child(row().gap_2()
                         .child(button("backup-iphone", "Save phone layout").on_click(cx.listener(|e, _, w, cx| {
-                            e.run_device(w, cx, |key, label, root| {
+                            e.run_device("Saving backup…", "", w, cx, |key, label, root| {
                                 let read = usb::recovery_read(&key, &label)?;
                                 let dir = new_directory(&root)?;
                                 let path = dir.join("before.plist");
@@ -426,10 +623,23 @@ impl Panel {
                         .child(row().child(board::accent(button("review-extra-page", "Review extra page…"))
                             .on_click(cx.listener(|e, _, w, cx| e.review_restore(true, w, cx))))));
                 let i = *index;
-                let body = body.when(!paths.is_empty(), |body| body.child(row().gap_2()
-                    .child(format!("Copy {} of {} · newest first", i + 1, paths.len()))
-                    .when(i > 0, |r| r.child(button("newer-copy", "Newer").on_click(cx.listener(move |e, _, w, cx| e.select_copy(i - 1, w, cx)))))
-                    .when(i + 1 < paths.len(), |r| r.child(button("older-copy", "Older").on_click(cx.listener(move |e, _, w, cx| e.select_copy(i + 1, w, cx)))))));
+                let body = body.when(!paths.is_empty(), |body| {
+                    body.child(
+                        row()
+                            .gap_2()
+                            .child(format!("Copy {} of {} · newest first", i + 1, paths.len()))
+                            .when(i > 0, |r| {
+                                r.child(button("newer-copy", "Newer").on_click(
+                                    cx.listener(move |e, _, w, cx| e.select_copy(i - 1, w, cx)),
+                                ))
+                            })
+                            .when(i + 1 < paths.len(), |r| {
+                                r.child(button("older-copy", "Older").on_click(
+                                    cx.listener(move |e, _, w, cx| e.select_copy(i + 1, w, cx)),
+                                ))
+                            }),
+                    )
+                });
                 match layout {
                     Ok(draft) => body.child(if extra.is_some() {
                         "Review extra page keeps your approved edits. Review Restore returns to the earlier layout below."
@@ -441,54 +651,108 @@ impl Panel {
             }
             Self::Pending(pending) => {
                 let restore = pending.restore.is_some();
-                let cleanup = pending.restore.as_ref().is_some_and(|p| p.ends_with("approved.plist"));
-                let title = if cleanup { "Return the extra icons to App Library?" } else if restore { "Restore this Home Screen?" } else { "Apply this Home Screen?" };
+                let cleanup = pending
+                    .restore
+                    .as_ref()
+                    .is_some_and(|p| p.ends_with("approved.plist"));
+                let title = if cleanup {
+                    "Return the extra icons to App Library?"
+                } else if restore {
+                    "Restore this Home Screen?"
+                } else {
+                    "Apply this Home Screen?"
+                };
                 let draft = &pending.draft;
-                let pages = draft.layout().keys().filter(|l| matches!(l, List::Page(_))).count();
-                let folders = draft.layout().keys().filter(|l| matches!(l, List::Folder(_, 0))).count();
-                let widgets = draft.layout().values().flatten().filter(|&&id| draft.snapshot().widget(id)).count();
+                let pages = draft
+                    .layout()
+                    .keys()
+                    .filter(|l| matches!(l, List::Page(_)))
+                    .count();
+                let folders = draft
+                    .layout()
+                    .keys()
+                    .filter(|l| matches!(l, List::Folder(_, 0)))
+                    .count();
+                let widgets = draft
+                    .layout()
+                    .values()
+                    .flatten()
+                    .filter(|&&id| draft.snapshot().widget(id))
+                    .count();
                 let body = body.child(heading.child(title))
                     .when(cleanup, |b| b.child("This uses the layout you approved, keeping your edits. The apps stay installed."))
                     .child(format!("{pages} pages   ·   {folders} folders   ·   {widgets} widgets"))
                     .child("Homefolio will back up the current layout and send the full Home Screen once. iOS may close gaps, rearrange apps or reset widgets. Restore is experimental.")
                     .child(contents(draft, pending.removals()));
                 #[cfg(debug_assertions)]
-                let body = body.child(row().w_full().justify_end().gap_2()
-                    .child(button("cancel-send", "Cancel").on_click(cx.listener(|e, _, w, cx| e.close_panel(w, cx))))
-                    .child(board::accent(button("send-test", if cleanup { "Confirm removal from Home Screen" } else if restore { "Confirm Restore to iPhone" } else { "Confirm Apply to iPhone" }))
-                        .on_click(cx.listener(|e, event: &gpui::ClickEvent, w, cx| {
-                            if event.click_count() <= 1 { e.confirm_device(w, cx); }
-                        }))));
+                let body = body.child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            button("cancel-send", "Cancel")
+                                .on_click(cx.listener(|e, _, w, cx| e.close_panel(w, cx))),
+                        )
+                        .child(
+                            board::accent(button(
+                                "send-test",
+                                if cleanup {
+                                    "Confirm removal from Home Screen"
+                                } else if restore {
+                                    "Confirm Restore to iPhone"
+                                } else {
+                                    "Confirm Apply to iPhone"
+                                },
+                            ))
+                            .on_click(cx.listener(
+                                |e, event: &gpui::ClickEvent, w, cx| {
+                                    if event.click_count() <= 1 {
+                                        e.confirm_device(w, cx);
+                                    }
+                                },
+                            )),
+                        ),
+                );
                 body
             }
+            // One screen per outcome, each with its next step.
             Self::Result(report, check) => {
-                let status = match report.status {
-                    Status::Verified => "USB records match the approved layout".to_string(),
-                    Status::Different("widget selection") => "A widget selection is missing from the USB records. Check your widgets.".to_string(),
-                    Status::Different(field) => report.observed.as_ref()
-                        .and_then(|actual| extra_page(&report.approved.source, &actual.source))
-                        .map(extra_message)
-                        .unwrap_or_else(|| format!("Read-back differs in {field}")),
-                    Status::Unknown(reason) => format!("Outcome unknown · {reason}"),
+                let (title, mut lines, next) = match outcome(report) {
+                    // A verified result is shown only when it could not be saved.
+                    Outcome::Finished | Outcome::Unsaved => (
+                        "iPhone updated",
+                        Vec::new(),
+                        row().child(load("Load iPhone Layout")),
+                    ),
+                    Outcome::Different(line) => (
+                        "iPhone updated, with differences",
+                        vec![line, "Your previous layout is in Backups.".into()],
+                        row().child(load("Load iPhone Layout")).child(backups()),
+                    ),
+                    Outcome::Unknown(reason) => (
+                        "Couldn't confirm the result",
+                        vec![
+                            reason,
+                            "Check the iPhone. Nothing is retried automatically.".into(),
+                        ],
+                        row()
+                            .child(if *check == Some(DIFFERS) {
+                                load("Load iPhone Layout")
+                            } else {
+                                accent(button("check-iphone-again", "Check Again"))
+                                    .on_click(cx.listener(|e, _, w, cx| e.check_again(w, cx)))
+                            })
+                            .child(backups()),
+                    ),
                 };
-                body.child(heading.child(status))
-                    .child("Check the pages, dock and App Library on the phone. The original layout is in Recovery. No automatic retry or rollback.")
-                    .when(report.status == Status::Verified, |b| b.child("Before editing again, close Review and press ⌘R to load the new layout."))
-                    .when(report.recording_error.is_some(), |b| b.child("The read-back could not be saved to disk. Keep this window open."))
-                    .children(*check)
-                    .child(row().gap_2()
-                        .child(button("check-iphone-again", "Read iPhone again").on_click(cx.listener(|e, _, w, cx| {
-                            let Some(Self::Result(report, _)) = e.device_panel.take() else { return };
-                            e.run_device(w, cx, move |key, label, _| {
-                                let message = match usb::recovery_read(&key, &label) {
-                                    Err(reason) => reason,
-                                    Ok(read) if read.device == report.approved.device && read.source == report.approved.source => "Fresh USB read matches the approved result.",
-                                    Ok(_) => "Fresh USB read differs. Check the phone before any further changes.",
-                                };
-                                Ok(Self::Result(report, Some(message)))
-                            });
-                        })))
-                        .child(recovery().on_click(cx.listener(|e, _, w, cx| e.open_device(false, w, cx)))))
+                lines.extend(check.map(String::from));
+                if report.recording_error.is_some() {
+                    lines.push("The result couldn't be saved on this Mac.".into());
+                }
+                body.child(heading.child(title))
+                    .children(lines)
+                    .child(next.gap_2())
             }
         }
     }
@@ -654,6 +918,99 @@ mod tests {
             restore: Some("example.plist".into()),
         };
         assert_eq!(pending.removals(), ["example.unplaced"]);
+    }
+
+    #[test]
+    fn a_report_finishes_only_when_verified_and_saved() {
+        let approved = Reading {
+            device: "test".into(),
+            source: fixture(),
+            inspected: true,
+        };
+        let report = |status, recording_error| Report {
+            status,
+            approved: approved.clone(),
+            observed: Some(approved.clone()),
+            recording_error,
+        };
+        assert_eq!(outcome(&report(Status::Verified, None)), Outcome::Finished);
+        assert_eq!(
+            outcome(&report(Status::Verified, Some("Cannot write"))),
+            Outcome::Unsaved
+        );
+        assert_eq!(
+            outcome(&report(Status::Different("widget selection"), None)),
+            Outcome::Different(
+                "A widget lost its settings. Check your widgets on the iPhone.".into()
+            )
+        );
+        assert_eq!(
+            outcome(&report(Status::Different("iconState"), None)),
+            Outcome::Different("iOS arranged some icons differently.".into())
+        );
+        assert_eq!(
+            outcome(&report(Status::Unknown("Send timed out"), None)),
+            Outcome::Unknown("Send timed out".into())
+        );
+        // iOS put the apps that were off the Home Screen on a page of their own.
+        let mut extra = report(Status::Different("iconState"), None);
+        let actual = extra.observed.as_mut().unwrap();
+        actual.source.as_dictionary_mut().unwrap()["iconState"]
+            .as_array_mut()
+            .unwrap()
+            .push(plist::Value::Array(vec![
+                plist::Dictionary::from_iter([
+                    ("displayIdentifier", "example.unplaced"),
+                    ("displayName", "Extra"),
+                ])
+                .into(),
+            ]));
+        let Outcome::Different(line) = outcome(&extra) else {
+            panic!("expected a difference");
+        };
+        assert!(line.starts_with("Extra page "), "{line}");
+
+        // Check Again: a fresh read that matches what was sent is the verified result.
+        let unknown = || Box::new(report(Status::Unknown("Send timed out"), None));
+        let Panel::Result(checked, None) = recheck(unknown(), Ok(approved.clone())) else {
+            panic!("expected a result without a note");
+        };
+        assert_eq!(outcome(&checked), Outcome::Finished);
+        // Another layout or a failed read leaves it unconfirmed, with one more line.
+        let other = extra.observed.take().unwrap();
+        for (read, note) in [(Ok(other), DIFFERS), (Err("Disconnected"), "Disconnected")] {
+            let Panel::Result(checked, Some(said)) = recheck(unknown(), read) else {
+                panic!("expected a result with a note");
+            };
+            assert_eq!(said, note);
+            assert_eq!(outcome(&checked), Outcome::Unknown("Send timed out".into()));
+        }
+    }
+
+    #[test]
+    fn a_stop_says_why_and_offers_a_read_only_when_the_phone_changed() {
+        // The draft equals the phone: the only "change" could be empty space.
+        let unchanged = Pending::new("test".into(), phone()).err().unwrap();
+        assert_eq!(
+            reason(unchanged),
+            "These changes only move empty space, which iOS doesn't keep."
+        );
+        assert!(!stale(unchanged));
+        assert_eq!(
+            reason("Nonempty shelf"),
+            "Move everything off the shelf first."
+        );
+        assert!(!stale("Nonempty shelf"));
+        assert_eq!(
+            reason("Device"),
+            "The connected iPhone or its iOS version changed."
+        );
+        for field in ["iconState", "widget selection", "metrics", "inventory"] {
+            assert_eq!(reason(field), "The iPhone changed since it was read.");
+            assert!(stale(field));
+        }
+        assert!(stale("Device"));
+        assert_eq!(reason("Send failed"), "Send failed");
     }
 
     #[cfg(debug_assertions)]
