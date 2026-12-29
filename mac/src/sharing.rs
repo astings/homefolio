@@ -257,10 +257,19 @@ mod tests {
             );
             cx.simulate_click(target.center(), Default::default());
         };
+        // The toolbar shows sharing only while it is on.
+        draw(cx);
+        assert!(cx.debug_bounds("sharing").is_none());
         cx.simulate_keystrokes("cmd-k");
         draw(cx);
         assert!(cx.debug_bounds("test-server").is_some());
         click(cx, "share-start");
+        // Its tool fits the smallest window and reopens this sheet.
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(cx.debug_bounds("shelf").unwrap().right() <= px(610.));
+        click(cx, "sharing");
+        assert!(editor.read_with(cx, |e, _| e.sharing));
         editor.update(cx, |e, cx| e.demo_proposal(cx));
         draw(cx);
         assert!(cx.debug_bounds("change-5").is_some());
@@ -273,6 +282,8 @@ mod tests {
             e.demo_proposal(cx);
         });
         click(cx, "share-revoke");
+        draw(cx);
+        assert!(cx.debug_bounds("sharing").is_none());
         cx.simulate_keystrokes("cmd-enter");
         editor.read_with(cx, |e, _| {
             assert!(e.share.is_none() && e.pending.is_none());

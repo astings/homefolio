@@ -30,6 +30,8 @@ pub(super) struct Connection {
     session: Option<Task<()>>,
     // A new layout arrived at this time and this many of its icon requests are answered.
     pub loading: Option<(Instant, usize, usize)>,
+    // A status to show once the next read has loaded or kept the draft.
+    pub(super) after: Option<&'static str>,
 }
 
 impl Connection {
@@ -91,6 +93,8 @@ impl Editor {
         if self.modal() || self.connection.busy() {
             return;
         }
+        // The Review sheet would cover the result.
+        self.review = false;
         cx.notify();
         let key = match &self.connection.device {
             Some((key, _)) if self.connection.ready() => key.clone(),
@@ -104,7 +108,6 @@ impl Editor {
             return;
         }
         let revision = self.draft.revision();
-        self.confirm_read = false;
         self.connection.comparing = true;
         self.status = "Comparing with the iPhone…".into();
         cx.spawn(async move |this, cx| {
@@ -124,14 +127,10 @@ impl Editor {
         .detach();
     }
 
-    pub(super) fn read_usb(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    // Read first, then `replace_draft` decides what happens to the draft. `force` is the
+    // dialog's Load iPhone Layout.
+    pub(super) fn read_usb(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.connection.busy() {
-            return;
-        }
-        // A different layout replaces the draft and its history, so ask first.
-        if self.draft.has_history() && !self.confirm_read {
-            self.confirm_read = true;
-            cx.notify();
             return;
         }
         self.confirm_read = false;
@@ -144,11 +143,12 @@ impl Editor {
         self.connection.ended = false;
         self.connection.notice = "Reading iPhone…";
         self.connection.session = Some(cx.spawn_in(window, async move |this, cx| {
-            if let Err(message) = read_and_watch(&this, confirmed, cx).await {
+            if let Err(message) = read_and_watch(&this, confirmed, force, cx).await {
                 let _ = this.update(cx, |editor, cx| {
                     editor.connection.busy = false;
                     editor.connection.ended = true;
                     editor.connection.loading = None;
+                    editor.connection.after = None;
                     editor.connection.notice = message;
                     cx.notify();
                 });
@@ -164,19 +164,24 @@ impl Editor {
         (done < total && now.duration_since(start) < LOADING).then_some((done, total))
     }
 
-    // What the confirmation says. Shown only when the draft has edits or undo history.
-    pub(super) fn read_warning(&self) -> String {
-        let (verb, again) = if self.connection.live() {
-            ("Recheck", "recheck")
-        } else {
-            ("Read", "read")
-        };
-        let lost = match self.draft.preview().len() {
-            0 => "The undo history of this draft will be replaced".into(),
-            1 => "1 unsaved change in this draft will be replaced".into(),
-            n => format!("{n} unsaved changes in this draft will be replaced"),
-        };
-        format!("{verb} the iPhone? {lost}. Press Return to {again}, Esc to keep editing.",)
+    // The dialog's second line: what loading the iPhone's layout would lose.
+    pub(super) fn read_loss(&self) -> String {
+        match self.draft.preview().len() + self.draft.folder_edits().len() {
+            0 => "Loading it clears this draft's undo history.".into(),
+            1 => "Loading it replaces 1 unsaved change.".into(),
+            n => format!("Loading it replaces {n} unsaved changes."),
+        }
+    }
+
+    // The dialog's Keep Draft and Esc. The session ends, so the toolbar offers Read iPhone.
+    pub(super) fn keep_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_read = false;
+        self.connection.ended = true;
+        // The keyboard goes back to the page, unless a sheet was open under the dialog.
+        if !self.modal() && !self.review {
+            self.jump(self.active, window, cx);
+        }
+        cx.notify();
     }
 }
 
@@ -215,27 +220,40 @@ fn comparison(draft: &Draft, revision: u64, source: &Value) -> String {
     }.into()
 }
 
-// Whether a read replaces the draft. The same layout from the same phone keeps the draft and
-// its history. Anything else replaces it, but only if the draft is as it was when the read
-// was confirmed: edits made during the read are kept.
+#[derive(Debug, PartialEq)]
+enum Load {
+    Keep,
+    Replace,
+    Ask,
+}
+
+// What a read does to the draft. The same layout from the same phone keeps the draft and its
+// history. Edits made since the read began (`confirmed`) are kept too. Another layout loads
+// when that loses nothing: no history, the offline sample, or a phone that already holds the
+// draft's layout, as after Apply. Otherwise ask, unless the owner already chose to load.
 fn replace_draft(
     draft: &Draft,
     source: &Value,
     same_phone: bool,
+    sample: bool,
     confirmed: u64,
-) -> Result<bool, &'static str> {
+    force: bool,
+) -> Result<Load, &'static str> {
     if same_phone && draft.snapshot().source() == source {
-        Ok(false)
+        Ok(Load::Keep)
     } else if draft.revision() != confirmed && draft.has_history() {
         Err("Edited during the read · Read again to load the iPhone")
+    } else if force || sample || !draft.has_history() || *source == draft.materialize() {
+        Ok(Load::Replace)
     } else {
-        Ok(true)
+        Ok(Load::Ask)
     }
 }
 
 async fn read_and_watch(
     this: &WeakEntity<Editor>,
     confirmed: u64,
+    force: bool,
     cx: &mut AsyncWindowContext,
 ) -> Result<(), &'static str> {
     let executor = cx.background_executor().clone();
@@ -248,18 +266,29 @@ async fn read_and_watch(
                 .device
                 .as_ref()
                 .is_some_and(|(key, _)| *key == phone.key);
-            let snapshot = match replace_draft(&editor.draft, &source, same_phone, confirmed)? {
-                true => Some(
+            let sample = !editor.connection.live();
+            let load = replace_draft(&editor.draft, &source, same_phone, sample, confirmed, force)?;
+            let snapshot = match load {
+                Load::Replace => Some(
                     Snapshot::parse_named(source, &phone.names)
                         .map_err(|_| "Unsupported layout. The current draft was kept.")?,
                 ),
-                false => None,
+                Load::Keep => None,
+                // The dialog asks. Its answer starts a new read, so this one ends here.
+                Load::Ask => {
+                    editor.popup = None;
+                    editor.confirm_read = true;
+                    return Err("The iPhone's layout changed · Draft kept");
+                }
             };
             // Set first: installing loads the wallpaper saved for this phone.
             editor.connection.device = Some((phone.key.clone(), phone.label.clone()));
             let requests = snapshot.is_some();
             if let Some(snapshot) = snapshot {
                 editor.install(Draft::new(snapshot), window, cx);
+            }
+            if let Some(done) = editor.connection.after.take() {
+                editor.status = done.into();
             }
             editor.connection.busy = false;
             editor.connection.notice = "Connected · Loading icons";
@@ -520,12 +549,31 @@ mod tests {
     }
 
     #[test]
-    fn a_read_keeps_the_same_layout_and_replaces_another_only_as_confirmed() {
+    fn a_read_keeps_loads_or_asks_by_what_would_be_lost() {
         let mut draft = sample();
         let source = draft.snapshot().source().clone();
+        // What the iPhone holds after a change made elsewhere: one icon fewer on page 2.
+        let mut other = source.clone();
+        other.as_dictionary_mut().unwrap()["iconState"]
+            .as_array_mut()
+            .unwrap()[2]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        // Nothing to lose: any other layout or phone loads.
         let fresh = draft.revision();
-        // Nothing to lose: any layout replaces the draft.
-        assert_eq!(replace_draft(&draft, &source, false, fresh), Ok(true));
+        assert_eq!(
+            replace_draft(&draft, &source, true, false, fresh, false),
+            Ok(Load::Keep)
+        );
+        assert_eq!(
+            replace_draft(&draft, &other, true, false, fresh, false),
+            Ok(Load::Replace)
+        );
+        assert_eq!(
+            replace_draft(&draft, &source, false, false, fresh, false),
+            Ok(Load::Replace)
+        );
         let calls = draft.layout()[&List::Dock][0];
         let dock = |index| Position {
             list: List::Dock,
@@ -534,17 +582,45 @@ mod tests {
         draft.move_item(calls, dock(1)).unwrap();
         let confirmed = draft.revision();
         // The same layout from the same phone keeps the draft and its history.
-        assert_eq!(replace_draft(&draft, &source, true, fresh), Ok(false));
-        // Another layout or phone replaces the edits the owner confirmed losing.
-        let changed = draft.materialize();
-        assert_eq!(replace_draft(&draft, &changed, true, confirmed), Ok(true));
-        assert_eq!(replace_draft(&draft, &source, false, confirmed), Ok(true));
-        // An edit made during the read was not confirmed, so the draft stays.
+        assert_eq!(
+            replace_draft(&draft, &source, true, false, confirmed, false),
+            Ok(Load::Keep)
+        );
+        // Another layout would replace the changes, so ask.
+        assert_eq!(
+            replace_draft(&draft, &other, true, false, confirmed, false),
+            Ok(Load::Ask)
+        );
+        assert_eq!(
+            replace_draft(&draft, &source, false, false, confirmed, false),
+            Ok(Load::Ask)
+        );
+        // The iPhone already holds the draft's layout, as after Apply: nothing is lost.
+        let applied = draft.materialize();
+        assert_eq!(
+            replace_draft(&draft, &applied, true, false, confirmed, false),
+            Ok(Load::Replace)
+        );
+        // The offline sample makes way for a phone, and Load iPhone Layout was the answer.
+        assert_eq!(
+            replace_draft(&draft, &other, false, true, confirmed, false),
+            Ok(Load::Replace)
+        );
+        assert_eq!(
+            replace_draft(&draft, &other, true, false, confirmed, true),
+            Ok(Load::Replace)
+        );
+        // An edit made during the read stays, even when loading was the answer.
         draft.move_item(calls, dock(0)).unwrap();
-        assert!(replace_draft(&draft, &changed, true, confirmed).is_err());
-        // Undone edits still leave a redo history to protect.
-        assert!(draft.undo());
-        assert!(replace_draft(&draft, &changed, true, fresh).is_err());
+        assert!(replace_draft(&draft, &other, true, false, confirmed, false).is_err());
+        assert!(replace_draft(&draft, &other, true, false, confirmed, true).is_err());
+        // Undone edits leave no changes, but a history to protect.
+        assert!(draft.undo() && draft.undo() && draft.preview().is_empty());
+        let undone = draft.revision();
+        assert_eq!(
+            replace_draft(&draft, &other, true, false, undone, false),
+            Ok(Load::Ask)
+        );
     }
 
     #[test]

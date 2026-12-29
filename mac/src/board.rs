@@ -18,7 +18,6 @@ fn phone_wallpaper(kind: Backdrop) -> &'static str {
 // Design tokens. Neutral fills are translucent so they work on light and dark surfaces.
 pub(super) const ACCENT: u32 = 0x0a7aff;
 pub(super) const LINE: u32 = 0x7f7f7f40;
-const DANGER: u32 = 0xd93025;
 const FILL: u32 = 0x7f7f7f2e;
 const FILL_HOVER: u32 = 0x7f7f7f4d;
 pub(super) const WHITE: u32 = 0xffffff;
@@ -63,7 +62,7 @@ fn theme(window: &Window) -> &'static Theme {
     }
 }
 
-const GLYPHS: [(&str, &str); 16] = [
+const GLYPHS: [(&str, &str); 17] = [
     ("up", "m6 15 6-6 6 6"),
     ("down", "m6 9 6 6 6-6"),
     ("clear", "M7 7l10 10M17 7 7 17"),
@@ -84,6 +83,10 @@ const GLYPHS: [(&str, &str); 16] = [
     (
         "new-folder",
         "M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM12 10v7M8.5 13.5h7",
+    ),
+    (
+        "mcp",
+        "M9 12h6M7 8H6a4 4 0 0 0 0 8h1M17 8h1a4 4 0 0 1 0 8h-1",
     ),
     ("lock", "M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z"),
     ("plus", "M12 5v14M5 12h14"),
@@ -394,12 +397,6 @@ impl Editor {
     }
 
     pub(super) fn feedback(&self, board: &mut Board, dragging: bool) -> String {
-        if self.confirm_reset {
-            return "Discard every edit and clear undo history? Press Esc to keep editing.".into();
-        }
-        if self.confirm_read {
-            return self.read_warning();
-        }
         if let Some(query) = &self.query {
             if query.is_empty() {
                 return "Type an app or folder name · ↑ ↓ cycle matches · Return to focus".into();
@@ -1089,7 +1086,6 @@ impl Editor {
                 this.peek = None;
                 this.anchor = None;
                 this.zone = None;
-                this.confirm_reset = false;
                 this.status.clear();
                 if !this.selected.contains(id) {
                     this.selected = vec![*id];
@@ -1543,6 +1539,15 @@ impl Editor {
                     cx.notify();
                 })),
         )
+        // MCP lives in the View menu. While a draft is shared, the toolbar says so.
+        .when(self.share.is_some(), |bar| {
+            bar.child(
+                self.tool("sharing", "mcp", self.sharing_label(), true, t)
+                    .aria_keyshortcuts("Meta+K")
+                    .bg(rgba(FILL))
+                    .on_click(cx.listener(|this, _, w, cx| this.open_sharing(w, cx))),
+            )
+        })
         .child(
             self.tool("undo", "undo", "Undo", false, t)
                 .aria_keyshortcuts("Meta+Z")
@@ -1583,7 +1588,8 @@ impl Editor {
                 button("read", self.connection.button())
                     .aria_keyshortcuts("Meta+R")
                     .when(!self.connection.busy(), |b| {
-                        accent(b).on_click(cx.listener(|this, _, w, cx| this.read_usb(w, cx)))
+                        accent(b)
+                            .on_click(cx.listener(|this, _, w, cx| this.read_usb(false, w, cx)))
                     }),
             )
         })
@@ -1986,7 +1992,6 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         self.review = true;
-        let discard = self.confirm_reset;
         let folders = self.folder_lines();
         let edited = !changes.is_empty() || !folders.is_empty();
         // An empty page is all gaps, so any gap on a page covers both.
@@ -2079,24 +2084,13 @@ impl Editor {
                             }),
                     )
                     .when(edited && !self.sharing, |el| {
-                        el.child(
-                            button(
-                                "reset",
-                                if discard {
-                                    "Confirm discard"
-                                } else {
-                                    "Discard all…"
-                                },
-                            )
-                            .when(discard, |b| b.bg(rgb(DANGER)).text_color(rgb(WHITE)))
-                            .on_click(cx.listener(
-                                |this, event: &ClickEvent, w, cx| {
-                                    if event.click_count() <= 1 {
-                                        this.reset(w, cx);
-                                    }
-                                },
-                            )),
-                        )
+                        el.child(button("reset", "Discard Changes").on_click(cx.listener(
+                            |this, event: &ClickEvent, w, cx| {
+                                if event.click_count() <= 1 {
+                                    this.reset(w, cx);
+                                }
+                            },
+                        )))
                     }),
             )
             .child(div().flex_none().truncate().child(scope))
@@ -2125,6 +2119,37 @@ impl Editor {
                 }))
             })
             .child(list)
+    }
+
+    // The one question a read asks: the iPhone holds another layout, and loading it would lose
+    // changes or undo history.
+    fn read_dialog(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .p_5()
+            .gap_4()
+            .child(self.read_loss())
+            .child(
+                row()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        button("keep-draft", "Keep Draft")
+                            .on_click(cx.listener(|this, _, w, cx| this.keep_draft(w, cx))),
+                    )
+                    .child(
+                        // Return's button holds the focus, so the editor still gets the keys.
+                        accent(button("load-iphone-layout", "Load iPhone Layout"))
+                            .track_focus(&self.review_focus)
+                            .on_click(cx.listener(|this, event: &ClickEvent, w, cx| {
+                                if event.click_count() <= 1 {
+                                    this.read_usb(true, w, cx);
+                                }
+                            })),
+                    ),
+            )
     }
 }
 
@@ -2217,7 +2242,14 @@ impl Render for Editor {
         app = Self::commands(app, cx);
         // Panels and the review open as a sheet over the pages.
         let modal = self.modal();
-        let sheet = if let Some(panel) = &self.device_panel {
+        let dialog = self.confirm_read;
+        let sheet = if dialog {
+            // The focused tile is not drawn under a sheet. Keep Esc and Return reaching the editor.
+            if !self.review_focus.is_focused(window) {
+                window.focus(&self.review_focus, cx);
+            }
+            Some(("The iPhone's layout has changed", self.read_dialog(cx)))
+        } else if let Some(panel) = &self.device_panel {
             Some(("iPhone · Apply and Recovery", panel.render(cx)))
         } else if let Some(trial) = &self.rehearsal {
             Some(("Apply and Restore · Simulation", trial.panel(cx)))
@@ -2737,9 +2769,10 @@ impl Render for Editor {
                         .flex_col()
                         .items_center()
                         .w_full()
-                        .max_w(px(880.))
+                        .max_w(px(if dialog { 460. } else { 880. }))
                         .max_h_full()
-                        .when(modal, |card| card.h_full())
+                        // A dialog is as tall as its question.
+                        .when(modal && !dialog, |card| card.h_full())
                         .rounded_b(px(12.))
                         .when(modal, |card| card.rounded_t(px(12.)))
                         .bg(rgb(t.bar))
@@ -2761,25 +2794,29 @@ impl Render for Editor {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(title),
                                 )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(rgb(t.muted))
+                                // A dialog has its title only: its buttons are the way out.
+                                .when(!dialog, |header| {
+                                    header
                                         .child(
-                                            if self.rehearsal.is_some() {
-                                                "Offline sample"
-                                            } else {
-                                                self.connection.label()
-                                            }
-                                            .to_owned(),
-                                        ),
-                                )
-                                .when(!self.sharing && self.share.is_some(), |el| {
-                                    el.child(self.sharing_label())
-                                })
-                                .child(close),
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_color(rgb(t.muted))
+                                                .child(
+                                                    if self.rehearsal.is_some() {
+                                                        "Offline sample"
+                                                    } else {
+                                                        self.connection.label()
+                                                    }
+                                                    .to_owned(),
+                                                ),
+                                        )
+                                        .when(!self.sharing && self.share.is_some(), |el| {
+                                            el.child(self.sharing_label())
+                                        })
+                                        .child(close)
+                                }),
                         )
                         .child(panel),
                 ),

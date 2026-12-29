@@ -194,8 +194,8 @@ struct Editor {
     device_panel: Option<device::Panel>,
     review_scroll: gpui::ScrollHandle,
     review_focus: FocusHandle,
-    confirm_reset: bool,
-    // Reading the iPhone could replace edits or undo history. Return reads, Esc keeps editing.
+    // The dialog is open: a read found another layout, and loading it would lose changes or
+    // undo history.
     confirm_read: bool,
     profiles: Option<profiles::Profiles>,
     organizer: Option<organizer_panel::Organizer>,
@@ -254,7 +254,6 @@ impl Editor {
             device_panel: None,
             review_scroll: gpui::ScrollHandle::new(),
             review_focus: cx.focus_handle().tab_stop(true),
-            confirm_reset: false,
             confirm_read: false,
             profiles: None,
             organizer: None,
@@ -314,7 +313,6 @@ impl Editor {
         self.profiles = None;
         self.organizer = None;
         self.sharing = false;
-        self.confirm_reset = false;
         self.confirm_read = false;
         self.status.clear();
         cx.notify();
@@ -332,7 +330,6 @@ impl Editor {
         self.query = None;
         self.hover = None;
         self.review = false;
-        self.confirm_reset = false;
         self.status.clear();
         window.focus(&self.review_focus, cx);
         if profiles {
@@ -363,7 +360,8 @@ impl Editor {
 
     // A sheet that covers the toolbar and takes the keys.
     fn modal(&self) -> bool {
-        self.sharing
+        self.confirm_read
+            || self.sharing
             || self.profiles.is_some()
             || self.organizer.is_some()
             || self.rehearsal.is_some()
@@ -388,14 +386,24 @@ impl Editor {
         }
     }
 
+    // Discard Changes: back to the layout the draft started from, with no folder edits, as
+    // one edit that ⌘Z brings back.
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirm_reset {
-            self.draft.reset();
-            self.start(window, cx);
-            self.status = "Edits discarded · Original layout restored on this Mac".into();
-        } else {
-            self.confirm_reset = true;
-            cx.notify();
+        let original = self.draft.snapshot().original().clone();
+        match self
+            .draft
+            .restore_folders(original, &homefolio::Folders::default())
+        {
+            Ok(()) => {
+                self.clear(window, cx);
+                self.sync_slots(cx);
+                self.jump(self.active, window, cx);
+                self.status = "Changes discarded · ⌘Z brings them back".into();
+            }
+            Err(error) => {
+                self.status = self.explain(error);
+                cx.notify();
+            }
         }
     }
 
@@ -644,8 +652,6 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.query = None;
-        self.confirm_reset = false;
-        self.confirm_read = false;
         self.go(pos, window, cx);
         if let Some(id) = self.item(pos) {
             if add {
@@ -895,9 +901,8 @@ impl Editor {
         } else if self.loading(cx).is_some() {
             self.connection.loading = None;
             self.jump(self.active, window, cx);
-        } else if self.query.take().is_some() || self.confirm_reset || self.confirm_read {
-            self.confirm_reset = false;
-            self.confirm_read = false;
+        } else if self.query.take().is_some() {
+            // Esc closes the find field first.
         } else if self.review {
             self.review(window, cx);
         } else if !self.selected.is_empty() {
@@ -929,6 +934,20 @@ impl Editor {
             window.remove_window();
             return;
         }
+        // The layout-changed dialog takes every key. Esc keeps the draft. Only a plain Return
+        // that is not held loads the iPhone, so a stray or repeated key replaces nothing.
+        if self.confirm_read {
+            match k {
+                "escape" => self.keep_draft(window, cx),
+                "enter" if !event.is_held && !key.modifiers.modified() => {
+                    self.read_usb(true, window, cx)
+                }
+                _ => {}
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.rehearsal.is_some() || self.device_panel.is_some() {
             match k {
                 "escape" => self.close_panel(window, cx),
@@ -954,15 +973,6 @@ impl Editor {
         }
         if self.sharing {
             self.sharing_key(event, window, cx);
-            return;
-        }
-        if self.confirm_read && !matches!(k, "enter" | "escape") {
-            self.confirm_read = false;
-            cx.notify();
-        }
-        if self.confirm_read && k == "enter" {
-            self.read_usb(window, cx);
-            window.prevent_default();
             return;
         }
         if cx.has_active_drag() && matches!(k, "space" | "enter") {
@@ -1010,7 +1020,7 @@ impl Editor {
                 "right" => self.nudge(0, 1, window, cx),
                 "up" => self.nudge(-1, 0, window, cx),
                 "down" => self.nudge(1, 0, window, cx),
-                "r" if !self.connection.busy() => self.read_usb(window, cx),
+                "r" if !self.connection.busy() => self.read_usb(false, window, cx),
                 "n" if key.modifiers.alt => {
                     let focused = self.focused(window).and_then(|pos| self.item(pos));
                     self.new_folder(self.folder_candidates(focused), window, cx);

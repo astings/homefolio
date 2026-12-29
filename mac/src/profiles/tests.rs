@@ -119,7 +119,7 @@ fn incompatible_phones_snapshots_and_damaged_files_are_isolated() {
 
 #[cfg(debug_assertions)]
 #[test]
-fn picker_names_copies_and_confirms_before_replacing_edits() {
+fn picker_names_copies_and_opens_on_one_click_that_undo_reverts() {
     use gpui::{TestAppContext, VisualTestContext};
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
@@ -153,14 +153,24 @@ fn picker_names_copies_and_confirms_before_replacing_edits() {
         assert_eq!(names, ["weekend", "work"]);
     });
     cx.simulate_keystrokes("escape d space right enter cmd-p");
+    // A profile that stopped fitting, here by losing its dock, stays shut and says so.
+    editor.update(cx, |e, _| {
+        let saved = e.profiles.as_mut().unwrap().entries[1].layout.as_mut();
+        saved.unwrap().0.get_mut(&List::Dock).unwrap().clear();
+    });
     click(cx, "profile-open-1");
-    editor.read_with(cx, |e, _| assert_eq!(e.draft.preview().len(), 2));
-    cx.simulate_keystrokes("escape");
-    editor.read_with(cx, |e, _| assert_eq!(e.draft.preview().len(), 2));
-    click(cx, "profile-open-0");
-    click(cx, "profile-submit");
     editor.read_with(cx, |e, _| {
-        assert!(e.profiles.is_none() && e.draft.preview().is_empty())
+        assert_eq!(
+            e.profiles.as_ref().unwrap().notice,
+            "This profile no longer matches the layout"
+        );
+        assert_eq!(e.draft.preview().len(), 2);
+    });
+    // One click opens, with nothing to confirm.
+    click(cx, "profile-open-0");
+    editor.read_with(cx, |e, _| {
+        assert!(e.profiles.is_none() && e.draft.preview().is_empty());
+        assert_eq!(e.status, "Opened weekend · ⌘Z to undo");
     });
     cx.simulate_keystrokes("cmd-z");
     editor.read_with(cx, |e, _| assert_eq!(e.draft.preview().len(), 2));
@@ -177,14 +187,8 @@ fn keyboard_selects_and_opens_a_profile() {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     editor.read_with(cx, |e, _| {
-        assert!(matches!(
-            e.profiles.as_ref().unwrap().action,
-            Some(Action::Open(0))
-        ))
-    });
-    cx.simulate_keystrokes("enter");
-    editor.read_with(cx, |e, _| {
-        assert!(e.profiles.is_none() && e.draft.preview().is_empty())
+        assert!(e.profiles.is_none() && e.draft.preview().is_empty());
+        assert_eq!(e.status, "Opened saved · ⌘Z to undo");
     });
 }
 

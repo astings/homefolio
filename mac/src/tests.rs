@@ -1275,39 +1275,67 @@ fn the_caption_button_opens_the_page_menu_and_command_delete_deletes_the_page() 
     editor.read_with(cx, |e, _| assert_eq!(e.draft.page_count(), count));
 }
 
+#[cfg(debug_assertions)]
 #[test]
-fn reading_the_iphone_over_edits_asks_first_and_esc_keeps_editing() {
+fn the_layout_changed_dialog_keeps_the_draft_on_esc_and_on_keep_draft() {
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
     draw(cx);
-    cx.simulate_keystrokes("d space right enter");
-    editor.read_with(cx, |e, _| assert_eq!(e.draft.preview().len(), 2));
-    // No USB read starts: the draft has edits, so the prompt shows instead.
-    cx.simulate_keystrokes("cmd-r");
-    let status = editor.update(cx, |e, cx| {
-        assert!(e.confirm_read && !e.connection.busy());
-        e.feedback(&mut board::Board::default(), cx.has_active_drag())
+    // One edit: Camera moves to an empty cell and nothing else shifts.
+    editor.update_in(cx, |e, window, cx| {
+        let page = List::Page(0);
+        let ids = &e.draft.layout()[&page];
+        let index = ids.iter().rposition(|id| id.is_gap()).unwrap();
+        let camera = e.item(found(e, "Camera")).unwrap();
+        e.select(camera, cx);
+        e.activate(Position { list: page, index }, false, false, window, cx);
+        assert_eq!(e.draft.preview().len(), 1);
     });
-    assert_eq!(
-        status,
-        "Read the iPhone? 2 unsaved changes in this draft will be replaced. \
-         Press Return to read, Esc to keep editing."
-    );
-    cx.simulate_keystrokes("escape");
+    // The state a read leaves when the iPhone's layout differs from an edited draft's. No
+    // read runs here: the answers under test never start one.
+    let ask = |cx: &mut VisualTestContext| {
+        editor.update(cx, |e, cx| {
+            e.connection.connect_fixture();
+            e.confirm_read = true;
+            cx.notify();
+        });
+        draw(cx);
+    };
+    ask(cx);
+    assert!(cx.debug_bounds("keep-draft").is_some());
+    assert!(cx.debug_bounds("load-iphone-layout").is_some());
+    // It needs an answer: no Done button, and other keys do nothing behind it.
+    assert!(cx.debug_bounds("close-panel").is_none());
+    cx.simulate_keystrokes("cmd-z cmd-i");
     editor.read_with(cx, |e, _| {
-        assert!(!e.confirm_read && !e.connection.busy());
-        assert_eq!(e.draft.preview().len(), 2);
+        assert!(e.confirm_read && !e.review);
+        assert_eq!(e.read_loss(), "Loading it replaces 1 unsaved change.");
     });
-    // Undone edits leave history, which a read would also replace.
-    cx.simulate_keystrokes("cmd-z cmd-z cmd-r");
-    let status = editor.update(cx, |e, cx| {
-        assert!(e.confirm_read && !e.connection.busy());
-        e.feedback(&mut board::Board::default(), cx.has_active_drag())
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("keep-draft").is_none());
+    // Keeping the draft ends the session, so the toolbar offers Read iPhone again.
+    assert!(cx.debug_bounds("read").is_some());
+    editor.read_with(cx, |e, _| {
+        assert!(!e.confirm_read && !e.connection.busy() && !e.connection.ready());
+        assert_eq!(e.draft.preview().len(), 1);
     });
-    assert!(status.contains("The undo history of this draft will be replaced"));
-    // Any other key also keeps editing.
-    cx.simulate_keystrokes("right");
-    editor.read_with(cx, |e, _| assert!(!e.confirm_read && !e.connection.busy()));
+    ask(cx);
+    let keep = cx.debug_bounds("keep-draft").unwrap();
+    cx.simulate_click(keep.center(), Default::default());
+    editor.read_with(cx, |e, _| {
+        assert!(!e.confirm_read && !e.connection.busy() && !e.connection.ready());
+        assert_eq!(e.draft.preview().len(), 1);
+    });
+    // An undone edit leaves no changes, but a history that loading would clear.
+    cx.simulate_keystrokes("cmd-z");
+    editor.read_with(cx, |e, _| {
+        assert!(e.draft.preview().is_empty());
+        assert_eq!(
+            e.read_loss(),
+            "Loading it clears this draft's undo history."
+        );
+    });
 }
 
 #[cfg(debug_assertions)]
@@ -1903,8 +1931,12 @@ fn comparing_reports_in_the_status_pill() {
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
     draw(cx);
+    // The Review sheet would cover the result, so comparing closes it.
+    cx.simulate_keystrokes("cmd-i");
     editor.update_in(cx, |e, window, cx| {
+        assert!(e.review);
         e.compare_iphone(window, cx);
+        assert!(!e.review);
         assert_eq!(e.status, "Read an iPhone to compare");
         let id = e.draft.layout()[&List::Dock][0];
         e.select(id, cx);
@@ -1922,5 +1954,38 @@ fn comparing_reports_in_the_status_pill() {
         e.compare_iphone(window, cx);
         assert_eq!(e.status, "Move everything off the shelf to compare");
         assert!(!e.connection.busy());
+    });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn discard_is_one_edit_that_undo_brings_back() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    // A move in the dock, then a new folder with a name of its own.
+    cx.simulate_keystrokes("d space right enter");
+    editor.update_in(cx, |e, window, cx| e.go(found(e, "Journal"), window, cx));
+    cx.simulate_keystrokes("alt-cmd-n");
+    cx.simulate_input("Daily");
+    cx.simulate_keystrokes("enter cmd-i");
+    let (moves, folders) = editor.read_with(cx, |e, _| {
+        assert!(e.review);
+        (e.draft.preview(), e.draft.folder_edits())
+    });
+    assert!(!moves.is_empty() && folders.len() == 1);
+    draw(cx);
+    // One click, no second question.
+    let reset = cx.debug_bounds("reset").expect("Discard Changes");
+    cx.simulate_click(reset.center(), Default::default());
+    editor.read_with(cx, |e, _| {
+        assert!(e.draft.preview().is_empty() && e.draft.folder_edits().is_empty());
+        assert!(!e.review);
+        assert_eq!(e.status, "Changes discarded · ⌘Z brings them back");
+    });
+    cx.simulate_keystrokes("cmd-z");
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.draft.preview(), moves);
+        assert_eq!(e.draft.folder_edits(), folders);
     });
 }

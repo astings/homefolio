@@ -19,7 +19,6 @@ enum Action {
     Save,
     Rename(usize),
     Duplicate(usize),
-    Open(usize),
 }
 
 pub(super) struct Profiles {
@@ -67,23 +66,27 @@ impl Editor {
         cx.notify();
     }
 
+    // One click opens a profile, as one edit that ⌘Z reverts.
+    fn open_profile(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.profiles.as_mut().unwrap();
+        let entry = &panel.entries[i];
+        let (layout, folders) = entry.layout.as_ref().unwrap();
+        if self.draft.restore_folders(layout.clone(), folders).is_ok() {
+            let status = format!("Opened {} · ⌘Z to undo", entry.name);
+            self.start(w, cx);
+            self.status = status;
+        } else {
+            panel.notice = "This profile no longer matches the layout".into();
+            cx.notify();
+        }
+    }
+
     fn submit_profile(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let dir = self.data_dir();
         let panel = self.profiles.as_mut().unwrap();
         let Some(action) = panel.action else { return };
         let name = panel.input.trim().to_owned();
         let result = match action {
-            Action::Open(i) => {
-                let entry = &panel.entries[i];
-                let (layout, folders) = entry.layout.as_ref().unwrap();
-                if self.draft.restore_folders(layout.clone(), folders).is_ok() {
-                    let status = format!("Opened {} as a draft on this Mac", entry.name);
-                    self.start(w, cx);
-                    self.status = status;
-                    return;
-                }
-                Err("Profile no longer matches this draft".into())
-            }
             Action::Save => {
                 let folders = self.draft.folders();
                 files::save(
@@ -136,11 +139,7 @@ impl Editor {
                     self.submit_profile(w, cx);
                 }
             }
-            _ if matches!(
-                panel.action,
-                Some(Action::Save | Action::Duplicate(_) | Action::Rename(_))
-            ) =>
-            {
+            _ if panel.action.is_some() => {
                 match key.key.as_str() {
                     "v" if key.modifiers.platform => {
                         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
@@ -188,36 +187,6 @@ impl Editor {
         }
         if let Some(action) = panel.action {
             let label = match action {
-                Action::Open(i) => {
-                    let entry = &panel.entries[i];
-                    let (layout, folders) = entry.layout.as_ref().unwrap();
-                    let count = self.draft.preview_folders(layout, folders).unwrap().len();
-                    body = body.child(format!(
-                        "Open {} as a draft? {count} positions will change.",
-                        entry.name
-                    ));
-                    if count > 0 && !self.draft.preview().is_empty() {
-                        body = body.child("This replaces your edits. Undo will bring them back.");
-                    }
-                    if let Some(inventory) = files::inventory(self.draft.snapshot().source()) {
-                        let offloaded: Vec<_> = inventory
-                            .into_iter()
-                            .filter_map(|(id, flag)| flag.then_some(id))
-                            .collect();
-                        if !offloaded.is_empty() {
-                            body = body.child(
-                                div()
-                                    .id("profile-offloaded")
-                                    .overflow_y_scroll()
-                                    .child(format!(
-                                        "Offloaded or placeholders · {}",
-                                        offloaded.join(", ")
-                                    )),
-                            );
-                        }
-                    }
-                    "Open draft"
-                }
                 Action::Save => {
                     body = body
                         .child("This saves the original layout, app list and draft on this Mac.");
@@ -226,25 +195,23 @@ impl Editor {
                 Action::Duplicate(_) => "Duplicate",
                 Action::Rename(_) => "Rename",
             };
-            if !matches!(action, Action::Open(_)) {
-                body = body.child(
-                    div()
-                        .id("profile-name")
-                        .role(Role::TextInput)
-                        .aria_label("Profile name")
-                        .aria_value(panel.input.clone())
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(crate::board::ACCENT))
-                        .p_3()
-                        .truncate()
-                        .child(if panel.input.is_empty() {
-                            "Type a name…".into()
-                        } else {
-                            format!("{}│", panel.input)
-                        }),
-                );
-            }
+            body = body.child(
+                div()
+                    .id("profile-name")
+                    .role(Role::TextInput)
+                    .aria_label("Profile name")
+                    .aria_value(panel.input.clone())
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(crate::board::ACCENT))
+                    .p_3()
+                    .truncate()
+                    .child(if panel.input.is_empty() {
+                        "Type a name…".into()
+                    } else {
+                        format!("{}│", panel.input)
+                    }),
+            );
             return body.child(
                 row()
                     .gap_2()
@@ -263,13 +230,21 @@ impl Editor {
             row()
                 .justify_between()
                 .child("Choose a local profile. Previews show page 1 and the dock.")
-                .child(accent(button("profile-save", "Save draft…  ⌘S")).on_click(
-                    cx.listener(|this, _, w, cx| this.edit_profile(Some(Action::Save), w, cx)),
-                )),
+                .child(
+                    accent(button("profile-save", "Save as Profile…  ⌘S")).on_click(
+                        cx.listener(|this, _, w, cx| this.edit_profile(Some(Action::Save), w, cx)),
+                    ),
+                ),
         );
         if panel.entries.is_empty() {
             return body.child("No profiles yet. Save your current layout to get started.");
         }
+        // Apps a profile can place but the phone no longer holds in full.
+        let offloaded: Vec<_> = files::inventory(self.draft.snapshot().source())
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, flag)| flag.then_some(id))
+            .collect();
         body.child(
             div()
                 .id("profile-list")
@@ -314,9 +289,9 @@ impl Editor {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(entry.name.clone()),
                             )
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.edit_profile(Some(Action::Open(i)), w, cx)
-                            })),
+                            .on_click(
+                                cx.listener(move |this, _, w, cx| this.open_profile(i, w, cx)),
+                            ),
                     )
                     .child(
                         button(format!("profile-rename-{i}"), "Rename…").on_click(cx.listener(
@@ -332,5 +307,18 @@ impl Editor {
                     )
                 })),
         )
+        .when(!offloaded.is_empty(), |body| {
+            body.child(
+                div()
+                    .id("profile-offloaded")
+                    .flex_none()
+                    .max_h(px(64.))
+                    .overflow_y_scroll()
+                    .child(format!(
+                        "Offloaded or placeholders · {}",
+                        offloaded.join(", ")
+                    )),
+            )
+        })
     }
 }

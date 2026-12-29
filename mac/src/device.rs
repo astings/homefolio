@@ -210,7 +210,6 @@ impl Editor {
         } else {
             copies(&self.data_dir().join("Recovery")).map(|files| selected_copy(files, 0, &id))
         };
-        self.confirm_reset = false;
         self.device_panel = Some(panel.unwrap_or_else(Panel::Stopped));
         w.focus(&self.review_focus, cx);
         cx.notify();
