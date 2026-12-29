@@ -33,7 +33,7 @@ Your client launches its own server process on demand. If you run `Homefolio --m
 5. In Homefolio, click **MCP server** (**⌘K**) and choose **Share sample draft**. **Back to layout** (**Esc**) keeps sharing on. The toolbar shows **MCP ready** until a client requests the draft. Ask the client to call `read_draft`. Look for **MCP shared** and press **⌘K** to see the last revision requested. This records activity even after that client exits.
 6. To stop sharing, press **⌘K** from the layout and choose **Revoke access**. This drops any pending proposal. It cannot recall data already sent.
 
-One editor can share at a time. Opening another profile, discarding the draft, starting a phone read or quitting ends the share. Manual moves, organizing, undo and redo keep sharing on and invalidate pending proposals when the layout changes.
+One editor can share at a time. Opening another profile, starting a phone read or quitting ends the share. Manual moves, organizing, discarding changes, undo and redo keep sharing on and invalidate pending proposals when the layout changes.
 
 ## Try the Work example
 

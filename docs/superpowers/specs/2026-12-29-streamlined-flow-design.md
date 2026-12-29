@@ -96,7 +96,7 @@ Esc and Cancel close the sheet. ⌘Return applies. Return alone never applies, s
 
 ## 3. Results
 
-A device job shows one modal sheet. Its header names the job and has no Done button. Esc closes any state except Working.
+A device job shows one compact dialog, about 500 points wide. Its header is the state's own heading and it has no Done button. Buttons sit in one row, right-aligned, with the primary button rightmost. Esc closes any state except Working.
 
 | State | Screen |
 | --- | --- |
@@ -105,13 +105,15 @@ A device job shows one modal sheet. Its header names the job and has no Done but
 | Verified, result not saved to disk | "iPhone updated" and "The result couldn't be saved on this Mac." **Load iPhone Layout** (`load-iphone`). |
 | Different | "iPhone updated, with differences" and one line: the extra-page sentence, "A widget lost its settings. Check your widgets on the iPhone." or "iOS arranged some icons differently." Then "Your previous layout is in Backups." **Load iPhone Layout** (accent) and **Backups…** (`view-backups`). |
 | Unknown | "Couldn't confirm the result" and the reason. "Check the iPhone. Nothing is retried automatically." **Check Again** (`check-iphone-again`, accent) and **Backups…**. |
-| Stopped | "Nothing was sent" and the reason. **Close** (`close-stopped`). When the phone changed since it was read, **Read iPhone** (`load-iphone`, accent) comes first. |
+| Stopped | "Nothing was sent" and the reason. **Close** (`close-stopped`). When the phone changed since it was read, **Read iPhone** (`load-iphone`, accent) is the primary button. The heading is "Backup not saved" when Back Up Now fails and "Can't open Backups" when the list cannot be read. |
 
 **Check Again** takes a fresh read, as today. A match is treated as Verified. A difference shows "The iPhone differs from what was sent." with **Load iPhone Layout**.
 
 **Load iPhone Layout** closes the sheets and reads the phone.
 
-The read after a verified Apply replaces the draft without asking, because the phone already holds the draft's layout (see section 5). The loading indicator shows while the icons reload. Reusing the icons already loaded is left out.
+A stop because the phone changed, and any result that is shown, end the session. The toolbar then offers Read iPhone instead of an Apply that could only stop again.
+
+The read after a verified Apply replaces the draft without asking, because the phone already holds the draft's layout (see section 5). The working dialog stays up until that read lands, so no edit can be made against the old layout. If the read fails, the status still reads "iPhone updated". A read keeps the page you were on. The loading indicator shows while the icons reload. Reusing the icons already loaded is left out.
 
 ## 4. Backups
 
@@ -132,7 +134,7 @@ Spacing, hidden pages and widget settings may be missing.
 - **Rows** (`backup-0`, `backup-1`, …), newest first, in a scrolling list. Each shows its age and its kind. The kind is "Before a change" when the attempt folder also holds the layout that was sent, otherwise "Saved by hand". Clicking a row selects it and validates it, as the Newer and Older buttons did.
 - **Age** comes from the file's modification time: "Just now", "N minutes ago", "N hours ago", "Yesterday", "N days ago", "N months ago". Absolute local dates need a time-zone library, so they are left out.
 - **Back Up Now** (`backup-iphone`) saves the phone's current layout and selects the new row.
-- **Restore…** (`review-iphone-restore`) appears for a valid selection and runs the same checks as today. It leads to a confirmation: "Restore this backup?", the age and kind, the counts, any apps it removes from the Home Screen, **Show layout**, the note "The current layout is backed up first. iOS may close gaps or reset widgets. Restore is experimental.", then **Cancel** (`cancel-send`) and **Restore** (`send-test`, accent).
+- **Restore…** (`review-iphone-restore`) appears for a valid selection and runs the same checks as today. It leads to a confirmation: "Restore this backup?", the age and kind, the counts, any apps it removes from the Home Screen, **Show layout**, the note "The current layout is backed up first. iOS may close gaps or reset widgets. Restore is experimental.", then **Cancel** (`cancel-send`) and **Restore** (`send-test`, accent). Cancel and Esc return to Backups. Return on the focused Restore button does not send: it takes a click or Space.
 - The extra-page sentence and **Review extra page…** appear only when an extra page is detected, as today.
 - With no backups the list reads "No backups yet. One is saved before every change to the iPhone."
 
@@ -144,7 +146,7 @@ Spacing, hidden pages and widget settings may be missing.
 
 **Discard Changes** restores the layout the draft started from and clears folder edits, as one edit. ⌘Z brings everything back. The sheet closes and the status reads "Changes discarded · ⌘Z brings them back". The second click and its warning are removed.
 
-**Opening a profile** takes one click on its row. The sheet closes and the status reads "Opened Work · ⌘Z to undo". The confirmation and its count are removed. The line about offloaded apps and placeholders moves under the profile list, shown when the phone has any. "Save draft… ⌘S" becomes "Save as Profile… ⌘S".
+**Opening a profile** takes one click on its row. The sheet closes and the status reads "Opened Work · ⌘Z to undo", or "Work matches the current layout" when nothing changed. The confirmation and its count are removed. The line about offloaded apps and placeholders moves under the profile list, shown when the phone has any. "Save draft… ⌘S" becomes "Save as Profile… ⌘S".
 
 **Reading the phone** no longer asks first. ⌘R reads, then one rule decides:
 
@@ -165,7 +167,7 @@ Loading it replaces 3 unsaved changes.
                         [Keep Draft]  [Load iPhone Layout]
 ```
 
-With no changes but an undo history, the second line reads "Loading it clears this draft's undo history." **Keep Draft** (`keep-draft`) and Esc close the dialog and end the session, so the toolbar offers Read iPhone again. **Load iPhone Layout** (`load-iphone-layout`, accent) and Return read again and load the result. Keeping the replaced draft for a later undo belongs to draft protection in S12.
+With no changes but an undo history, the second line reads "Loading it clears this draft's undo history." **Keep Draft** (`keep-draft`) and Esc close the dialog and end the session, so the toolbar offers Read iPhone again. **Load iPhone Layout ⌘↩** (`load-iphone-layout`, accent) and ⌘Return read again and load the result. Return alone does nothing, because the dialog can appear while you are typing. Keeping the replaced draft for a later undo belongs to draft protection in S12.
 
 ## 6. Menus
 
@@ -202,7 +204,7 @@ The shelf block and the unsupported-layout block stay too.
 
 - Pure functions: the read rule, the report outcome, the headline, the age text.
 - Editor tests: the toolbar per state, the sheet per state, Discard as one undo, a profile opening on click, the dialog's Keep Draft and Esc, the Backups list from files in a temporary folder, the simulation from its new entry point.
-- No test starts a USB read or a device job. Tests set state directly instead of pressing ⌘R, Apply, Back Up Now or Restore on a connected editor.
+- No test starts a USB read or a device job. Tests set state directly instead of pressing ⌘R, Apply, Back Up Now or Restore on a connected editor. A test build panics before it would start one, so a mistake fails loudly instead of reading a plugged-in phone.
 - The ignored USB test is rewritten to the new entry points. It still never presses Apply.
 
 ## What is not verified

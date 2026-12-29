@@ -14,7 +14,7 @@ Someone with ten pages of apps should be able to find a familiar icon, move it t
 
 - When dragging two apps or an app and a folder together on pages or the dock, let either item start the drag. The upper half swaps them. The lower half groups two apps in a new folder at the target or moves the app into the existing folder. Leave the sides for insertion. Holding an app over the lower half of a folder opens the drawer. Use translucent arrows and a folder icon, with higher opacity for the active action. Keep the action and both names in the accessibility label.
 - Load page structure and labels first. While a new layout's icons arrive, show one loading indicator with a count instead of pages filling in, then reveal the pages when every icon is answered or after 8 seconds. Request visible pages first. A missing image gets a stable, legible placeholder with its name. Late images must never move a drop target.
-- Before a read or recheck could replace edits or undo history, ask, and keep editing on Esc.
+- Read first. Ask only when the phone's layout differs and loading it would replace changes or undo history. Esc keeps the draft.
 - Preserve proportions and sharpness on Retina displays. Keep cache entries separate by phone and refresh stale artwork. Check alternate icons, long and duplicate names, folder previews and missing images. Never identify an item by its artwork or display name alone.
 - Provide visible focus, VoiceOver names and locations, keyboard access to the same destinations, and feedback that works without color. Test light and dark appearances and window resizing during a drag.
 
@@ -22,7 +22,7 @@ Someone with ten pages of apps should be able to find a familiar icon, move it t
 
 | Action | Expected behavior |
 | --- | --- |
-| **Save and switch** | Save a named local profile such as Work or Weekend. Pick a thumbnail to open it as a draft for the same phone. Show new, missing or offloaded apps and any incompatible grid before switching. Preserve the current draft or ask before replacing it. |
+| **Save and switch** | Save a named local profile such as Work or Weekend. Pick a thumbnail to open it as a draft for the same phone. Show new, missing or offloaded apps and any incompatible grid before switching. Opening a profile is one edit that undo reverses, so it needs no confirmation. |
 | **Organize** | Scope a sort to a selection, page or all pages. Start with name, category and icon color. Offer category groups as pages, existing folders or new folders. Keep the dock and existing folders fixed unless included. Let the user correct a category, see uncategorized apps and undo a bulk change in one step. |
 | **Describe a setup** | An opt-in local Model Context Protocol (MCP) server lets a compatible assistant inspect a shared draft, propose moves and explain the result. The assistant interprets the request. Homefolio checks the proposal and presents it in the editor. |
 
@@ -35,11 +35,11 @@ A useful proposal names the apps assigned to each page, flags ambiguous apps and
 **Save Profile** records a reusable arrangement on the Mac. **Apply to iPhone** changes the selected phone. **Restore** prepares a recovery draft from the automatic backup taken before an earlier write. Keep these actions distinct.
 
 1. Bind review to the selected phone, last read and exact draft. Re-read before writing. If the device, layout, inventory or reviewed draft changed, stop and show the conflict. Skip writes for unchanged drafts.
-2. Check capacity, item identity and placement, folder membership, dock order and items that must stay off the pages. Block Apply while the shelf holds anything, because parked items have no place on the phone. Show every app moved into the App Library as a removal from the Home Screen. Preserve unknown data. Block writes when the layout cannot be represented safely. Explain what cannot be observed, including gaps or hidden pages, before offering Apply.
+2. Check capacity, item identity and placement, folder membership, dock order and items that must stay off the pages. Block Apply while the shelf holds anything, because parked items have no place on the phone. Show every app moved into the App Library as a removal from the Home Screen. Preserve unknown data. Block writes when the layout cannot be represented safely. Say what cannot be observed, including gaps or hidden pages, in one sentence beside Apply.
 3. Require explicit confirmation in the Mac app. Save and validate a durable local recovery snapshot before sending anything. A failed backup cancels the write. Keep earlier backups accessible during a restore.
 4. Send once and read again from the phone. Compare the full observable result with the approved draft. If different or uncertain, retain both versions, explain the difference and offer a fresh read. Never retry or roll back blindly. Restore goes through the same review and checks.
 
-**Development testing** — An owner who accepts manual rearrangement can review and apply a multi-page draft from the local development build. Show the complete proposed layout, explain that iOS may change spacing, widget settings or visibility, and require a final confirmation. Restore the selected full icon state through the same checks. Keep release support gated on physical verification.
+**Development testing** — An owner who accepts manual rearrangement can review and apply a multi-page draft from the local development build. Show the changes, with the complete proposed layout on request. Say that iOS may change spacing, widget settings or visibility, and require one explicit confirmation. Restore the selected full icon state through the same checks. Keep release support gated on physical verification.
 
 ## Proposed first-release limits
 
