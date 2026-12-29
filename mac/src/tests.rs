@@ -58,13 +58,14 @@ fn recovery_requires_separate_confirmations_and_keeps_the_editors_draft() {
         assert!(target.bottom() <= px(650.));
         cx.simulate_click(target.center(), Default::default());
     };
-    click(cx, "try-recovery");
+    draw(cx);
+    cx.dispatch_action(Simulate);
     draw(cx);
     assert!(cx.debug_bounds("confirm-apply").is_some());
     assert!(cx.debug_bounds("confirm-restore").is_none());
     cx.simulate_keystrokes("escape");
     assert!(!editor.read_with(cx, |e, _| e.data_root.path().join("Rehearsals").exists()));
-    click(cx, "try-recovery");
+    cx.dispatch_action(Simulate);
     click(cx, "confirm-apply");
     click(cx, "review-restore");
     click(cx, "confirm-restore");
@@ -1830,5 +1831,96 @@ fn resting_on_a_folder_previews_it_and_holding_a_dragged_app_over_it_opens_it() 
             e.name(e.draft.layout()[&List::Folder(folder, 0)][2]),
             "Camera"
         );
+    });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_toolbar_offers_one_primary_action_per_connection_state() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    cx.simulate_resize(size(px(940.), px(786.)));
+    draw(cx);
+    assert!(cx.debug_bounds("review").is_some());
+    assert!(cx.debug_bounds("read").is_some());
+    // MCP and Profiles live in the menus only.
+    assert!(cx.debug_bounds("sharing").is_none());
+    assert!(cx.debug_bounds("profiles").is_none());
+    editor.read_with(cx, |e, _| assert_eq!(e.primary_label(0), "Review"));
+    editor.update(cx, |e, cx| {
+        e.connection.connect_fixture();
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("review").is_some());
+    assert!(cx.debug_bounds("read").is_none());
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.primary_label(0), "Apply to iPhone");
+        assert_eq!(e.primary_label(2), "Apply to iPhone · 2");
+    });
+    // A failed read or a disconnect ends the session: reading is the next step again.
+    editor.update(cx, |e, cx| {
+        e.connection.ended = true;
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("read").is_some());
+    editor.read_with(cx, |e, _| assert_eq!(e.primary_label(2), "Review · 2"));
+    cx.simulate_keystrokes("cmd-i");
+    editor.read_with(cx, |e, _| assert_eq!(e.primary_label(2), "Back to layout"));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn menu_commands_open_backups_and_the_simulation() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    cx.dispatch_action(Simulate);
+    draw(cx);
+    assert!(cx.debug_bounds("confirm-apply").is_some());
+    cx.simulate_keystrokes("escape");
+    // Backups are stored per phone, so there is nothing to list before a read.
+    cx.dispatch_action(Backups);
+    draw(cx);
+    assert!(cx.debug_bounds("close-panel").is_none());
+    editor.update(cx, |e, _| {
+        assert!(e.device_panel.is_none() && e.rehearsal.is_none());
+        assert_eq!(e.status, "Read an iPhone to see its backups");
+        e.connection.connect_fixture();
+    });
+    // Listing reads this Mac's folder only. The fixture phone is never contacted.
+    cx.dispatch_action(Backups);
+    draw(cx);
+    assert!(cx.debug_bounds("backup-iphone").is_some());
+    editor.read_with(cx, |e, _| {
+        assert!(matches!(e.device_panel, Some(device::Panel::Copies { .. })));
+    });
+}
+
+#[test]
+fn comparing_reports_in_the_status_pill() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        e.compare_iphone(window, cx);
+        assert_eq!(e.status, "Read an iPhone to compare");
+        let id = e.draft.layout()[&List::Dock][0];
+        e.select(id, cx);
+        e.place(
+            Position {
+                list: List::Shelf,
+                index: 0,
+            },
+            window,
+            cx,
+        );
+        // The shelf stops the comparison before any USB read.
+        assert_eq!(e.draft.shelf(), [id]);
+        e.connection.connect_fixture();
+        e.compare_iphone(window, cx);
+        assert_eq!(e.status, "Move everything off the shelf to compare");
+        assert!(!e.connection.busy());
     });
 }

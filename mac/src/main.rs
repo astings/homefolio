@@ -28,7 +28,10 @@ use std::{collections::BTreeMap, sync::Arc};
 // the key bindings and the key handler share one set of rules.
 macro_rules! commands {
     ($($menu:literal $label:literal $keys:literal $action:ident),* $(,)?) => {
-        gpui::actions!(homefolio, [Quit, ChooseWallpaper, $($action),*]);
+        gpui::actions!(
+            homefolio,
+            [Quit, ChooseWallpaper, Backups, CompareIphone, Simulate, $($action),*]
+        );
 
         fn bindings() -> Vec<gpui::KeyBinding> {
             let mut all = vec![gpui::KeyBinding::new("cmd-q", Quit, None)];
@@ -56,6 +59,15 @@ macro_rules! commands {
                 })))*
                 .on_action(cx.listener(|this, _: &ChooseWallpaper, window, cx| {
                     this.choose_wallpaper(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &Backups, window, cx| {
+                    this.open_backups(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &CompareIphone, window, cx| {
+                    this.compare_iphone(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &Simulate, window, cx| {
+                    this.open_simulation(window, cx);
                 }))
             }
         }
@@ -99,11 +111,20 @@ fn install_commands(cx: &mut App) {
     cx.bind_keys(bindings());
     cx.on_action(|_: &Quit, cx| cx.quit());
     let mut file = menu("File");
-    file.insert(
-        2,
+    // These have no shortcut and run directly.
+    let mut direct = vec![
+        gpui::MenuItem::action("Backups…", Backups),
+        gpui::MenuItem::action("Compare with iPhone", CompareIphone),
         gpui::MenuItem::action("Choose Wallpaper…", ChooseWallpaper),
-    );
-    file.insert(3, gpui::MenuItem::separator());
+    ];
+    if cfg!(debug_assertions) {
+        direct.push(gpui::MenuItem::action(
+            "Simulate Apply and Restore…",
+            Simulate,
+        ));
+    }
+    direct.push(gpui::MenuItem::separator());
+    file.splice(2..2, direct);
     cx.set_menus([
         gpui::Menu::new("Homefolio").items([gpui::MenuItem::action("Quit Homefolio", Quit)]),
         gpui::Menu::new("File").items(file),
@@ -338,6 +359,33 @@ impl Editor {
         self.organizer = None;
         self.sharing = false;
         self.jump(self.active, window, cx);
+    }
+
+    // A sheet that covers the toolbar and takes the keys.
+    fn modal(&self) -> bool {
+        self.sharing
+            || self.profiles.is_some()
+            || self.organizer.is_some()
+            || self.rehearsal.is_some()
+            || self.device_panel.is_some()
+    }
+
+    // Only a development build can change the phone, and only in a live session.
+    fn can_apply(&self) -> bool {
+        cfg!(debug_assertions) && self.connection.ready() && !self.connection.busy()
+    }
+
+    // Backups are stored per phone. Listing them needs no connection.
+    fn open_backups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal() {
+            return;
+        }
+        if self.connection.live() {
+            self.open_device(false, window, cx);
+        } else {
+            self.status = "Read an iPhone to see its backups".into();
+            cx.notify();
+        }
     }
 
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {

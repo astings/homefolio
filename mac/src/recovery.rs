@@ -200,8 +200,18 @@ fn restore_stops_if_the_original_changes_after_review() {
 }
 
 impl Editor {
+    // File ▸ Simulate Apply and Restore…, in development builds.
+    pub(super) fn open_simulation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.modal() {
+            return;
+        }
+        self.rehearsal = Some(Rehearsal::new());
+        w.focus(&self.review_focus, cx);
+        cx.notify();
+    }
+
     pub(super) fn device_actions(&self, cx: &mut Context<Self>) -> Div {
-        let message = if self.connection.live() && cfg!(debug_assertions) {
+        let message = if self.can_apply() {
             if self.draft.shelf().is_empty() {
                 "Apply sends the full Home Screen. Homefolio saves a recovery copy first."
             } else {
@@ -219,57 +229,13 @@ impl Editor {
             .pt_3()
             .gap_2()
             .child(div().id("write-status").role(Role::Status).child(message))
-            .children(
-                self.connection
-                    .comparison(self.draft.revision())
-                    .map(|text| {
-                        div()
-                            .id("comparison")
-                            .role(Role::Status)
-                            .child(text.to_owned())
-                    }),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .when(
-                        self.connection.live()
-                            && !self.connection.busy()
-                            && self.draft.shelf().is_empty(),
-                        |row| {
-                            row.child(button("compare-iphone", "Compare with iPhone").on_click(
-                                cx.listener(|e, _, w, cx| {
-                                    w.focus(&e.review_focus, cx);
-                                    e.compare_usb(cx);
-                                }),
-                            ))
-                        },
-                    )
-                    .when(self.connection.live() && !self.connection.busy(), |row| {
-                        row.when(
-                            cfg!(debug_assertions) && self.draft.shelf().is_empty(),
-                            |r| {
-                                r.child(
-                                    accent(button("apply-iphone", "Apply to iPhone…")).on_click(
-                                        cx.listener(|e, _, w, cx| e.open_device(true, w, cx)),
-                                    ),
-                                )
-                            },
-                        )
-                        .child(
-                            button("recovery-iphone", "Recovery…")
-                                .on_click(cx.listener(|e, _, w, cx| e.open_device(false, w, cx))),
-                        )
-                    }),
-            )
-            .child(row().child(
-                button("try-recovery", "Simulate Apply and Restore…").on_click(cx.listener(
-                    |e, _, w, cx| {
-                        e.rehearsal = Some(Rehearsal::new());
-                        w.focus(&e.review_focus, cx);
-                        cx.notify();
-                    },
-                )),
-            ))
+            .when(self.can_apply() && self.draft.shelf().is_empty(), |el| {
+                el.child(
+                    row().child(
+                        accent(button("apply-iphone", "Apply to iPhone…"))
+                            .on_click(cx.listener(|e, _, w, cx| e.open_device(true, w, cx))),
+                    ),
+                )
+            })
     }
 }

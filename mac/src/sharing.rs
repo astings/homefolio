@@ -257,7 +257,7 @@ mod tests {
             );
             cx.simulate_click(target.center(), Default::default());
         };
-        click(cx, "sharing");
+        cx.simulate_keystrokes("cmd-k");
         draw(cx);
         assert!(cx.debug_bounds("test-server").is_some());
         click(cx, "share-start");

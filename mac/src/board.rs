@@ -63,7 +63,7 @@ fn theme(window: &Window) -> &'static Theme {
     }
 }
 
-const GLYPHS: [(&str, &str); 18] = [
+const GLYPHS: [(&str, &str); 16] = [
     ("up", "m6 15 6-6 6 6"),
     ("down", "m6 9 6 6 6-6"),
     ("clear", "M7 7l10 10M17 7 7 17"),
@@ -78,20 +78,12 @@ const GLYPHS: [(&str, &str); 18] = [
         "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01",
     ),
     (
-        "profiles",
-        "M12 3 3 8l9 5 9-5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5",
-    ),
-    (
         "organize",
         "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
     ),
     (
         "new-folder",
         "M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM12 10v7M8.5 13.5h7",
-    ),
-    (
-        "mcp",
-        "M9 12h6M7 8H6a4 4 0 0 0 0 8h1M17 8h1a4 4 0 0 1 0 8h-1",
     ),
     ("lock", "M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z"),
     ("plus", "M12 5v14M5 12h14"),
@@ -1399,8 +1391,24 @@ impl Editor {
         self.set_zoom(ZOOM_MIN + part.clamp(0., 1.) * (1. - ZOOM_MIN), cx);
     }
 
+    // The toolbar's primary action: review the changes, or send them once a phone is ready.
+    pub(super) fn primary_label(&self, edits: usize) -> String {
+        if self.review {
+            return "Back to layout".into();
+        }
+        let label = if self.can_apply() {
+            "Apply to iPhone"
+        } else {
+            "Review"
+        };
+        match edits {
+            0 => label.into(),
+            n => format!("{label} · {n}"),
+        }
+    }
+
     fn toolbar(&self, changes: &[Change], t: &Theme, width: f32, cx: &mut Context<Self>) -> Div {
-        let wide = width >= 960.;
+        let wide = width >= 820.;
         let subtitle = if self.connection.notice().is_empty() {
             format!(
                 "{} pages · Approximate grid",
@@ -1526,13 +1534,6 @@ impl Editor {
                 )));
         }
         let edits = changes.len() + self.draft.folder_edits().len();
-        let summary = if self.review {
-            "Back to layout".into()
-        } else if edits == 0 {
-            "Review".into()
-        } else {
-            format!("Review · {edits}")
-        };
         bar.child(
             self.tool("library", "library", "App Library", false, t)
                 .aria_keyshortcuts("Meta+L")
@@ -1541,12 +1542,6 @@ impl Editor {
                     this.show_library = !this.show_library;
                     cx.notify();
                 })),
-        )
-        .child(
-            self.tool("sharing", "mcp", self.sharing_label(), wide, t)
-                .aria_keyshortcuts("Meta+K")
-                .when(self.share.is_some(), |b| b.bg(rgba(FILL)))
-                .on_click(cx.listener(|this, _, w, cx| this.open_sharing(w, cx))),
         )
         .child(
             self.tool("undo", "undo", "Undo", false, t)
@@ -1564,11 +1559,6 @@ impl Editor {
                 .on_click(cx.listener(|this, _, w, cx| this.find(String::new(), 0, w, cx))),
         )
         .child(
-            self.tool("profiles", "profiles", "Profiles", wide, t)
-                .aria_keyshortcuts("Meta+P")
-                .on_click(cx.listener(|this, _, w, cx| this.open_panel(true, w, cx))),
-        )
-        .child(
             self.tool("organize", "organize", "Organize", wide, t)
                 .aria_keyshortcuts("Meta+O")
                 .on_click(cx.listener(|this, _, w, cx| this.open_panel(false, w, cx))),
@@ -1581,20 +1571,22 @@ impl Editor {
                 })),
         )
         .child(
-            button("review", summary)
+            button("review", self.primary_label(edits))
                 .track_focus(&self.review_focus)
                 .aria_keyshortcuts("Meta+I")
-                .when(edits > 0 && !self.review, accent)
+                .when(self.can_apply() && edits > 0 && !self.review, accent)
                 .on_click(cx.listener(|this, _, w, cx| this.review(w, cx))),
         )
-        .child(
-            button("read", self.connection.button())
-                .aria_keyshortcuts("Meta+R")
-                .when(!self.connection.live(), accent)
-                .when(!self.connection.busy(), |b| {
-                    b.on_click(cx.listener(|this, _, w, cx| this.read_usb(w, cx)))
-                }),
-        )
+        // Once a phone is ready, reading it again stays in the File menu and on ⌘R.
+        .when(!self.connection.ready() || self.connection.busy(), |bar| {
+            bar.child(
+                button("read", self.connection.button())
+                    .aria_keyshortcuts("Meta+R")
+                    .when(!self.connection.busy(), |b| {
+                        accent(b).on_click(cx.listener(|this, _, w, cx| this.read_usb(w, cx)))
+                    }),
+            )
+        })
         .child(
             self.tool("shelf", "shelf", "Shelf", false, t)
                 .aria_keyshortcuts("Meta+Shift+L")
@@ -2224,11 +2216,7 @@ impl Render for Editor {
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()));
         app = Self::commands(app, cx);
         // Panels and the review open as a sheet over the pages.
-        let modal = self.sharing
-            || self.profiles.is_some()
-            || self.organizer.is_some()
-            || self.rehearsal.is_some()
-            || self.device_panel.is_some();
+        let modal = self.modal();
         let sheet = if let Some(panel) = &self.device_panel {
             Some(("iPhone · Apply and Recovery", panel.render(cx)))
         } else if let Some(trial) = &self.rehearsal {

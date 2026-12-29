@@ -24,6 +24,13 @@ const TRUST: &str = "Unlock the iPhone and confirm trust in Finder, then retry";
 pub struct DeviceKey(String);
 
 impl DeviceKey {
+    /// For tests and screenshots of connected screens. No phone has this key, so every USB
+    /// call with it stops at the device check.
+    #[doc(hidden)]
+    pub fn fixture() -> Self {
+        Self("fixture".into())
+    }
+
     /// An OS update invalidates an earlier inspection, even on the same handset.
     pub fn recovery_id(&self, label: &str) -> String {
         format!("{} / {label}", self.storage_key())

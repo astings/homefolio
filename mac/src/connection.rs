@@ -11,13 +11,21 @@ use std::{
 // Pages show after every icon is answered, or this long after the layout arrived.
 const LOADING: Duration = Duration::from_secs(8);
 
+// Only a development build can change the phone.
+const CONNECTED: &str = if cfg!(debug_assertions) {
+    "Connected"
+} else {
+    "Connected · Read only"
+};
+
 #[derive(Default)]
 pub(super) struct Connection {
     device: Option<(usb::DeviceKey, String)>,
     notice: &'static str,
     busy: bool,
     comparing: bool,
-    comparison: Option<(u64, String)>,
+    // The session ended: a read failed or the phone disconnected. Reading starts a new one.
+    pub(super) ended: bool,
     // Dropping the previous task cancels delivery of late artwork and connection events.
     session: Option<Task<()>>,
     // A new layout arrived at this time and this many of its icon requests are answered.
@@ -45,22 +53,20 @@ impl Connection {
         self.device.as_ref()
     }
 
-    pub(super) fn clear_comparison(&mut self) {
-        self.comparison = None;
+    // A phone has been read and its session has not ended.
+    pub fn ready(&self) -> bool {
+        self.live() && !self.ended
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connect_fixture(&mut self) {
+        self.device = Some((usb::DeviceKey::fixture(), "Test iPhone".into()));
+        self.ended = false;
+        self.notice = CONNECTED;
     }
 
     pub fn busy(&self) -> bool {
         self.busy || self.comparing
-    }
-
-    pub fn comparison(&self, revision: u64) -> Option<&str> {
-        if self.comparing {
-            return Some("Comparing the draft with a fresh USB read…");
-        }
-        self.comparison
-            .as_ref()
-            .filter(|(at, _)| *at == revision)
-            .map(|(_, text)| text.as_str())
     }
 
     pub fn notice(&self) -> &str {
@@ -72,8 +78,6 @@ impl Connection {
             "Comparing…"
         } else if self.busy {
             "Reading…"
-        } else if self.live() {
-            "Recheck iPhone"
         } else {
             "Read iPhone"
         }
@@ -81,19 +85,28 @@ impl Connection {
 }
 
 impl Editor {
-    pub(super) fn compare_usb(&mut self, cx: &mut Context<Self>) {
-        let Some((key, _)) = &self.connection.device else {
-            return;
-        };
-        if self.connection.busy() || !self.draft.shelf().is_empty() {
+    // Compare the draft with a fresh read. The result goes to the status pill, so a modal
+    // sheet, which covers it, takes no comparison. Nor does a device job in progress.
+    pub(super) fn compare_iphone(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.modal() || self.connection.busy() {
             return;
         }
-        let key = key.clone();
+        cx.notify();
+        let key = match &self.connection.device {
+            Some((key, _)) if self.connection.ready() => key.clone(),
+            _ => {
+                self.status = "Read an iPhone to compare".into();
+                return;
+            }
+        };
+        if !self.draft.shelf().is_empty() {
+            self.status = "Move everything off the shelf to compare".into();
+            return;
+        }
         let revision = self.draft.revision();
         self.confirm_read = false;
         self.connection.comparing = true;
-        self.connection.clear_comparison();
-        cx.notify();
+        self.status = "Comparing with the iPhone…".into();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -101,11 +114,10 @@ impl Editor {
                 .await;
             let _ = this.update(cx, |editor, cx| {
                 editor.connection.comparing = false;
-                let message = match result {
+                editor.status = match result {
                     Ok(source) => comparison(&editor.draft, revision, &source),
                     Err(message) => message.into(),
                 };
-                editor.connection.comparison = Some((editor.draft.revision(), message));
                 cx.notify();
             });
         })
@@ -123,16 +135,19 @@ impl Editor {
             return;
         }
         self.confirm_read = false;
-        self.connection.clear_comparison();
+        // A comparison with the earlier read no longer holds.
+        self.status.clear();
         self.connection.loading = None;
         let confirmed = self.draft.revision();
         self.revoke();
         self.connection.busy = true;
-        self.connection.notice = "Reading over USB…";
+        self.connection.ended = false;
+        self.connection.notice = "Reading iPhone…";
         self.connection.session = Some(cx.spawn_in(window, async move |this, cx| {
             if let Err(message) = read_and_watch(&this, confirmed, cx).await {
                 let _ = this.update(cx, |editor, cx| {
                     editor.connection.busy = false;
+                    editor.connection.ended = true;
                     editor.connection.loading = None;
                     editor.connection.notice = message;
                     cx.notify();
@@ -195,7 +210,7 @@ fn comparison(draft: &Draft, revision: u64, source: &Value) -> String {
         }
         Some(_) => "The phone data differs. Your draft is unchanged.",
         None => {
-            "USB records matched at last check. Verify spacing, hidden pages and widget settings on the iPhone."
+            "Same icon order as the iPhone. Spacing, hidden pages and widget settings can't be checked."
         }
     }.into()
 }
@@ -212,7 +227,7 @@ fn replace_draft(
     if same_phone && draft.snapshot().source() == source {
         Ok(false)
     } else if draft.revision() != confirmed && draft.has_history() {
-        Err("Draft edited during the read. Draft kept. Recheck to replace it.")
+        Err("Edited during the read · Read again to load the iPhone")
     } else {
         Ok(true)
     }
@@ -247,7 +262,7 @@ async fn read_and_watch(
                 editor.install(Draft::new(snapshot), window, cx);
             }
             editor.connection.busy = false;
-            editor.connection.notice = "USB · Loading icons";
+            editor.connection.notice = "Connected · Loading icons";
             let pending = artwork(&editor.draft);
             if requests {
                 let now = cx.background_executor().now();
@@ -319,7 +334,7 @@ async fn read_and_watch(
         .map_err(|_| "Window closed")?;
     }
     this.update(cx, |editor, cx| {
-        editor.connection.notice = "USB · Read only";
+        editor.connection.notice = CONNECTED;
         editor.connection.loading = None;
         cx.notify();
     })
@@ -329,7 +344,7 @@ async fn read_and_watch(
         phone = executor
             .spawn(async move { phone.connected().then_some(phone) })
             .await
-            .ok_or("Disconnected. Draft kept. Reconnect and recheck.")?;
+            .ok_or("Disconnected · Your changes are kept")?;
     }
 }
 
@@ -383,9 +398,7 @@ mod tests {
             e.connection.busy = true;
             cx.notify();
         });
-        cx.update(|w, app| w.draw(app).clear(app));
-        let mcp = cx.debug_bounds("sharing").expect("MCP toolbar button");
-        cx.simulate_click(mcp.center(), Default::default());
+        cx.simulate_keystrokes("cmd-k");
         cx.update(|w, app| w.draw(app).clear(app));
         assert!(cx.debug_bounds("test-server").is_some());
         assert!(cx.debug_bounds("share-start").is_none());
@@ -482,7 +495,7 @@ mod tests {
             .unwrap();
         assert!(restored.status == Status::Verified);
         assert!(receiver.read() == Some(before));
-        click(cx, "recovery-iphone");
+        editor.update_in(cx, |e, w, cx| e.open_backups(w, cx));
         click(cx, "backup-iphone");
         click(cx, "review-iphone-restore");
         cx.run_until_parked();
@@ -551,7 +564,7 @@ mod tests {
         let changed = draft.materialize();
         let revision = draft.revision();
         assert!(comparison(&draft, revision, &original).contains("dock differs"));
-        assert!(comparison(&draft, revision, &changed).contains("Verify"));
+        assert!(comparison(&draft, revision, &changed).contains("can't be checked"));
         let mut phone = changed.clone();
         let icons = phone.as_dictionary_mut().unwrap()["iconState"]
             .as_array_mut()

@@ -229,7 +229,8 @@ impl Editor {
             return;
         }
         let root = self.data_dir().join("Recovery");
-        self.connection.clear_comparison();
+        // A comparison made before this job no longer holds.
+        self.status.clear();
         self.device_panel = Some(Panel::Working);
         w.focus(&self.review_focus, cx);
         cx.notify();
