@@ -531,7 +531,7 @@ mod tests {
             assert!(matches!(
                 e.device_panel,
                 Some(crate::device::Panel::Stopped(
-                    "USB records already match this copy. No restore is needed."
+                    "The iPhone already has this layout. No restore is needed."
                 ))
             ));
             assert_eq!(e.draft.preview().len(), 2);

@@ -1942,6 +1942,7 @@ fn menu_commands_open_backups_and_the_simulation() {
     assert!(cx.debug_bounds("backup-iphone").is_some());
     // Backups is a window to leave with Done, unlike a job's screens.
     assert!(cx.debug_bounds("close-panel").is_some());
+    assert!(cx.debug_bounds("sheet").unwrap().size.width > px(520.));
     editor.read_with(cx, |e, _| {
         assert!(matches!(e.device_panel, Some(device::Panel::Copies { .. })));
     });
@@ -2008,6 +2009,13 @@ fn discard_is_one_edit_that_undo_brings_back() {
     editor.read_with(cx, |e, _| {
         assert_eq!(e.draft.preview(), moves);
         assert_eq!(e.draft.folder_edits(), folders);
+        // Undo names no kind of edit: this one brought back several.
+        assert_eq!(e.status, "Undid the last change");
+    });
+    cx.simulate_keystrokes("cmd-shift-z");
+    editor.read_with(cx, |e, _| {
+        assert!(e.draft.preview().is_empty() && e.draft.folder_edits().is_empty());
+        assert_eq!(e.status, "Redid the last change");
     });
 }
 
@@ -2311,6 +2319,34 @@ fn result_screens_name_one_next_step() {
         draw(cx);
         assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
     };
+    // A job's sheet is a small dialog. Its title says what happened, and its buttons sit in
+    // one row that ends at the right with the main one.
+    let dialog = |cx: &mut VisualTestContext, title: &str, buttons: &[&'static str]| {
+        let sheet = cx.debug_bounds("sheet").expect("sheet");
+        assert!(sheet.size.width <= px(520.) && sheet.size.height < px(300.));
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.device_panel.as_ref().unwrap().title(), title);
+        });
+        let mut last: Option<Bounds<gpui::Pixels>> = None;
+        for id in buttons {
+            let button = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            if let Some(last) = last {
+                assert!(
+                    button.left() >= last.right() && button.top() == last.top(),
+                    "{id} is out of line"
+                );
+            }
+            last = Some(button);
+        }
+        if let Some(last) = last {
+            assert!(
+                sheet.right() - last.right() <= px(24.),
+                "{title} is not right-aligned"
+            );
+        }
+    };
     let result = |status, recording_error| {
         let read = Reading {
             device: "test".into(),
@@ -2328,32 +2364,39 @@ fn result_screens_name_one_next_step() {
         )
     };
     finish(cx, Ok(result(Status::Different("iconState"), None)));
-    assert!(cx.debug_bounds("load-iphone").is_some());
-    assert!(cx.debug_bounds("view-backups").is_some());
+    dialog(
+        cx,
+        "iPhone updated, with differences",
+        &["view-backups", "load-iphone"],
+    );
     assert!(cx.debug_bounds("check-iphone-again").is_none());
     closed(cx);
     finish(cx, Ok(result(Status::Unknown("Send timed out"), None)));
-    assert!(cx.debug_bounds("check-iphone-again").is_some());
-    assert!(cx.debug_bounds("view-backups").is_some());
+    dialog(
+        cx,
+        "Couldn't confirm the result",
+        &["view-backups", "check-iphone-again"],
+    );
     assert!(cx.debug_bounds("load-iphone").is_none());
     closed(cx);
     show(cx, result(Status::Verified, Some("Cannot write")));
-    assert!(cx.debug_bounds("load-iphone").is_some());
+    dialog(cx, "iPhone updated", &["load-iphone"]);
     assert!(cx.debug_bounds("view-backups").is_none());
     assert!(cx.debug_bounds("check-iphone-again").is_none());
     closed(cx);
     // A stop offers a read only when the phone is no longer what was read.
     finish(cx, Err("iconState"));
-    assert!(cx.debug_bounds("load-iphone").is_some());
-    assert!(cx.debug_bounds("close-stopped").is_some());
+    dialog(cx, "Nothing was sent", &["close-stopped", "load-iphone"]);
     closed(cx);
     show(cx, device::Panel::Stopped("Nonempty shelf"));
+    dialog(cx, "Nothing was sent", &["close-stopped"]);
     assert!(cx.debug_bounds("load-iphone").is_none());
     let close = cx.debug_bounds("close-stopped").unwrap();
     cx.simulate_click(close.center(), Default::default());
     assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
     // A job in progress cannot be closed.
     show(cx, device::Panel::Working("Applying to iPhone…"));
+    dialog(cx, "Applying to iPhone…", &[]);
     cx.simulate_keystrokes("escape");
     editor.read_with(cx, |e, _| {
         assert!(matches!(e.device_panel, Some(device::Panel::Working(_))));

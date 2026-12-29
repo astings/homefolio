@@ -865,8 +865,8 @@ impl Editor {
             self.jump(self.active, window, cx);
         }
         self.status = match (changed, redo) {
-            (true, true) => "Redid move",
-            (true, false) => "Undid move",
+            (true, true) => "Redid the last change",
+            (true, false) => "Undid the last change",
             (false, true) => "Nothing to redo",
             (false, false) => "Nothing to undo",
         }

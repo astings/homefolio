@@ -18,7 +18,7 @@ fn phone_wallpaper(kind: Backdrop) -> &'static str {
 // Design tokens. Neutral fills are translucent so they work on light and dark surfaces.
 pub(super) const ACCENT: u32 = 0x0a7aff;
 pub(super) const LINE: u32 = 0x7f7f7f40;
-const FILL: u32 = 0x7f7f7f2e;
+pub(super) const FILL: u32 = 0x7f7f7f2e;
 const FILL_HOVER: u32 = 0x7f7f7f4d;
 pub(super) const WHITE: u32 = 0xffffff;
 const TOOLBAR: f32 = 52.;
@@ -2355,14 +2355,12 @@ impl Render for Editor {
         let dialog = self.confirm_read;
         // The Apply sheet, with Apply offered.
         let apply = !modal && self.review && self.apply_offered();
-        // Done closes a panel. A dialog, a device job's screens and the Apply sheet end with
-        // their own buttons.
-        let done = modal
-            && !dialog
-            && self
-                .device_panel
-                .as_ref()
-                .is_none_or(|panel| matches!(panel, device::Panel::Copies { .. }));
+        let backups = matches!(self.device_panel, Some(device::Panel::Copies { .. }));
+        // A device job's screens are dialogs too: a title, what to know and their own buttons.
+        let job = self.device_panel.is_some() && !backups;
+        let compact = dialog || job;
+        // Done closes a panel. A dialog and the Apply sheet end with their own buttons.
+        let done = modal && !compact;
         let sheet = if dialog {
             // The focused tile is not drawn under a sheet. Keep Esc and Return reaching the editor.
             if !self.review_focus.is_focused(window) {
@@ -2370,7 +2368,7 @@ impl Render for Editor {
             }
             Some(("The iPhone's layout has changed", self.read_dialog(cx)))
         } else if let Some(panel) = &self.device_panel {
-            Some((panel.title(), panel.render(cx)))
+            Some((panel.title(), panel.render(self.full_layout, cx)))
         } else if let Some(trial) = &self.rehearsal {
             Some(("Apply and Restore · Simulation", trial.panel(cx)))
         } else if self.sharing {
@@ -2859,7 +2857,7 @@ impl Render for Editor {
         };
         let phone = if self.rehearsal.is_some() {
             "Offline sample".to_owned()
-        } else if apply {
+        } else if apply || backups {
             format!("{} · Experimental", self.connection.label())
         } else {
             self.connection.label().to_owned()
@@ -2883,14 +2881,21 @@ impl Render for Editor {
                 .child(
                     div()
                         .id("sheet")
+                        .debug_selector(|| "sheet".into())
                         .flex()
                         .flex_col()
                         .items_center()
                         .w_full()
-                        .max_w(px(if dialog { 460. } else { 880. }))
+                        .max_w(px(if dialog {
+                            460.
+                        } else if job {
+                            500.
+                        } else {
+                            880.
+                        }))
                         .max_h_full()
-                        // A dialog is as tall as its question.
-                        .when(modal && !dialog, |card| card.h_full())
+                        // A dialog is as tall as what it says.
+                        .when(modal && !compact, |card| card.h_full())
                         .rounded_b(px(12.))
                         .when(modal, |card| card.rounded_t(px(12.)))
                         // Without Done the card holds the focus, so Esc still reaches the
@@ -2918,7 +2923,7 @@ impl Render for Editor {
                                         .child(title),
                                 )
                                 // A dialog has its title only: its buttons are the way out.
-                                .when(!dialog, |header| {
+                                .when(!compact, |header| {
                                     header
                                         .child(
                                             div()

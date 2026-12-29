@@ -1,6 +1,6 @@
 use super::*;
-use board::{accent, button, row};
-use gpui::{Div, FontWeight, Role, div};
+use board::{ACCENT, FILL, LINE, accent, button, disclosure, row};
+use gpui::{Div, FontWeight, Role, div, rgb, rgba};
 #[cfg(any(debug_assertions, test))]
 use homefolio::recovery::Review;
 use homefolio::{
@@ -11,9 +11,13 @@ use homefolio::{
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 type Check<T> = Result<T, &'static str>;
+
+const NO_BACKUPS: &str = "No backups yet. One is saved before every change to the iPhone.";
+const BACKUPS_NOTE: &str = "Backups stay on this Mac, unencrypted. They hold your app list and layout. Spacing, hidden pages and widget settings may be missing.";
 
 // The draft holds the phone's icons in the phone's order.
 const UNCHANGED: &str = "No change to send. USB records icon order but omits empty cells.";
@@ -59,6 +63,13 @@ impl Pending {
             draft,
             restore: Some(path),
         })
+    }
+
+    // Sends the layout that was applied again, to clear the page iOS added after it.
+    fn extra_page(&self) -> bool {
+        self.restore
+            .as_ref()
+            .is_some_and(|path| path.ends_with("approved.plist"))
     }
 
     fn removals(&self) -> Vec<String> {
@@ -115,20 +126,89 @@ pub(super) enum Panel {
     Working(&'static str),
     Stopped(&'static str),
     Copies {
-        paths: Vec<PathBuf>,
+        paths: Vec<Backup>,
         index: usize,
         layout: Check<Box<Draft>>,
         extra: Option<ExtraPage>,
     },
-    Pending(Box<Pending>),
+    // A restore to confirm, with the backup's age and kind.
+    Pending(Box<Pending>, String),
     Result(Box<Report>, Option<&'static str>),
 }
 
-fn copies(root: &Path) -> Check<Vec<PathBuf>> {
+// One row of the Backups list.
+#[derive(Clone)]
+pub(super) struct Backup {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    // Saved by a write: its folder also holds the layout that was sent.
+    before_change: bool,
+}
+
+impl Backup {
+    // "2 hours ago · Before a change"
+    fn label(&self, now: SystemTime) -> String {
+        let kind = if self.before_change {
+            "Before a change"
+        } else {
+            "Saved by hand"
+        };
+        match self.modified {
+            Some(then) => format!("{} · {kind}", age(now, then)),
+            None => kind.into(),
+        }
+    }
+}
+
+// "1 page", "3 pages"
+fn count(n: usize, unit: &str) -> String {
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+// ponytail: relative ages only, and months of 30 days. Absolute local dates need a
+// time-zone crate.
+fn age(now: SystemTime, then: SystemTime) -> String {
+    // A file dated after now counts as new.
+    let minutes = now.duration_since(then).map_or(0, |d| d.as_secs() / 60) as usize;
+    let (hours, days) = (minutes / 60, minutes / (60 * 24));
+    let (n, unit) = match () {
+        _ if minutes < 1 => return "Just now".into(),
+        _ if hours < 1 => (minutes, "minute"),
+        _ if days < 1 => (hours, "hour"),
+        _ if days < 2 => return "Yesterday".into(),
+        _ if days < 60 => (days, "day"),
+        _ => (days / 30, "month"),
+    };
+    format!("{} ago", count(n, unit))
+}
+
+// "8 pages · 5 folders · 3 widgets"
+fn counts(draft: &Draft) -> String {
+    let layout = draft.layout();
+    let pages = layout.keys().filter(|l| matches!(l, List::Page(_))).count();
+    let folders = layout
+        .keys()
+        .filter(|l| matches!(l, List::Folder(_, 0)))
+        .count();
+    let widgets = layout
+        .values()
+        .flatten()
+        .filter(|&&id| draft.snapshot().widget(id))
+        .count();
+    [
+        count(pages, "page"),
+        count(folders, "folder"),
+        count(widgets, "widget"),
+    ]
+    .join(" · ")
+}
+
+// Newest first.
+fn copies(root: &Path) -> Check<Vec<Backup>> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err("Cannot open recovery folder."),
+        Err(_) => return Err("Cannot open the backups folder."),
     };
     let mut files = Vec::new();
     for entry in entries.flatten() {
@@ -139,26 +219,33 @@ fn copies(root: &Path) -> Check<Vec<PathBuf>> {
         if let Ok(meta) = path.symlink_metadata()
             && meta.is_file()
         {
-            files.push((meta.modified().ok(), path));
+            files.push(Backup {
+                modified: meta.modified().ok(),
+                before_change: path
+                    .with_file_name("approved.plist")
+                    .symlink_metadata()
+                    .is_ok_and(|sent| sent.is_file()),
+                path,
+            });
         }
     }
-    files.sort();
-    Ok(files.into_iter().rev().map(|(_, path)| path).collect())
+    files.sort_by(|a, b| (b.modified, &b.path).cmp(&(a.modified, &a.path)));
+    Ok(files)
 }
 
-fn selected_copy(paths: Vec<PathBuf>, index: usize, device: &str) -> Panel {
+fn selected_copy(paths: Vec<Backup>, index: usize, device: &str) -> Panel {
     let layout = paths
         .get(index)
-        .ok_or("No recovery copies on this Mac yet.")
-        .and_then(|path| load(path, device))
+        .ok_or(NO_BACKUPS)
+        .and_then(|backup| load(&backup.path, device))
         .and_then(|source| Snapshot::parse(source).map_err(|_| "Cannot open the layout."))
         .map(|snapshot| Box::new(Draft::new(snapshot)));
     let extra = paths
         .get(index)
         .filter(|_| layout.is_ok() && cfg!(debug_assertions))
-        .and_then(|path| {
-            let approved = load(&path.with_file_name("approved.plist"), device).ok()?;
-            let observed = load(&path.with_file_name("observed.plist"), device).ok()?;
+        .and_then(|backup| {
+            let approved = load(&backup.path.with_file_name("approved.plist"), device).ok()?;
+            let observed = load(&backup.path.with_file_name("observed.plist"), device).ok()?;
             extra_page(&approved, &observed)
         });
     Panel::Copies {
@@ -170,12 +257,12 @@ fn selected_copy(paths: Vec<PathBuf>, index: usize, device: &str) -> Panel {
 }
 
 fn new_directory(root: &Path) -> Check<PathBuf> {
-    recovery::copies_dir(root).map_err(|_| "Cannot create the recovery folder.")
+    recovery::copies_dir(root).map_err(|_| "Cannot create the backups folder.")
 }
 
 #[cfg(any(debug_assertions, test))]
 fn device_lock(root: &Path) -> Check<fs::File> {
-    let lock = fs::File::open(root).map_err(|_| "Cannot lock recovery folder.")?;
+    let lock = fs::File::open(root).map_err(|_| "Cannot lock the backups folder.")?;
     lock.try_lock()
         .map_err(|_| "Another test is in progress.")?;
     Ok(lock)
@@ -205,6 +292,9 @@ pub(super) fn reason(message: &'static str) -> &'static str {
         "Nonempty shelf" => "Move everything off the shelf first.",
         "Device" => "The connected iPhone or its iOS version changed.",
         UNCHANGED => "These changes only move empty space, which iOS doesn't keep.",
+        // What the model crate says about a backup file.
+        "Unreadable recovery copy" | "Invalid recovery layout" => "This backup can't be read.",
+        "Wrong recovery device" => "This backup is from another iPhone or iOS version.",
         _ if stale(message) => "The iPhone changed since it was read.",
         _ => message,
     }
@@ -428,35 +518,37 @@ impl Editor {
         if cleanup && extra.is_none() {
             return;
         }
-        let path = paths[*index].clone();
+        let path = paths[*index].path.clone();
+        let backup = paths[*index].label(SystemTime::now());
         let target = saved.snapshot().source().clone();
         let parked = !self.draft.shelf().is_empty();
         self.run_device("Checking iPhone…", "", w, cx, move |key, label, _| {
             let read = usb::recovery_read(&key, &label)?;
             if load(&path, &read.device)? != target {
-                return Err("The selected copy changed. Open Recovery again.");
+                return Err("The selected backup changed. Open Backups again.");
             }
             if !cleanup && read.source == target {
-                return Err("USB records already match this copy. No restore is needed.");
+                return Err("The iPhone already has this layout. No restore is needed.");
             }
             if !cfg!(debug_assertions) {
-                return Err("USB records differ. This build is read-only.");
+                return Err("The iPhone's layout differs. This build is read-only.");
             }
             if parked {
                 return Err("Nonempty shelf");
             }
             if cleanup {
-                return Pending::cleanup(read, &path).map(|p| Panel::Pending(Box::new(p)));
+                return Pending::cleanup(read, &path).map(|p| Panel::Pending(Box::new(p), backup));
             }
             let draft = read.restore(&path)?;
             if draft.materialize() != target {
-                return Err("The recovery copy changed.");
+                return Err("The backup changed.");
             }
-            Ok(Panel::Pending(Box::new(Pending {
+            let pending = Pending {
                 before: read,
                 draft,
                 restore: Some(path),
-            })))
+            };
+            Ok(Panel::Pending(Box::new(pending), backup))
         });
     }
 
@@ -469,7 +561,7 @@ impl Editor {
             return;
         }
         let panel = self.device_panel.take();
-        let Some(Panel::Pending(pending)) = panel else {
+        let Some(Panel::Pending(pending, _)) = panel else {
             self.device_panel = panel;
             return;
         };
@@ -545,24 +637,30 @@ pub(super) fn contents(draft: &Draft, removals: Vec<String>) -> gpui::Stateful<D
 }
 
 impl Panel {
+    // A job's sheet is headed by what it is doing or what happened.
     pub(super) fn title(&self) -> &'static str {
         match self {
+            Self::Working(label) => label,
+            Self::Stopped(_) => "Nothing was sent",
             Self::Copies { .. } => "Backups",
-            Self::Pending(_) => "Restore from backup",
-            _ => "iPhone",
+            Self::Pending(pending, _) if pending.extra_page() => {
+                "Return the extra icons to App Library?"
+            }
+            Self::Pending(..) => "Restore this backup?",
+            Self::Result(report, _) => match outcome(report) {
+                Outcome::Finished | Outcome::Unsaved => "iPhone updated",
+                Outcome::Different(_) => "iPhone updated, with differences",
+                Outcome::Unknown(_) => "Couldn't confirm the result",
+            },
         }
     }
 
-    pub(super) fn render(&self, cx: &mut Context<Editor>) -> Div {
-        let body = div()
-            .flex()
-            .flex_col()
-            .p_5()
-            .gap_3()
-            .w_full()
-            .flex_1()
-            .min_h_0();
-        let heading = div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD);
+    // Backups fills its sheet. A job's states are as tall as what they say, and end with one
+    // row of buttons, the main one last. `full_layout` is the Show layout disclosure.
+    pub(super) fn render(&self, full_layout: bool, cx: &mut Context<Editor>) -> Div {
+        let body = div().flex().flex_col().p_5().gap_3().w_full().min_h_0();
+        let buttons = || row().flex_none().justify_end().gap_2();
+        let note = |text: &'static str| div().flex_none().opacity(0.7).child(text);
         let backups = || {
             button("view-backups", "Backups…")
                 .on_click(cx.listener(|e, _, w, cx| e.open_device(w, cx)))
@@ -572,15 +670,9 @@ impl Panel {
                 .on_click(cx.listener(|e, _, w, cx| e.load_iphone(w, cx)))
         };
         match self {
-            Self::Working(label) => body
-                .child(heading.child(*label))
-                .child("Keep the iPhone unlocked and connected."),
+            Self::Working(_) => body.child("Keep the iPhone unlocked and connected."),
             Self::Stopped(why) => body
-                .child(
-                    heading
-                        .debug_selector(|| "nothing-sent".into())
-                        .child("Nothing was sent"),
-                )
+                .debug_selector(|| "nothing-sent".into())
                 .child(
                     div()
                         .id("apply-blocked")
@@ -588,13 +680,12 @@ impl Panel {
                         .child(reason(why)),
                 )
                 .child(
-                    row()
-                        .gap_2()
-                        .when(stale(why), |r| r.child(load("Read iPhone")))
+                    buttons()
                         .child(
                             button("close-stopped", "Close")
                                 .on_click(cx.listener(|e, _, w, cx| e.close_panel(w, cx))),
-                        ),
+                        )
+                        .when(stale(why), |r| r.child(load("Read iPhone"))),
                 ),
             Self::Copies {
                 paths,
@@ -602,107 +693,153 @@ impl Panel {
                 layout,
                 extra,
             } => {
-                let body = body.child(heading.child("Layout recovery"))
-                    .child("Save the phone’s current USB records on this Mac. Copies include your app inventory and layout, stored locally without encryption. Spacing, hidden pages and widget settings may be missing.")
-                    .child(row().gap_2()
-                        .child(button("backup-iphone", "Save phone layout").on_click(cx.listener(|e, _, w, cx| {
-                            e.run_device("Saving backup…", "", w, cx, |key, label, root| {
-                                let read = usb::recovery_read(&key, &label)?;
-                                let dir = new_directory(&root)?;
-                                let path = dir.join("before.plist");
-                                read.save(&path)?;
-                                let files = copies(&root)?;
-                                let index = files.iter().position(|p| *p == path).ok_or("Cannot find the new copy.")?;
-                                Ok(selected_copy(files, index, &read.device))
-                            });
-                        })))
-                        .when(layout.is_ok(), |r| r.child(button("review-iphone-restore", "Review Restore…")
-                            .on_click(cx.listener(|e, _, w, cx| e.review_restore(false, w, cx))))))
-                    .when_some(*extra, |body, delta| body
-                        .child(extra_message(delta))
-                        .child(row().child(board::accent(button("review-extra-page", "Review extra page…"))
-                            .on_click(cx.listener(|e, _, w, cx| e.review_restore(true, w, cx))))));
-                let i = *index;
-                let body = body.when(!paths.is_empty(), |body| {
-                    body.child(
-                        row()
-                            .gap_2()
-                            .child(format!("Copy {} of {} · newest first", i + 1, paths.len()))
-                            .when(i > 0, |r| {
-                                r.child(button("newer-copy", "Newer").on_click(
-                                    cx.listener(move |e, _, w, cx| e.select_copy(i - 1, w, cx)),
-                                ))
-                            })
-                            .when(i + 1 < paths.len(), |r| {
-                                r.child(button("older-copy", "Older").on_click(
-                                    cx.listener(move |e, _, w, cx| e.select_copy(i + 1, w, cx)),
-                                ))
-                            }),
-                    )
-                });
-                match layout {
-                    Ok(draft) => body.child(if extra.is_some() {
-                        "Review extra page keeps your approved edits. Review Restore returns to the earlier layout below."
-                    } else {
-                        "Verified local copy · Choose Review Restore to compare this copy with the phone."
-                    }).child(contents(draft, Vec::new())),
-                    Err(error) => body.child(*error),
+                let now = SystemTime::now();
+                let body = body.flex_1().child(row().flex_none().child(
+                    button("backup-iphone", "Back Up Now").on_click(cx.listener(|e, _, w, cx| {
+                        e.run_device("Saving backup…", "", w, cx, |key, label, root| {
+                            let read = usb::recovery_read(&key, &label)?;
+                            let dir = new_directory(&root)?;
+                            let path = dir.join("before.plist");
+                            read.save(&path)?;
+                            let files = copies(&root)?;
+                            let index = files
+                                .iter()
+                                .position(|backup| backup.path == path)
+                                .ok_or("Cannot find the new backup.")?;
+                            Ok(selected_copy(files, index, &read.device))
+                        });
+                    })),
+                ));
+                if paths.is_empty() {
+                    return body
+                        .child(
+                            div()
+                                .debug_selector(|| "no-backups".into())
+                                .child(NO_BACKUPS),
+                        )
+                        .child(note(BACKUPS_NOTE));
                 }
-            }
-            Self::Pending(pending) => {
-                let restore = pending.restore.is_some();
-                let cleanup = pending
-                    .restore
-                    .as_ref()
-                    .is_some_and(|p| p.ends_with("approved.plist"));
-                let title = if cleanup {
-                    "Return the extra icons to App Library?"
-                } else if restore {
-                    "Restore this Home Screen?"
-                } else {
-                    "Apply this Home Screen?"
+                let body = body
+                    .child(
+                        div()
+                            .id("backups")
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .min_h_0()
+                            // Beside the layout, four rows stay in view.
+                            .when(full_layout, |list| list.max_h(px(146.)))
+                            .overflow_y_scroll()
+                            .children(paths.iter().enumerate().map(|(i, backup)| {
+                                let label = backup.label(now);
+                                row()
+                                    .id(("backup", i))
+                                    .debug_selector(move || format!("backup-{i}"))
+                                    .role(Role::Button)
+                                    .aria_label(label.clone())
+                                    .focusable()
+                                    .tab_stop(true)
+                                    .cursor_pointer()
+                                    .flex_none()
+                                    .h(px(32.))
+                                    .px(px(10.))
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(if i == *index {
+                                        rgb(ACCENT)
+                                    } else {
+                                        rgba(LINE)
+                                    })
+                                    .hover(|s| s.bg(rgba(FILL)))
+                                    .focus(|s| s.bg(rgba(FILL)))
+                                    .child(label)
+                                    .on_click(
+                                        cx.listener(move |e, _, w, cx| e.select_copy(i, w, cx)),
+                                    )
+                            })),
+                    )
+                    .when_some(*extra, |body, delta| {
+                        body.child(
+                            row()
+                                .flex_none()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().child(extra_message(delta)))
+                                .child(
+                                    accent(button("review-extra-page", "Review extra page…"))
+                                        .on_click(
+                                            cx.listener(|e, _, w, cx| {
+                                                e.review_restore(true, w, cx)
+                                            }),
+                                        ),
+                                ),
+                        )
+                    });
+                let body = match layout {
+                    Ok(draft) => body
+                        .child(
+                            row()
+                                .flex_none()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().child(counts(draft)))
+                                .child(button("review-iphone-restore", "Restore…").on_click(
+                                    cx.listener(|e, _, w, cx| e.review_restore(false, w, cx)),
+                                )),
+                        )
+                        .child(disclosure("layout", full_layout, cx))
+                        .when(full_layout, |body| body.child(contents(draft, Vec::new()))),
+                    Err(error) => body.child(reason(error)),
                 };
+                body.child(note(BACKUPS_NOTE))
+            }
+            Self::Pending(pending, backup) => {
+                let cleanup = pending.extra_page();
                 let draft = &pending.draft;
-                let pages = draft
-                    .layout()
-                    .keys()
-                    .filter(|l| matches!(l, List::Page(_)))
-                    .count();
-                let folders = draft
-                    .layout()
-                    .keys()
-                    .filter(|l| matches!(l, List::Folder(_, 0)))
-                    .count();
-                let widgets = draft
-                    .layout()
-                    .values()
-                    .flatten()
-                    .filter(|&&id| draft.snapshot().widget(id))
-                    .count();
-                let body = body.child(heading.child(title))
-                    .when(cleanup, |b| b.child("This uses the layout you approved, keeping your edits. The apps stay installed."))
-                    .child(format!("{pages} pages   ·   {folders} folders   ·   {widgets} widgets"))
-                    .child("Homefolio will back up the current layout and send the full Home Screen once. iOS may close gaps, rearrange apps or reset widgets. Restore is experimental.")
-                    .child(contents(draft, pending.removals()));
+                let removals = pending.removals();
+                let body = body
+                    .when(cleanup, |body| {
+                        body.child(
+                            "This uses the layout you applied, keeping your changes. The apps stay installed.",
+                        )
+                    })
+                    .child(backup.clone())
+                    .child(counts(draft))
+                    .when(!removals.is_empty(), |body| {
+                        body.child(
+                            div()
+                                .id("restore-removals")
+                                .debug_selector(|| "restore-removals".into())
+                                .flex_none()
+                                .max_h(px(72.))
+                                .overflow_y_scroll()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format!(
+                                    "Remove from Home Screen · {}",
+                                    removals.join(", ")
+                                )),
+                        )
+                    })
+                    .child(disclosure("layout", full_layout, cx))
+                    .when(full_layout, |body| {
+                        body.child(contents(draft, Vec::new()).flex_initial())
+                    })
+                    .child(note(
+                        "The current layout is backed up first. iOS may close gaps or reset widgets. Restore is experimental.",
+                    ));
+                // Only a development build has a way to write.
                 #[cfg(debug_assertions)]
                 let body = body.child(
-                    row()
-                        .w_full()
-                        .justify_end()
-                        .gap_2()
+                    buttons()
                         .child(
                             button("cancel-send", "Cancel")
                                 .on_click(cx.listener(|e, _, w, cx| e.close_panel(w, cx))),
                         )
                         .child(
-                            board::accent(button(
+                            accent(button(
                                 "send-test",
                                 if cleanup {
                                     "Confirm removal from Home Screen"
-                                } else if restore {
-                                    "Confirm Restore to iPhone"
                                 } else {
-                                    "Confirm Apply to iPhone"
+                                    "Restore"
                                 },
                             ))
                             .on_click(cx.listener(
@@ -718,41 +855,35 @@ impl Panel {
             }
             // One screen per outcome, each with its next step.
             Self::Result(report, check) => {
-                let (title, mut lines, next) = match outcome(report) {
+                let (mut lines, next) = match outcome(report) {
                     // A verified result is shown only when it could not be saved.
-                    Outcome::Finished | Outcome::Unsaved => (
-                        "iPhone updated",
-                        Vec::new(),
-                        row().child(load("Load iPhone Layout")),
-                    ),
+                    Outcome::Finished | Outcome::Unsaved => {
+                        (Vec::new(), buttons().child(load("Load iPhone Layout")))
+                    }
                     Outcome::Different(line) => (
-                        "iPhone updated, with differences",
                         vec![line, "Your previous layout is in Backups.".into()],
-                        row().child(load("Load iPhone Layout")).child(backups()),
+                        buttons().child(backups()).child(load("Load iPhone Layout")),
                     ),
                     Outcome::Unknown(reason) => (
-                        "Couldn't confirm the result",
                         vec![
                             reason,
                             "Check the iPhone. Nothing is retried automatically.".into(),
                         ],
-                        row()
+                        buttons()
+                            .child(backups())
                             .child(if *check == Some(DIFFERS) {
                                 load("Load iPhone Layout")
                             } else {
                                 accent(button("check-iphone-again", "Check Again"))
                                     .on_click(cx.listener(|e, _, w, cx| e.check_again(w, cx)))
-                            })
-                            .child(backups()),
+                            }),
                     ),
                 };
                 lines.extend(check.map(String::from));
                 if report.recording_error.is_some() {
                     lines.push("The result couldn't be saved on this Mac.".into());
                 }
-                body.child(heading.child(title))
-                    .children(lines)
-                    .child(next.gap_2())
+                body.children(lines).child(next)
             }
         }
     }
@@ -762,6 +893,7 @@ impl Panel {
 mod tests {
     use super::*;
     use homefolio::recovery::{fixture, swap};
+    use std::time::Duration;
 
     fn phone() -> Draft {
         let mut source = fixture();
@@ -774,6 +906,150 @@ mod tests {
             .unwrap()
             .remove("opaque");
         Draft::new(Snapshot::parse(source).unwrap())
+    }
+
+    // A backup of the fixture layout saved `hours` ago, beside the layout that was sent when
+    // `sent`.
+    fn backup(root: &Path, device: &str, hours: u64, sent: bool) -> PathBuf {
+        let dir = new_directory(root).unwrap();
+        let read = Reading {
+            device: device.into(),
+            source: fixture(),
+            inspected: false,
+        };
+        let path = dir.join("before.plist");
+        read.save(&path).unwrap();
+        if sent {
+            read.save(&dir.join("approved.plist")).unwrap();
+        }
+        let then = SystemTime::now() - Duration::from_secs(hours * 3600);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(then).unwrap();
+        path
+    }
+
+    #[test]
+    fn ages_read_like_a_person_says_them() {
+        const HOUR: u64 = 3600;
+        const DAY: u64 = 24 * HOUR;
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(400 * DAY);
+        for (seconds, text) in [
+            (0, "Just now"),
+            (59, "Just now"),
+            (60, "1 minute ago"),
+            (5 * 60, "5 minutes ago"),
+            (HOUR - 1, "59 minutes ago"),
+            (HOUR, "1 hour ago"),
+            (3 * HOUR, "3 hours ago"),
+            (DAY - 1, "23 hours ago"),
+            (DAY, "Yesterday"),
+            (2 * DAY - 1, "Yesterday"),
+            (2 * DAY, "2 days ago"),
+            (12 * DAY, "12 days ago"),
+            (60 * DAY - 1, "59 days ago"),
+            (60 * DAY, "2 months ago"),
+            (200 * DAY, "6 months ago"),
+        ] {
+            assert_eq!(age(now, now - Duration::from_secs(seconds)), text);
+        }
+        // A file dated after now, as when the clock was set back.
+        assert_eq!(age(now, now + Duration::from_secs(HOUR)), "Just now");
+    }
+
+    #[test]
+    fn backups_list_newest_first_with_their_kind() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("Recovery");
+        let by_hand = backup(&root, "test", 72, false);
+        let before_change = backup(&root, "test", 2, true);
+        let rows = copies(&root).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].path, before_change);
+        assert!(rows[0].before_change);
+        assert_eq!(rows[1].path, by_hand);
+        assert!(!rows[1].before_change);
+        let now = SystemTime::now();
+        assert_eq!(rows[0].label(now), "2 hours ago · Before a change");
+        assert_eq!(rows[1].label(now), "3 days ago · Saved by hand");
+        // A file with no date still says what it is.
+        let undated = Backup {
+            modified: None,
+            ..rows[1].clone()
+        };
+        assert_eq!(undated.label(now), "Saved by hand");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_backups_window_selects_a_row_and_discloses_its_layout() {
+        let mut app = gpui::TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, app| w.draw(app).clear(app));
+        };
+        // Never `backup-iphone` or `review-iphone-restore`: those start a USB job.
+        let click = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            let target = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            cx.simulate_click(target.center(), Default::default());
+            draw(cx);
+        };
+        let selected = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |e, _| match &e.device_panel {
+                Some(Panel::Copies {
+                    index,
+                    layout: Ok(_),
+                    ..
+                }) => *index,
+                _ => panic!("expected a valid backup"),
+            })
+        };
+        // Listing reads this Mac's folder only. The fixture phone is never contacted.
+        editor.update_in(cx, |e, w, cx| {
+            e.connection.connect_fixture();
+            e.open_backups(w, cx);
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("no-backups").is_some());
+        assert!(cx.debug_bounds("backup-iphone").is_some());
+        assert!(cx.debug_bounds("backup-0").is_none());
+        assert!(cx.debug_bounds("review-iphone-restore").is_none());
+        assert!(cx.debug_bounds("show-layout").is_none());
+        cx.simulate_keystrokes("escape");
+        editor.update_in(cx, |e, w, cx| {
+            assert!(e.device_panel.is_none());
+            let root = e.data_dir().join("Recovery");
+            let id = usb::DeviceKey::fixture().recovery_id("Test iPhone");
+            backup(&root, &id, 72, false);
+            backup(&root, &id, 2, true);
+            e.open_backups(w, cx);
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("no-backups").is_none());
+        assert!(cx.debug_bounds("backup-0").is_some());
+        assert!(cx.debug_bounds("backup-1").is_some());
+        assert!(cx.debug_bounds("backup-2").is_none());
+        assert!(cx.debug_bounds("review-iphone-restore").is_some());
+        assert!(cx.debug_bounds("review-extra-page").is_none());
+        assert!(cx.debug_bounds("close-panel").is_some());
+        // The newest is selected. Its layout is one click away.
+        assert_eq!(selected(cx), 0);
+        assert!(cx.debug_bounds("layout-reference").is_none());
+        click(cx, "backup-1");
+        assert_eq!(selected(cx), 1);
+        click(cx, "show-layout");
+        assert!(cx.debug_bounds("layout-reference").is_some());
+        // It stays open from one backup to the next, and the buttons stay in the window.
+        click(cx, "backup-0");
+        assert_eq!(selected(cx), 0);
+        assert!(cx.debug_bounds("layout-reference").is_some());
+        let restore = cx.debug_bounds("review-iphone-restore").unwrap();
+        let sheet = cx.debug_bounds("sheet").unwrap();
+        assert!(restore.bottom() <= sheet.bottom() && restore.right() <= sheet.right());
+        cx.simulate_keystrokes("escape");
+        assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
     }
 
     #[test]
@@ -799,7 +1075,9 @@ mod tests {
             assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
         }
         let files = copies(&root).unwrap();
-        assert_eq!(files, [original]);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, original);
+        assert!(files[0].before_change);
         assert!(matches!(
             selected_copy(files.clone(), 0, "test"),
             Panel::Copies { layout: Ok(_), .. }
@@ -866,7 +1144,12 @@ mod tests {
                 .into(),
             ]));
         actual.save(&path.with_file_name("observed.plist")).unwrap();
-        let panel = selected_copy(vec![path.clone()], 0, "test");
+        let row = Backup {
+            path: path.clone(),
+            modified: None,
+            before_change: true,
+        };
+        let panel = selected_copy(vec![row], 0, "test");
         assert!(matches!(panel, Panel::Copies { extra: Some(_), .. }));
         let pending = Pending::cleanup(actual.clone(), &path).unwrap();
         assert_eq!(pending.removals(), ["Extra"]);
@@ -1011,18 +1294,59 @@ mod tests {
         }
         assert!(stale("Device"));
         assert_eq!(reason("Send failed"), "Send failed");
+        // A backup that cannot be used says so in this screen's words.
+        let home = tempfile::tempdir().unwrap();
+        let path = backup(&home.path().join("Recovery"), "test", 1, false);
+        assert_eq!(
+            reason(load(&path, "other").unwrap_err()),
+            "This backup is from another iPhone or iOS version."
+        );
+        fs::write(&path, "damaged").unwrap();
+        assert_eq!(
+            reason(load(&path, "test").unwrap_err()),
+            "This backup can't be read."
+        );
     }
 
     #[cfg(debug_assertions)]
     #[test]
-    fn multi_page_review_exposes_confirmation_and_escape_preserves_edits() {
+    fn the_restore_confirmation_is_a_dialog_that_escape_closes() {
         let mut app = gpui::TestAppContext::single();
         let (editor, cx) = app.add_window_view(Editor::new);
         cx.simulate_resize(gpui::size(px(610.), px(650.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, app| w.draw(app).clear(app));
+        };
+        // Never `send-test`: that starts a USB job.
+        let click = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            let target = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            cx.simulate_click(target.center(), Default::default());
+            draw(cx);
+        };
+        // The state a checked Restore… leaves. No phone has been read, so nothing here can
+        // start a job.
+        let show = |cx: &mut gpui::VisualTestContext, pending: Pending| {
+            editor.update_in(cx, |e, w, cx| {
+                assert!(e.connection.selected().is_none());
+                e.full_layout = false;
+                e.device_panel = Some(Panel::Pending(
+                    Box::new(pending),
+                    "2 hours ago · Before a change".into(),
+                ));
+                w.focus(&e.review_focus, cx);
+                cx.notify();
+            });
+            draw(cx);
+        };
+        // A multi-page backup, and a phone that has changed its dock since.
         let source =
             plist::Value::from_reader_xml(&include_bytes!("../../tests/fixtures/phone.plist")[..])
                 .unwrap();
-        let mut draft = Draft::new(Snapshot::parse(source).unwrap());
+        let saved = Draft::new(Snapshot::parse(source).unwrap());
+        let mut draft = saved.clone();
         draft
             .move_item(
                 draft.layout()[&List::Dock][0],
@@ -1032,24 +1356,75 @@ mod tests {
                 },
             )
             .unwrap();
-        editor.update_in(cx, |e, w, cx| {
-            e.install(draft.clone(), w, cx);
-            e.review = true;
-            w.focus(&e.review_focus, cx);
-            e.device_panel = Some(Panel::Pending(Box::new(
-                Pending::new("test".into(), draft).unwrap(),
-            )));
-        });
-        cx.run_until_parked();
-        cx.update(|w, app| w.draw(app).clear(app));
+        editor.update_in(cx, |e, w, cx| e.install(draft.clone(), w, cx));
+        let pending = |restore: &str| Pending {
+            before: Reading {
+                device: "test".into(),
+                source: draft.materialize(),
+                inspected: false,
+            },
+            draft: saved.clone(),
+            restore: Some(restore.into()),
+        };
+        show(cx, pending("example/before.plist"));
+        let title = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |e, _| e.device_panel.as_ref().unwrap().title())
+        };
+        assert_eq!(title(cx), "Restore this backup?");
+        // A dialog with its own buttons, the main one last.
+        let sheet = cx.debug_bounds("sheet").unwrap();
+        assert!(sheet.size.width <= px(520.) && sheet.size.height < px(300.));
+        assert!(cx.debug_bounds("close-panel").is_none());
+        let cancel = cx.debug_bounds("cancel-send").unwrap();
         let confirm = cx.debug_bounds("send-test").unwrap();
-        assert!(confirm.bottom() <= px(650.));
+        assert!(cancel.right() <= confirm.left() && cancel.top() == confirm.top());
+        assert!(sheet.right() - confirm.right() <= px(24.));
+        // Nothing leaves the Home Screen here, and the layout is one click away.
+        assert!(cx.debug_bounds("restore-removals").is_none());
+        assert!(cx.debug_bounds("layout-reference").is_none());
+        click(cx, "show-layout");
+        assert!(cx.debug_bounds("layout-reference").is_some());
+        let confirm = cx.debug_bounds("send-test").unwrap();
+        assert!(confirm.bottom() <= px(650.) && confirm.right() <= px(610.));
+        // Esc and Cancel close it, with the draft as it was and nothing saved.
         cx.simulate_keystrokes("escape");
         editor.read_with(cx, |e, _| {
             assert!(e.device_panel.is_none());
-            assert!(e.review);
             assert_eq!(e.draft.preview().len(), 2);
-            assert!(!e.data_root.path().join("demo/Recovery").exists());
+            assert!(!e.data_dir().join("Recovery").exists());
         });
+        show(cx, pending("example/approved.plist"));
+        assert_eq!(title(cx), "Return the extra icons to App Library?");
+        let confirm = cx.debug_bounds("send-test").unwrap();
+        assert!(confirm.right() <= px(610.));
+        click(cx, "cancel-send");
+        assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
+
+        // A backup made before an app came out of the App Library removes it again.
+        let mut current = phone();
+        let app = current.layout()[&List::Library][0];
+        current
+            .move_item(
+                app,
+                Position {
+                    list: List::Page(0),
+                    index: 2,
+                },
+            )
+            .unwrap();
+        show(
+            cx,
+            Pending {
+                before: Reading {
+                    device: "test".into(),
+                    source: current.materialize(),
+                    inspected: false,
+                },
+                draft: phone(),
+                restore: Some("example/before.plist".into()),
+            },
+        );
+        assert!(cx.debug_bounds("restore-removals").is_some());
+        assert!(cx.debug_bounds("send-test").is_some());
     }
 }
