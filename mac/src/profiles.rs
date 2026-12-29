@@ -71,8 +71,14 @@ impl Editor {
         let panel = self.profiles.as_mut().unwrap();
         let entry = &panel.entries[i];
         let (layout, folders) = entry.layout.as_ref().unwrap();
+        let revision = self.draft.revision();
         if self.draft.restore_folders(layout.clone(), folders).is_ok() {
-            let status = format!("Opened {} · ⌘Z to undo", entry.name);
+            // A profile equal to the draft is no edit, so there is nothing to undo.
+            let status = if self.draft.revision() == revision {
+                format!("{} matches the current layout", entry.name)
+            } else {
+                format!("Opened {} · ⌘Z to undo", entry.name)
+            };
             self.start(w, cx);
             self.status = status;
         } else {

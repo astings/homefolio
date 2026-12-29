@@ -110,6 +110,9 @@ impl Editor {
         let revision = self.draft.revision();
         self.connection.comparing = true;
         self.status = "Comparing with the iPhone…".into();
+        if cfg!(test) {
+            panic!("tests must not start a USB read: compare_iphone");
+        }
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -142,19 +145,41 @@ impl Editor {
         self.connection.busy = true;
         self.connection.ended = false;
         self.connection.notice = "Reading iPhone…";
+        if cfg!(test) {
+            panic!("tests must not start a USB read: read_usb");
+        }
         self.connection.session = Some(cx.spawn_in(window, async move |this, cx| {
             if let Err(message) = read_and_watch(&this, confirmed, force, cx).await {
-                let _ = this.update(cx, |editor, cx| {
-                    editor.connection.busy = false;
-                    editor.connection.ended = true;
-                    editor.connection.loading = None;
-                    editor.connection.after = None;
-                    editor.connection.notice = message;
-                    cx.notify();
+                let _ = this.update_in(cx, |editor, window, cx| {
+                    editor.read_ended(message, window, cx);
                 });
             }
         }));
         cx.notify();
+    }
+
+    // A read failed, asked or lost the phone, and the session with it. A write verified just
+    // before is still reported.
+    fn read_ended(&mut self, message: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.connection.busy = false;
+        self.connection.ended = true;
+        self.connection.loading = None;
+        self.connection.notice = message;
+        if let Some(done) = self.connection.after.take() {
+            self.status = done.into();
+        }
+        self.done_reading(window, cx);
+        cx.notify();
+    }
+
+    // A layout read from the phone replaces the draft. The page in view stays in view when
+    // the new layout has it.
+    fn install_read(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.active;
+        self.install(draft, window, cx);
+        if self.active != active {
+            self.jump(active, window, cx);
+        }
     }
 
     // Icons answered and requested while the loading indicator replaces the pages.
@@ -290,8 +315,9 @@ async fn read_and_watch(
             editor.connection.device = Some((phone.key.clone(), phone.label.clone()));
             let requests = snapshot.is_some();
             if let Some(snapshot) = snapshot {
-                editor.install(Draft::new(snapshot), window, cx);
+                editor.install_read(Draft::new(snapshot), window, cx);
             }
+            editor.done_reading(window, cx);
             if let Some(done) = editor.connection.after.take() {
                 editor.status = done.into();
             }
@@ -531,6 +557,7 @@ mod tests {
             assert!(matches!(
                 e.device_panel,
                 Some(crate::device::Panel::Stopped(
+                    _,
                     "The iPhone already has this layout. No restore is needed."
                 ))
             ));
@@ -545,6 +572,86 @@ mod tests {
             Value::from_reader_xml(&include_bytes!("../../tests/fixtures/phone.plist")[..])
                 .unwrap();
         Draft::new(Snapshot::parse(source).unwrap())
+    }
+
+    // The read that follows a verified write is what says so. The write is still reported
+    // when that read cannot start or does not land.
+    #[test]
+    fn a_verified_write_is_reported_whatever_happens_to_the_read_after_it() {
+        use crate::device::{Panel, READING};
+        use homefolio::recovery::{Reading, Report, Status, fixture};
+        let mut app = gpui::TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        editor.update_in(cx, |e, w, cx| {
+            e.connection.connect_fixture();
+            let read = Reading {
+                device: "test".into(),
+                source: fixture(),
+                inspected: true,
+            };
+            let verified = Panel::Result(
+                Box::new(Report {
+                    status: Status::Verified,
+                    approved: read.clone(),
+                    observed: Some(read),
+                    recording_error: None,
+                }),
+                None,
+            );
+            // Something else holds the connection, so no read can start and none will take
+            // a dialog down.
+            e.connection.busy = true;
+            e.device_panel = Some(Panel::Working("Applying to iPhone…"));
+            e.finish_device(Ok(verified), "iPhone updated", w, cx);
+            assert!(e.device_panel.is_none() && e.connection.after.is_none());
+            assert_eq!(e.status, "iPhone updated");
+
+            // The read fails. Its dialog comes down and the status says what the write did.
+            e.status.clear();
+            e.connection.after = Some("iPhone restored");
+            e.device_panel = Some(Panel::Working(READING));
+            e.read_ended("Unlock the iPhone and retry", w, cx);
+            assert!(e.device_panel.is_none() && e.connection.after.is_none());
+            assert!(!e.connection.busy() && !e.connection.ready());
+            assert_eq!(e.status, "iPhone restored");
+            assert_eq!(e.connection.notice(), "Unlock the iPhone and retry");
+
+            // A phone unplugged during a job ends the session and leaves the job's dialog.
+            e.device_panel = Some(Panel::Working("Applying to iPhone…"));
+            e.read_ended("Disconnected · Your changes are kept", w, cx);
+            assert!(matches!(e.device_panel, Some(Panel::Working(_))));
+
+            // The read asks, as after a restore over an edited draft.
+            e.status.clear();
+            e.connection.after = Some("iPhone restored");
+            e.device_panel = Some(Panel::Working(READING));
+            e.confirm_read = true;
+            e.read_ended("The iPhone's layout changed · Draft kept", w, cx);
+            assert!(e.confirm_read && e.device_panel.is_none());
+            assert_eq!(e.status, "iPhone restored");
+        });
+        // The question is on screen once the dialog is down.
+        cx.run_until_parked();
+        cx.update(|w, app| w.draw(app).clear(app));
+        assert!(cx.debug_bounds("keep-draft").is_some());
+    }
+
+    #[test]
+    fn a_read_keeps_the_page_in_view() {
+        let mut app = gpui::TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        editor.update_in(cx, |e, w, cx| {
+            e.install(sample(), w, cx);
+            e.jump(List::Page(1), w, cx);
+            assert_eq!(e.active, List::Page(1));
+            e.install_read(sample(), w, cx);
+            assert_eq!(e.active, List::Page(1));
+            // A layout without that page opens on its first.
+            let one = Snapshot::parse(homefolio::recovery::fixture()).unwrap();
+            assert!(!one.original().contains_key(&List::Page(1)));
+            e.install_read(Draft::new(one), w, cx);
+            assert_eq!(e.active, List::Page(0));
+        });
     }
 
     #[test]

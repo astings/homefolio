@@ -24,8 +24,9 @@ const TRUST: &str = "Unlock the iPhone and confirm trust in Finder, then retry";
 pub struct DeviceKey(String);
 
 impl DeviceKey {
-    /// For tests and screenshots of connected screens. No phone has this key, so every USB
-    /// call with it stops at the device check.
+    /// For tests and screenshots of connected screens. No phone has this key, so a call that
+    /// takes a key lists the USB devices through usbmuxd and then stops at the key check.
+    /// `read()` takes no key, so this does not protect against it.
     #[doc(hidden)]
     pub fn fixture() -> Self {
         Self("fixture".into())

@@ -347,9 +347,14 @@ impl Editor {
         if matches!(self.device_panel, Some(device::Panel::Working(_))) {
             return;
         }
+        let restore = matches!(self.device_panel, Some(device::Panel::Pending(..)));
         if self.rehearsal.take().is_some() || self.device_panel.take().is_some() {
             window.focus(&self.review_focus, cx);
             cx.notify();
+            // Cancel and Esc on the restore confirmation go back to the list it came from.
+            if restore {
+                self.open_device(window, cx);
+            }
             return;
         }
         if self.sharing {
@@ -938,12 +943,13 @@ impl Editor {
             window.remove_window();
             return;
         }
-        // The layout-changed dialog takes every key. Esc keeps the draft. Only a plain Return
-        // that is not held loads the iPhone, so a stray or repeated key replaces nothing.
+        // The layout-changed dialog takes every key. Esc keeps the draft. It can appear while
+        // you type, so only ⌘Return that is not held loads the iPhone: Return alone, a repeat
+        // or another modifier replaces nothing.
         if self.confirm_read {
             match k {
                 "escape" => self.keep_draft(window, cx),
-                "enter" if !event.is_held && !key.modifiers.modified() => {
+                "enter" if !event.is_held && key.modifiers == gpui::Modifiers::command() => {
                     self.read_usb(true, window, cx)
                 }
                 _ => {}

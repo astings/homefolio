@@ -1297,7 +1297,6 @@ pub(super) fn headline(changes: usize, lists: &[String]) -> String {
 
 // A single click, or Space on the focused button. Return alone never applies, and a double
 // click counts once.
-#[cfg(any(debug_assertions, test))]
 pub(super) fn deliberate(event: &ClickEvent) -> bool {
     event.click_count() <= 1
         && !matches!(event, ClickEvent::Keyboard(key) if key.button == gpui::KeyboardButton::Enter)
@@ -2250,11 +2249,13 @@ impl Editor {
                             .on_click(cx.listener(|this, _, w, cx| this.keep_draft(w, cx))),
                     )
                     .child(
-                        // Return's button holds the focus, so the editor still gets the keys.
-                        accent(button("load-iphone-layout", "Load iPhone Layout"))
+                        // ⌘Return's button holds the focus, so the editor still gets the keys.
+                        accent(button("load-iphone-layout", "Load iPhone Layout  ⌘↩"))
                             .track_focus(&self.review_focus)
+                            .aria_label("Load iPhone Layout")
+                            .aria_keyshortcuts("Meta+Enter")
                             .on_click(cx.listener(|this, event: &ClickEvent, w, cx| {
-                                if event.click_count() <= 1 {
+                                if deliberate(event) {
                                     this.read_usb(true, w, cx);
                                 }
                             })),

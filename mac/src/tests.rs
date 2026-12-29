@@ -15,6 +15,27 @@ fn settle(cx: &mut VisualTestContext) {
     draw(cx);
 }
 
+// A key pressed and released. GPUI presses a focused button on the release.
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    cx.simulate_keystrokes(key);
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse(key).unwrap(),
+    });
+}
+
+// A key that repeats because it is held down.
+fn held(key: &'static str) -> KeyDownEvent {
+    KeyDownEvent {
+        keystroke: gpui::Keystroke::parse(key).unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    }
+}
+
+// From the toolbar's Review button, which holds the focus when the sheet opens, back to the
+// sheet's Apply button. `return_alone_never_applies` shows that this gets there.
+const TO_APPLY: &str = "shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab";
+
 #[test]
 fn keyboard_finds_moves_reviews_and_undoes_while_icons_load() {
     let mut app = TestAppContext::single();
@@ -1289,16 +1310,7 @@ fn the_layout_changed_dialog_keeps_the_draft_on_esc_and_on_keep_draft() {
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
     draw(cx);
-    // One edit: Camera moves to an empty cell and nothing else shifts.
-    editor.update_in(cx, |e, window, cx| {
-        let page = List::Page(0);
-        let ids = &e.draft.layout()[&page];
-        let index = ids.iter().rposition(|id| id.is_gap()).unwrap();
-        let camera = e.item(found(e, "Camera")).unwrap();
-        e.select(camera, cx);
-        e.activate(Position { list: page, index }, false, false, window, cx);
-        assert_eq!(e.draft.preview().len(), 1);
-    });
+    editor.update_in(cx, move_camera);
     // The state a read leaves when the iPhone's layout differs from an edited draft's. No
     // read runs here: the answers under test never start one.
     let ask = |cx: &mut VisualTestContext| {
@@ -1318,6 +1330,15 @@ fn the_layout_changed_dialog_keeps_the_draft_on_esc_and_on_keep_draft() {
     editor.read_with(cx, |e, _| {
         assert!(e.confirm_read && !e.review);
         assert_eq!(e.read_loss(), "Loading it replaces 1 unsaved change.");
+    });
+    // It can appear while you type, so Return alone, a repeat of ⌘Return and ⇧⌘Return load
+    // nothing. A click and ⌘Return do, by reading the iPhone, so neither is sent here.
+    press(cx, "enter");
+    cx.simulate_event(held("cmd-enter"));
+    cx.simulate_keystrokes("cmd-shift-enter");
+    editor.read_with(cx, |e, _| {
+        assert!(e.confirm_read && !e.connection.busy());
+        assert_eq!(e.draft.preview().len(), 1);
     });
     cx.simulate_keystrokes("escape");
     draw(cx);
@@ -2019,6 +2040,19 @@ fn discard_is_one_edit_that_undo_brings_back() {
     });
 }
 
+// One edit that Apply would send: Camera moves to an empty cell and nothing else shifts, so
+// the icon order changes.
+fn move_camera(e: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
+    let page = List::Page(0);
+    let ids = &e.draft.layout()[&page];
+    let index = ids.iter().rposition(|id| id.is_gap()).unwrap();
+    let camera = e.item(found(e, "Camera")).unwrap();
+    e.select(camera, cx);
+    e.activate(Position { list: page, index }, false, false, window, cx);
+    assert_eq!(e.draft.preview().len(), 1);
+    assert_ne!(e.draft.materialize(), *e.draft.snapshot().source());
+}
+
 // A change iOS does not keep: the last icon of page 1 moves to that page's last empty cell.
 // The icon order is the same, so a test that presses Apply by mistake stops before any USB call.
 fn move_into_empty_space(e: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
@@ -2197,7 +2231,7 @@ fn the_sheet_offers_apply_only_when_the_phone_is_ready() {
 #[cfg(debug_assertions)]
 #[test]
 fn return_alone_never_applies() {
-    use gpui::{ClickEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Keystroke};
+    use gpui::{ClickEvent, KeyboardButton, KeyboardClickEvent};
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
     draw(cx);
@@ -2208,18 +2242,19 @@ fn return_alone_never_applies() {
     cx.simulate_keystrokes("cmd-i");
     draw(cx);
     assert!(editor.read_with(cx, |e, _| e.review && e.apply_offered()));
-    // GPUI presses a focused button when Return is released, so send both halves.
-    cx.simulate_keystrokes("enter");
-    cx.update(|w, app| {
-        w.dispatch_event(
-            gpui::PlatformInput::KeyUp(KeyUpEvent {
-                keystroke: Keystroke::parse("enter").unwrap(),
-            }),
-            app,
-        );
+    // Return on the focused Apply button is not a press. Space is. This change stops before
+    // USB, which shows where the focus was.
+    cx.simulate_keystrokes(TO_APPLY);
+    press(cx, "enter");
+    assert!(editor.read_with(cx, |e, _| e.review && e.device_panel.is_none()));
+    press(cx, "space");
+    editor.read_with(cx, |e, _| {
+        assert!(matches!(e.device_panel, Some(device::Panel::Stopped(..))));
     });
+    // Nor does Return apply from the toolbar's button, where the focus starts.
+    cx.simulate_keystrokes("escape");
+    press(cx, "enter");
     assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
-    // Nor does Return on the focused Apply button. Space and a single click do.
     let key = |button| {
         ClickEvent::Keyboard(KeyboardClickEvent {
             button,
@@ -2228,6 +2263,53 @@ fn return_alone_never_applies() {
     };
     assert!(!board::deliberate(&key(KeyboardButton::Enter)));
     assert!(board::deliberate(&key(KeyboardButton::Space)));
+}
+
+// The change here would be sent, so a key or click that applies by mistake starts the job,
+// which panics in a test before any USB call.
+#[cfg(debug_assertions)]
+#[test]
+fn a_repeated_or_shifted_shortcut_and_a_second_click_never_apply() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    editor.update_in(cx, |e, window, cx| {
+        move_camera(e, window, cx);
+        e.connection.connect_fixture();
+        assert!(e.approve().is_ok());
+    });
+    cx.simulate_keystrokes("cmd-i");
+    draw(cx);
+    let offered = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |e, _| {
+            assert!(e.review && e.apply_offered() && e.device_panel.is_none());
+            assert_eq!(e.draft.preview().len(), 1);
+        });
+    };
+    offered(cx);
+    // Only ⌘Return itself is the shortcut, once.
+    cx.simulate_event(held("cmd-enter"));
+    cx.simulate_keystrokes("cmd-shift-enter");
+    offered(cx);
+    cx.simulate_keystrokes(TO_APPLY);
+    press(cx, "enter");
+    offered(cx);
+    // A double click counts once. Its first click would apply, so only the second is sent.
+    let position = cx.debug_bounds("apply-iphone").expect("Apply").center();
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position,
+        modifiers: Default::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position,
+        modifiers: Default::default(),
+        click_count: 2,
+    });
+    offered(cx);
 }
 
 #[cfg(debug_assertions)]
@@ -2247,7 +2329,7 @@ fn a_change_that_only_moves_empty_space_stops_before_usb() {
         draw(cx);
         // Nothing left the Mac: the job never started and no backup folder was made.
         editor.read_with(cx, |e, _| {
-            let Some(device::Panel::Stopped(why)) = &e.device_panel else {
+            let Some(device::Panel::Stopped(_, why)) = &e.device_panel else {
                 panic!("expected a stop before USB");
             };
             assert_eq!(
@@ -2363,6 +2445,8 @@ fn result_screens_name_one_next_step() {
             None,
         )
     };
+    // A result that is shown ends the session: Apply could only stop on the changed phone.
+    let ended = |cx: &mut VisualTestContext| editor.read_with(cx, |e, _| !e.connection.ready());
     finish(cx, Ok(result(Status::Different("iconState"), None)));
     dialog(
         cx,
@@ -2370,6 +2454,7 @@ fn result_screens_name_one_next_step() {
         &["view-backups", "load-iphone"],
     );
     assert!(cx.debug_bounds("check-iphone-again").is_none());
+    assert!(ended(cx));
     closed(cx);
     finish(cx, Ok(result(Status::Unknown("Send timed out"), None)));
     dialog(
@@ -2378,19 +2463,23 @@ fn result_screens_name_one_next_step() {
         &["view-backups", "check-iphone-again"],
     );
     assert!(cx.debug_bounds("load-iphone").is_none());
+    assert!(ended(cx));
     closed(cx);
     show(cx, result(Status::Verified, Some("Cannot write")));
     dialog(cx, "iPhone updated", &["load-iphone"]);
     assert!(cx.debug_bounds("view-backups").is_none());
     assert!(cx.debug_bounds("check-iphone-again").is_none());
     closed(cx);
-    // A stop offers a read only when the phone is no longer what was read.
+    // A stop offers a read only when the phone is no longer what was read. That one ends the
+    // session too. A shelf to empty does not.
     finish(cx, Err("iconState"));
     dialog(cx, "Nothing was sent", &["close-stopped", "load-iphone"]);
+    assert!(ended(cx));
     closed(cx);
-    show(cx, device::Panel::Stopped("Nonempty shelf"));
+    finish(cx, Err("Nonempty shelf"));
     dialog(cx, "Nothing was sent", &["close-stopped"]);
     assert!(cx.debug_bounds("load-iphone").is_none());
+    assert!(!ended(cx));
     let close = cx.debug_bounds("close-stopped").unwrap();
     cx.simulate_click(close.center(), Default::default());
     assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));

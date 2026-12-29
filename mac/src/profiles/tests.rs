@@ -186,10 +186,23 @@ fn keyboard_selects_and_opens_a_profile() {
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
-    editor.read_with(cx, |e, _| {
+    let revision = editor.read_with(cx, |e, _| {
         assert!(e.profiles.is_none() && e.draft.preview().is_empty());
         assert_eq!(e.status, "Opened saved · ⌘Z to undo");
+        e.draft.revision()
     });
+    // Opening it again changes nothing. The status says so, and there is no new step to undo.
+    cx.simulate_keystrokes("cmd-p tab tab enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(e.profiles.is_none());
+        assert_eq!(e.status, "saved matches the current layout");
+        assert_eq!(e.draft.revision(), revision);
+    });
+    cx.simulate_keystrokes("cmd-z");
+    editor.read_with(cx, |e, _| assert_eq!(e.draft.preview().len(), 2));
 }
 
 #[test]

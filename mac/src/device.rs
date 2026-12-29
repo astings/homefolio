@@ -23,6 +23,10 @@ const BACKUPS_NOTE: &str = "Backups stay on this Mac, unencrypted. They hold you
 const UNCHANGED: &str = "No change to send. USB records icon order but omits empty cells.";
 // A fresh read after an unknown result found another layout.
 const DIFFERS: &str = "The iPhone differs from what was sent.";
+// Heads a stopped Apply, Restore or restore check.
+const NOT_SENT: &str = "Nothing was sent";
+// Heads the dialog that stays up while the phone is read again after a verified write.
+pub(super) const READING: &str = "Reading iPhone…";
 
 pub(super) struct Pending {
     before: Reading,
@@ -124,7 +128,8 @@ impl Pending {
 pub(super) enum Panel {
     // A job is running, under this heading.
     Working(&'static str),
-    Stopped(&'static str),
+    // A job did not run or did not finish: its heading and the reason.
+    Stopped(&'static str, &'static str),
     Copies {
         paths: Vec<Backup>,
         index: usize,
@@ -256,6 +261,22 @@ fn selected_copy(paths: Vec<Backup>, index: usize, device: &str) -> Panel {
     }
 }
 
+// Back Up Now: saves what was read and selects its row.
+fn back_up(read: Check<Reading>, root: &Path) -> Panel {
+    read.and_then(|read| {
+        let dir = new_directory(root)?;
+        let path = dir.join("before.plist");
+        read.save(&path)?;
+        let files = copies(root)?;
+        let index = files
+            .iter()
+            .position(|backup| backup.path == path)
+            .ok_or("Cannot find the new backup.")?;
+        Ok(selected_copy(files, index, &read.device))
+    })
+    .unwrap_or_else(|why| Panel::Stopped("Backup not saved", why))
+}
+
 fn new_directory(root: &Path) -> Check<PathBuf> {
     recovery::copies_dir(root).map_err(|_| "Cannot create the backups folder.")
 }
@@ -360,7 +381,8 @@ impl Editor {
         let panel =
             copies(&self.data_dir().join("Recovery")).map(|files| selected_copy(files, 0, &id));
         self.full_layout = false;
-        self.device_panel = Some(panel.unwrap_or_else(Panel::Stopped));
+        self.device_panel =
+            Some(panel.unwrap_or_else(|why| Panel::Stopped("Can't open Backups", why)));
         w.focus(&self.review_focus, cx);
         cx.notify();
     }
@@ -399,7 +421,7 @@ impl Editor {
                 );
             }
             Err(error) => {
-                self.device_panel = Some(Panel::Stopped(error));
+                self.device_panel = Some(Panel::Stopped(NOT_SENT, error));
                 w.focus(&self.review_focus, cx);
                 cx.notify();
             }
@@ -429,6 +451,9 @@ impl Editor {
         self.device_panel = Some(Panel::Working(label));
         w.focus(&self.review_focus, cx);
         cx.notify();
+        if cfg!(test) {
+            panic!("tests must not start a USB job: run_device");
+        }
         cx.spawn_in(w, async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -439,8 +464,8 @@ impl Editor {
         .detach();
     }
 
-    // A verified and saved result needs no screen: the sheets close and the phone, which now
-    // holds the draft's layout, is read again. Anything else is shown.
+    // A verified and saved result needs no screen: the phone, which now holds the draft's
+    // layout, is read again and the status says `done`. Anything else is shown.
     pub(super) fn finish_device(
         &mut self,
         result: Check<Panel>,
@@ -448,15 +473,41 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = result.unwrap_or_else(Panel::Stopped);
+        let panel = result.unwrap_or_else(|why| Panel::Stopped(NOT_SENT, why));
         if matches!(&panel, Panel::Result(report, None) if outcome(report) == Outcome::Finished) {
-            // A read that cannot start would leave `after` for a later one.
-            if !self.connection.busy() {
+            if self.connection.busy() {
+                // No read can start, so nothing would take a dialog down or say `done` later.
+                self.device_panel = None;
+                self.jump(self.active, w, cx);
+                self.status = done.into();
+            } else {
+                // The dialog stays up until the read lands, so no edit is made against the
+                // layout the phone no longer holds.
                 self.connection.after = Some(done);
+                self.device_panel = Some(Panel::Working(READING));
+                self.read_usb(false, w, cx);
             }
-            self.load_iphone(w, cx);
         } else {
+            // Apply could only stop again once the phone has changed or a result is shown, so
+            // the session ends and the toolbar offers Read iPhone.
+            self.connection.ended |= match &panel {
+                Panel::Stopped(_, why) => stale(why),
+                Panel::Result(..) => true,
+                _ => false,
+            };
             self.device_panel = Some(panel);
+            cx.notify();
+        }
+    }
+
+    // The dialog a verified write keeps up comes down once the phone is read again, and the
+    // keyboard goes back to the page. A job's own dialog stays.
+    pub(super) fn done_reading(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.device_panel, Some(Panel::Working(READING))) {
+            self.device_panel = None;
+            if !self.modal() && !self.review {
+                self.jump(self.active, w, cx);
+            }
             cx.notify();
         }
     }
@@ -568,7 +619,7 @@ impl Editor {
         let review = match pending.check(&key.recovery_id(label), &self.draft) {
             Ok(review) => review,
             Err(error) => {
-                self.device_panel = Some(Panel::Stopped(error));
+                self.device_panel = Some(Panel::Stopped(NOT_SENT, error));
                 cx.notify();
                 return;
             }
@@ -641,7 +692,7 @@ impl Panel {
     pub(super) fn title(&self) -> &'static str {
         match self {
             Self::Working(label) => label,
-            Self::Stopped(_) => "Nothing was sent",
+            Self::Stopped(heading, _) => heading,
             Self::Copies { .. } => "Backups",
             Self::Pending(pending, _) if pending.extra_page() => {
                 "Return the extra icons to App Library?"
@@ -671,7 +722,7 @@ impl Panel {
         };
         match self {
             Self::Working(_) => body.child("Keep the iPhone unlocked and connected."),
-            Self::Stopped(why) => body
+            Self::Stopped(_, why) => body
                 .debug_selector(|| "nothing-sent".into())
                 .child(
                     div()
@@ -697,16 +748,7 @@ impl Panel {
                 let body = body.flex_1().child(row().flex_none().child(
                     button("backup-iphone", "Back Up Now").on_click(cx.listener(|e, _, w, cx| {
                         e.run_device("Saving backup…", "", w, cx, |key, label, root| {
-                            let read = usb::recovery_read(&key, &label)?;
-                            let dir = new_directory(&root)?;
-                            let path = dir.join("before.plist");
-                            read.save(&path)?;
-                            let files = copies(&root)?;
-                            let index = files
-                                .iter()
-                                .position(|backup| backup.path == path)
-                                .ok_or("Cannot find the new backup.")?;
-                            Ok(selected_copy(files, index, &read.device))
+                            Ok(back_up(usb::recovery_read(&key, &label), &root))
                         });
                     })),
                 ));
@@ -844,7 +886,7 @@ impl Panel {
                             ))
                             .on_click(cx.listener(
                                 |e, event: &gpui::ClickEvent, w, cx| {
-                                    if event.click_count() <= 1 {
+                                    if board::deliberate(event) {
                                         e.confirm_device(w, cx);
                                     }
                                 },
@@ -1386,7 +1428,8 @@ mod tests {
         assert!(cx.debug_bounds("layout-reference").is_some());
         let confirm = cx.debug_bounds("send-test").unwrap();
         assert!(confirm.bottom() <= px(650.) && confirm.right() <= px(610.));
-        // Esc and Cancel close it, with the draft as it was and nothing saved.
+        // No phone has been read, so there is no list to go back to: Esc and Cancel close it,
+        // with the draft as it was and nothing saved.
         cx.simulate_keystrokes("escape");
         editor.read_with(cx, |e, _| {
             assert!(e.device_panel.is_none());
@@ -1426,5 +1469,133 @@ mod tests {
         );
         assert!(cx.debug_bounds("restore-removals").is_some());
         assert!(cx.debug_bounds("send-test").is_some());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_restore_takes_a_deliberate_press_and_cancelling_returns_to_backups() {
+        let mut app = gpui::TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, app| w.draw(app).clear(app));
+        };
+        // The state a checked Restore… leaves. The backup is of a phone other than the one
+        // read, so a press on Restore stops at the device check, before any job.
+        let confirm = |cx: &mut gpui::VisualTestContext| {
+            editor.update_in(cx, |e, w, cx| {
+                e.connection.connect_fixture();
+                e.device_panel = Some(Panel::Pending(
+                    Box::new(Pending {
+                        before: Reading {
+                            device: "test".into(),
+                            source: fixture(),
+                            inspected: false,
+                        },
+                        draft: phone(),
+                        restore: Some("example/before.plist".into()),
+                    }),
+                    "2 hours ago · Before a change".into(),
+                ));
+                w.focus(&e.review_focus, cx);
+                cx.notify();
+            });
+            draw(cx);
+        };
+        // GPUI presses a focused button when the key is released.
+        let press = |cx: &mut gpui::VisualTestContext, key: &'static str| {
+            cx.simulate_keystrokes(key);
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap(),
+            });
+            draw(cx);
+        };
+        let backups = |cx: &mut gpui::VisualTestContext| {
+            assert!(cx.debug_bounds("no-backups").is_some());
+            editor.read_with(cx, |e, _| {
+                assert!(matches!(e.device_panel, Some(Panel::Copies { .. })));
+            });
+        };
+        // Tab goes to Show layout, Cancel, then Restore. Return there is not a press. Space is.
+        confirm(cx);
+        cx.simulate_keystrokes("tab tab tab");
+        press(cx, "enter");
+        editor.read_with(cx, |e, _| {
+            assert!(matches!(e.device_panel, Some(Panel::Pending(..))));
+        });
+        press(cx, "space");
+        editor.read_with(cx, |e, _| {
+            assert!(matches!(
+                e.device_panel,
+                Some(Panel::Stopped("Nothing was sent", "Device"))
+            ));
+        });
+        // Closing a stop closes it.
+        let close = cx.debug_bounds("close-stopped").expect("Close");
+        cx.simulate_click(close.center(), Default::default());
+        assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
+        // Esc and Cancel go from the confirmation back to the list it came from. Esc there
+        // closes Backups.
+        confirm(cx);
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        backups(cx);
+        confirm(cx);
+        let cancel = cx.debug_bounds("cancel-send").expect("Cancel");
+        cx.simulate_click(cancel.center(), Default::default());
+        draw(cx);
+        backups(cx);
+        cx.simulate_keystrokes("escape");
+        assert!(editor.read_with(cx, |e, _| e.device_panel.is_none()));
+    }
+
+    #[test]
+    fn a_stop_is_headed_by_what_did_not_happen() {
+        let mut app = gpui::TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        let title = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |e, _| e.device_panel.as_ref().unwrap().title())
+        };
+        // Apply, Restore and the restore check stop before anything is sent.
+        editor.update_in(cx, |e, w, cx| {
+            e.connection.connect_fixture();
+            e.finish_device(Err("Send failed"), "iPhone updated", w, cx);
+        });
+        assert_eq!(title(cx), "Nothing was sent");
+        // Back Up Now saves what a read returns and selects it, or says it saved nothing.
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("Recovery");
+        let failed = back_up(Err("USB connection lost"), &root);
+        assert!(matches!(failed, Panel::Stopped(_, "USB connection lost")));
+        assert_eq!(failed.title(), "Backup not saved");
+        assert!(!root.exists());
+        let read = Reading {
+            device: "test".into(),
+            source: fixture(),
+            inspected: false,
+        };
+        let Panel::Copies {
+            paths,
+            index: 0,
+            layout: Ok(_),
+            ..
+        } = back_up(Ok(read), &root)
+        else {
+            panic!("expected the new backup, selected");
+        };
+        assert_eq!(paths.len(), 1);
+        // A backups folder that cannot be listed.
+        editor.update_in(cx, |e, w, cx| {
+            e.device_panel = None;
+            fs::create_dir_all(e.data_dir()).unwrap();
+            fs::write(e.data_dir().join("Recovery"), "").unwrap();
+            e.open_backups(w, cx);
+        });
+        assert_eq!(title(cx), "Can't open Backups");
+        // Every stop is the same screen.
+        cx.run_until_parked();
+        cx.update(|w, app| w.draw(app).clear(app));
+        assert!(cx.debug_bounds("nothing-sent").is_some());
+        assert!(cx.debug_bounds("close-stopped").is_some());
     }
 }
