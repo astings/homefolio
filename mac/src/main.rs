@@ -703,6 +703,17 @@ impl Editor {
         );
     }
 
+    // A move, an undo or a redo never opens a folder: for a place inside a closed one, focus
+    // goes to the folder's tile.
+    fn resting(&self, at: Position) -> Position {
+        match at.list {
+            List::Folder(id, _) if self.open.is_none_or(|open| open.0 != id) => {
+                locate(&self.draft, id)
+            }
+            _ => at,
+        }
+    }
+
     fn commit_move(
         &mut self,
         edit: impl FnOnce(&mut Draft, &[PlacementId]) -> Result<(), Error>,
@@ -719,13 +730,7 @@ impl Editor {
             Ok(()) => {
                 // A swap or a displacing widget can leave the item at another index.
                 let at = locate(&self.draft, first);
-                // A move never opens a folder: into a closed one, focus goes to its tile.
-                let focus = match at.list {
-                    List::Folder(id, _) if self.open.is_none_or(|open| open.0 != id) => {
-                        locate(&self.draft, id)
-                    }
-                    _ => at,
-                };
+                let focus = self.resting(at);
                 self.clear(window, cx);
                 self.sync_slots(cx);
                 self.go(focus, window, cx);
@@ -869,7 +874,7 @@ impl Editor {
         // Undoing a new folder removes the focused tile itself.
         let layout = self.draft.layout();
         if let Some(id) = focused.filter(|id| layout.values().any(|ids| ids.contains(id))) {
-            self.go(locate(&self.draft, id), window, cx);
+            self.go(self.resting(locate(&self.draft, id)), window, cx);
         } else {
             self.jump(self.active, window, cx);
         }

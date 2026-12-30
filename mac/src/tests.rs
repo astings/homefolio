@@ -1882,6 +1882,78 @@ fn resting_on_a_folder_previews_it_and_holding_a_dragged_app_over_it_keeps_it_cl
     });
 }
 
+#[test]
+fn undo_and_redo_leave_a_closed_folder_closed_and_focus_its_tile() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(Editor::new);
+    draw(cx);
+    let tile = Position {
+        list: List::Page(0),
+        index: 0,
+    };
+    // Take Tickets out of the open folder to a free cell, close the folder, focus Tickets.
+    cx.simulate_keystrokes("1 enter space");
+    let (folder, tickets, cell) = editor.update_in(cx, |e, window, cx| {
+        let folder = travel(e);
+        let tickets = e.draft.layout()[&List::Folder(folder, 0)][0];
+        assert_eq!(e.selected, [tickets]);
+        let page = &e.draft.layout()[&tile.list];
+        let cell = Position {
+            index: page.iter().position(|id| id.is_gap()).unwrap(),
+            ..tile
+        };
+        e.place(cell, window, cx);
+        (folder, tickets, cell)
+    });
+    cx.simulate_keystrokes("escape");
+    editor.update_in(cx, |e, window, cx| {
+        assert_eq!(e.open, None);
+        assert_eq!(e.item(cell), Some(tickets));
+        e.go(cell, window, cx);
+    });
+    cx.simulate_keystrokes("cmd-z");
+    editor.update_in(cx, |e, window, _| {
+        assert_eq!(locate(&e.draft, tickets).list, List::Folder(folder, 0));
+        assert_eq!(e.open, None);
+        assert_eq!(e.focused(window), Some(tile));
+        assert_eq!(e.status, "Undid the last change");
+    });
+
+    // Redo puts a focused app back into a closed folder the same way.
+    let maps = editor.update_in(cx, |e, window, cx| {
+        let maps = e.draft.layout()[&List::Page(0)][2];
+        let last = List::Folder(folder, 1);
+        e.selected = vec![maps];
+        let end = Position {
+            list: last,
+            index: e.draft.layout()[&last].len(),
+        };
+        e.place(end, window, cx);
+        assert_eq!(locate(&e.draft, maps).list, last);
+        maps
+    });
+    cx.simulate_keystrokes("cmd-z");
+    editor.update_in(cx, |e, window, cx| {
+        let back = locate(&e.draft, maps);
+        assert_eq!(back.list, List::Page(0));
+        e.go(back, window, cx);
+    });
+    cx.simulate_keystrokes("cmd-shift-z");
+    editor.update_in(cx, |e, window, _| {
+        assert_eq!(locate(&e.draft, maps).list, List::Folder(folder, 1));
+        assert_eq!(e.open, None);
+        assert_eq!(e.focused(window), Some(tile));
+    });
+
+    // In an open folder, focus still follows the focused app inside the drawer.
+    cx.simulate_keystrokes("enter cmd-z cmd-shift-z");
+    editor.update_in(cx, |e, window, _| {
+        assert_eq!(e.open, Some((folder, 0)));
+        assert_eq!(e.focused(window), Some(locate(&e.draft, tickets)));
+        assert_eq!(locate(&e.draft, tickets).list, List::Folder(folder, 0));
+    });
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn the_toolbar_offers_one_primary_action_per_connection_state() {
