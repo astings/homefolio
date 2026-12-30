@@ -102,7 +102,8 @@ impl Editor {
             genres: load_choices(&self.data_dir().join("genres.plist")).unwrap_or_default(),
             lookup: None,
             destinations: BTreeMap::new(),
-            new_folders: false,
+            // A phone has no destinations yet, so start with the choice that needs none.
+            new_folders: self.connection.live(),
             unpack: false,
             editing: None,
             message: String::new(),
@@ -1099,12 +1100,18 @@ mod tests {
             assert_eq!(category("Books"), ("Entertainment", "Example"));
             assert_eq!(category("Studio"), ("", "Uncategorized"));
             assert!(e.lookup_ids().is_empty());
+            // The demo has destinations, so it starts on pages.
+            assert!(!e.organizer.as_ref().unwrap().new_folders);
         });
 
-        // A phone has no examples, and its own files.
+        // A phone has no examples, and its own files. It has no destinations either, so it
+        // starts on new folders.
         cx.simulate_keystrokes("escape 8");
         editor.update(cx, |e, _| e.connection.connect_fixture());
         cx.simulate_keystrokes("cmd-o");
+        editor.read_with(cx, |e, _| {
+            assert!(e.organizer.as_ref().unwrap().new_folders)
+        });
         editor.update(cx, |e, cx| {
             e.organizer.as_mut().unwrap().area = Area::Page;
             cx.notify();

@@ -1857,13 +1857,27 @@ fn resting_on_a_folder_previews_it_and_holding_a_dragged_app_over_it_keeps_it_cl
         assert!(cx.debug_bounds("folder-peek").is_none());
     }
     assert!(cx.debug_bounds("drop-add").is_some());
-    // The drop adds Camera to the folder's last page.
+    // The drop adds Camera to the folder's last page. The folder stays closed and takes focus.
     cx.simulate_mouse_up(lower, left, mods);
+    draw(cx);
     editor.read_with(cx, |e, _| {
         assert_eq!(e.draft.layout()[&List::Page(0)][3], PlacementId::GAP);
         assert_eq!(
             e.draft.layout()[&List::Folder(folder, 1)].last(),
             Some(&camera)
+        );
+        assert_eq!(e.open, None);
+        assert!(e.status.starts_with("Camera moved to "), "{}", e.status);
+    });
+    assert!(cx.debug_bounds("folder-panel").is_none());
+    cx.update(|window, cx| {
+        let focused = editor.read(cx).focused(window);
+        assert_eq!(
+            focused,
+            Some(Position {
+                list: List::Page(0),
+                index: 0
+            })
         );
     });
 }

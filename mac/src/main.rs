@@ -719,9 +719,16 @@ impl Editor {
             Ok(()) => {
                 // A swap or a displacing widget can leave the item at another index.
                 let at = locate(&self.draft, first);
+                // A move never opens a folder: into a closed one, focus goes to its tile.
+                let focus = match at.list {
+                    List::Folder(id, _) if self.open.is_none_or(|open| open.0 != id) => {
+                        locate(&self.draft, id)
+                    }
+                    _ => at,
+                };
                 self.clear(window, cx);
                 self.sync_slots(cx);
-                self.go(at, window, cx);
+                self.go(focus, window, cx);
                 self.status = format!("{label} moved to {}", self.location(at));
             }
             Err(error) => {

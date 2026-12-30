@@ -73,25 +73,35 @@ pub(crate) fn fetch(ids: &[String]) -> (BTreeMap<String, String>, bool) {
             |output| region(&String::from_utf8_lossy(&output.stdout)),
         );
     let ids: Vec<_> = ids.iter().filter(|id| sendable(id)).cloned().collect();
+    let mut country = country.as_str();
     let mut genres = BTreeMap::new();
     for batch in ids.chunks(BATCH) {
-        // Separate arguments, no shell. Each value follows its own `name=`, so curl reads
-        // none of it as an option or a file.
-        let answer = Command::new("/usr/bin/curl")
-            .args(["-sS", "--fail", "--max-time", "20", "--proto", "=https"])
-            .args(["--get", "https://itunes.apple.com/lookup"])
-            .args(["--data-urlencode", &format!("bundleId={}", batch.join(","))])
-            .args(["--data-urlencode", &format!("country={country}")])
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .and_then(|output| parse(&String::from_utf8_lossy(&output.stdout), batch));
+        // Apple refuses a country that is no storefront, so a refusal is asked once more
+        // with "us", which the later requests keep.
+        let answer = ask(batch, country).or_else(|| {
+            (country != "us").then(|| country = "us");
+            ask(batch, country)
+        });
         match answer {
             Some(found) => genres.extend(found),
             None => return (genres, false),
         }
     }
     (genres, true)
+}
+
+// One request. Separate arguments, no shell. Each value follows its own `name=`, so curl
+// reads none of it as an option or a file.
+fn ask(batch: &[String], country: &str) -> Option<BTreeMap<String, String>> {
+    let output = Command::new("/usr/bin/curl")
+        .args(["-sS", "--fail", "--max-time", "20", "--proto", "=https"])
+        .args(["--get", "https://itunes.apple.com/lookup"])
+        .args(["--data-urlencode", &format!("bundleId={}", batch.join(","))])
+        .args(["--data-urlencode", &format!("country={country}")])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    parse(&String::from_utf8_lossy(&output.stdout), batch)
 }
 
 #[cfg(test)]
