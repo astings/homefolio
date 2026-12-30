@@ -66,7 +66,8 @@ pub(super) fn folder_groups(
 
 /// A copy of the draft with the folders on the pages in scope emptied onto those pages.
 /// A folder that holds a protected app stays. Under `Scope::All` the apps that find no cell
-/// go to new last pages. A selection or a folder page has nothing to unpack.
+/// on their page take the free cells of the other pages, in page order, and only then new
+/// last pages. A selection or a folder page has nothing to unpack.
 pub(super) fn unpacked(draft: &Draft, scope: Scope) -> Result<Draft, Error> {
     let mut copy = draft.clone();
     let only = match scope {
@@ -98,8 +99,23 @@ pub(super) fn unpacked(draft: &Draft, scope: Scope) -> Result<Draft, Error> {
     }
     let mut next = copy.layout().clone();
     next.get_mut(&List::Shelf).expect("shelf").truncate(parked);
+    let mut over = over.into_iter();
+    for (_, ids) in next
+        .iter_mut()
+        .filter(|(list, _)| matches!(list, List::Page(_)))
+    {
+        // A cell before a protected record stays free: an app there would change the record's
+        // place among the page's items.
+        let fixed = |id: &PlacementId| !id.is_gap() && !draft.snapshot().movable(*id);
+        let from = ids.iter().rposition(fixed).map_or(0, |at| at + 1);
+        let free = ids[from..].iter_mut().filter(|id| id.is_gap());
+        for (cell, app) in free.zip(over.by_ref()) {
+            *cell = app;
+        }
+    }
+    let rest: Vec<_> = over.collect();
     let (columns, rows) = draft.snapshot().grid(List::Page(0));
-    for (extra, apps) in over.chunks(columns * rows).enumerate() {
+    for (extra, apps) in rest.chunks(columns * rows).enumerate() {
         next.insert(List::Page(copy.page_count() + extra), apps.to_vec());
     }
     copy.replace_layout(next)?;
@@ -476,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn unpacking_a_full_page_refuses_that_page_and_adds_a_last_page_for_all_pages() {
+    fn unpacking_a_full_page_refuses_that_page_and_all_pages_uses_a_free_cell_elsewhere() {
         let mut draft = sample::load();
         let full = List::Page(3);
         let apps = [draft.layout()[&full][0], draft.layout()[&full][1]];
@@ -499,20 +515,93 @@ mod tests {
             unpacked(&draft, Scope::Page(full)).err(),
             Some(Error::Overflow(full))
         );
+        // All pages: the app that finds no cell on its page takes the first free cell of the
+        // other pages, and nothing else moves.
         let pages = draft.page_count();
         let copy = unpacked(&draft, Scope::All).unwrap();
         assert_eq!(draft.layout(), &before);
-        assert_eq!(copy.page_count(), pages + 1);
+        assert_eq!(copy.page_count(), pages);
         assert_eq!(copy.layout()[&full][..2], [apps[0], lantern]);
-        assert_eq!(copy.layout()[&List::Page(pages)][0], apps[1]);
+        let free = before[&List::Page(0)]
+            .iter()
+            .position(|id| id.is_gap())
+            .unwrap();
+        let mut first = before[&List::Page(0)].clone();
+        first[free] = apps[1];
+        assert_eq!(copy.layout()[&List::Page(0)], first);
+        // Pages without a folder keep their cells, free ones included.
+        for page in [1, 6, 7].map(List::Page) {
+            assert_eq!(copy.layout()[&page], before[&page]);
+        }
         assert_eq!(copy.shelf(), [parked]);
 
         let next = propose(&copy, Scope::All, Order::Name).unwrap();
         draft.replace_layout(next).unwrap();
-        assert_eq!(draft.page_count(), pages + 1);
+        assert_eq!(draft.page_count(), pages);
         assert_eq!(draft.shelf(), [parked]);
         assert!(draft.undo());
         assert_eq!(draft.layout(), &before);
+    }
+
+    #[test]
+    fn unpacking_all_pages_adds_a_last_page_only_for_what_no_free_cell_takes() {
+        use sample::{folder, phone, record};
+        let app = |name| record("bundleIdentifier", name);
+        // Two cells a page. The second page has one free cell.
+        let inside = vec![app("Alpha"), app("Bravo"), app("Charlie"), app("Delta")];
+        let draft = phone(
+            2,
+            1,
+            vec![vec![folder("Box", inside), app("Echo")], vec![app("Fig")]],
+        );
+        let ids = |names: &[&str]| names.iter().map(|n| named(&draft, n)).collect::<Vec<_>>();
+        let copy = unpacked(&draft, Scope::All).unwrap();
+        assert_eq!(copy.layout()[&List::Page(0)], ids(&["Alpha", "Echo"]));
+        assert_eq!(copy.layout()[&List::Page(1)], ids(&["Fig", "Bravo"]));
+        assert_eq!(copy.layout()[&List::Page(2)], ids(&["Charlie", "Delta"]));
+        assert_eq!(copy.page_count(), 3);
+        assert!(copy.shelf().is_empty());
+
+        // A free cell before a protected record stays free: filling it would change the
+        // record's place among the page's items. Here a widget left the first page and Bravo
+        // took one of its cells, so the record still has two items before it.
+        let widget = plist::Dictionary::from_iter([
+            ("gridSize", "small"),
+            ("containerBundleIdentifier", "example.widget"),
+        ]);
+        let first = vec![
+            widget.into(),
+            app("Alpha"),
+            record("displayIdentifier", "Fixed"),
+        ];
+        let inside = vec![app("Xray"), app("Yankee"), app("Zulu")];
+        let mut second = vec![folder("Box", inside)];
+        second.extend(["Bravo", "Charlie", "Delta", "Echo", "Fig", "Golf", "Hotel"].map(app));
+        let mut draft = phone(4, 2, vec![first, second]);
+        let ids = |draft: &Draft, names: &[&str]| -> Vec<_> {
+            let id = |n: &&str| match *n {
+                "" => PlacementId::GAP,
+                n => named(draft, n),
+            };
+            names.iter().map(id).collect()
+        };
+        let widget = draft.layout()[&List::Page(0)][0];
+        let mut next = draft.layout().clone();
+        next.insert(List::Page(0), ids(&draft, &["Bravo", "", "Alpha", "Fixed"]));
+        next.get_mut(&List::Page(1)).unwrap()[1] = PlacementId::GAP;
+        next.get_mut(&List::Shelf).unwrap().push(widget);
+        draft.replace_layout(next).unwrap();
+        let copy = unpacked(&draft, Scope::All).unwrap();
+        assert_eq!(
+            copy.layout()[&List::Page(0)],
+            ids(&draft, &["Bravo", "", "Alpha", "Fixed", "Zulu", "", "", ""])
+        );
+        let second = [
+            "Xray", "Yankee", "Charlie", "Delta", "Echo", "Fig", "Golf", "Hotel",
+        ];
+        assert_eq!(copy.layout()[&List::Page(1)], ids(&draft, &second));
+        assert_eq!(copy.page_count(), 2);
+        assert_eq!(copy.shelf(), [widget]);
     }
 
     #[test]
