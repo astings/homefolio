@@ -1,11 +1,10 @@
 use super::*;
 use gpui::{
-    AnimationExt, ClickEvent, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseButton,
-    MouseDownEvent, ObjectFit, PathPromptOptions, Role, Stateful, WindowAppearance, deferred, div,
-    img, rgb, rgba,
+    AnimationExt, ClickEvent, Div, DragMoveEvent, FontWeight, MouseButton, MouseDownEvent,
+    ObjectFit, Role, Stateful, WindowAppearance, deferred, div, img, rgb, rgba,
 };
 use homefolio::{Change, usb::Backdrop};
-use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt, path::Path};
+use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt};
 
 // Where the phone's latest preview is kept, by kind. Only one is kept at a time.
 fn phone_wallpaper(kind: Backdrop) -> &'static str {
@@ -62,7 +61,7 @@ fn theme(window: &Window) -> &'static Theme {
     }
 }
 
-const GLYPHS: [(&str, &str); 17] = [
+const GLYPHS: [(&str, &str); 16] = [
     ("up", "m6 15 6-6 6 6"),
     ("down", "m6 9 6 6 6-6"),
     ("clear", "M7 7l10 10M17 7 7 17"),
@@ -71,10 +70,6 @@ const GLYPHS: [(&str, &str); 17] = [
     (
         "find",
         "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5",
-    ),
-    (
-        "photo",
-        "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01",
     ),
     (
         "organize",
@@ -300,8 +295,6 @@ fn screen_factor(rows: usize) -> f32 {
 pub(super) enum Popup {
     Item(Position),
     Page(usize),
-    // The footer's Wallpaper control.
-    Wallpaper,
 }
 
 pub(super) type Run = Box<dyn Fn(&mut Editor, &mut Window, &mut Context<Editor>)>;
@@ -348,7 +341,7 @@ impl Board {
         }
     }
 
-    pub(super) fn split_target(&self, list: List) -> Option<PlacementId> {
+    fn split_target(&self, list: List) -> Option<PlacementId> {
         self.source
             .filter(|_| matches!(list, List::Page(_) | List::Dock))
     }
@@ -1345,18 +1338,19 @@ impl Editor {
     }
 
     pub(super) fn load_wallpaper(&mut self, cx: &App) {
-        // The picture chosen on the Mac wins, shown sharp. Else the phone's preview, without
-        // what SpringBoard drew on it.
+        // The phone's Lock Screen preview, else its Home Screen one, without what SpringBoard
+        // drew on it. No picture is chosen on the Mac: one left by an earlier version is ignored.
         let dir = self.data_dir();
-        let read = |name| art::photo(std::fs::read(dir.join(name)).ok()?);
-        let phone = |kind| art::backdrop(&*read(phone_wallpaper(kind))?, kind, cx.svg_renderer());
-        self.wallpaper = read("wallpaper")
-            .or_else(|| phone(Backdrop::Lock))
+        let phone = |kind| {
+            let saved = art::photo(std::fs::read(dir.join(phone_wallpaper(kind))).ok()?)?;
+            art::backdrop(&saved, kind, cx.svg_renderer())
+        };
+        self.wallpaper = phone(Backdrop::Lock)
             .or_else(|| phone(Backdrop::Home))
             .unwrap_or_else(|| art::svg(include_str!("coast.svg")));
     }
 
-    // Keep the phone's latest preview for later reads. It shows unless a Mac picture was chosen.
+    // Keep the phone's latest preview for later reads, and show it.
     pub(super) fn save_phone_wallpaper(&mut self, kind: Backdrop, bytes: Vec<u8>, cx: &App) {
         let dir = self.data_dir();
         for old in [Backdrop::Lock, Backdrop::Home] {
@@ -1368,51 +1362,6 @@ impl Editor {
             .create(&dir)
             .and_then(|()| std::fs::write(dir.join(phone_wallpaper(kind)), bytes));
         self.load_wallpaper(cx);
-    }
-
-    // The picture stays on this Mac, in the selected phone's private folder. It is never sent to the phone.
-    // shortcut: reads on the main thread, move to the background executor if large photos stall the window.
-    pub(super) fn set_wallpaper(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let photo = std::fs::metadata(path)
-            .ok()
-            .filter(|file| file.len() <= 40 << 20)
-            .and_then(|_| std::fs::read(path).ok())
-            .and_then(|bytes| art::photo(bytes.clone()).map(|image| (bytes, image)));
-        self.status = if let Some((bytes, image)) = photo {
-            self.wallpaper = image;
-            let dir = self.data_dir();
-            let saved = std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&dir)
-                .and_then(|()| std::fs::write(dir.join("wallpaper"), bytes));
-            if saved.is_ok() {
-                "Wallpaper updated on this Mac"
-            } else {
-                "Wallpaper shown for now · It could not be saved"
-            }
-        } else {
-            "Choose a PNG, JPEG, WebP or GIF image under 40 MB"
-        }
-        .into();
-        cx.notify();
-    }
-
-    pub(super) fn choose_wallpaper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Use as Wallpaper".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await
-                && let Some(path) = paths.first()
-            {
-                let _ = this.update(cx, |editor, cx| editor.set_wallpaper(path, cx));
-            }
-        })
-        .detach();
     }
 
     pub(super) fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
@@ -1658,36 +1607,6 @@ impl Editor {
     pub(super) fn popup_entries(&self, target: Popup) -> Vec<(&'static str, String, Run)> {
         let mut entries: Vec<(&'static str, String, Run)> = Vec::new();
         match target {
-            Popup::Wallpaper => {
-                entries.push((
-                    "popup-choose-wallpaper",
-                    "Choose picture…".into(),
-                    Box::new(|this, w, cx| this.choose_wallpaper(w, cx)),
-                ));
-                let saved = |kind| self.data_dir().join(phone_wallpaper(kind)).is_file();
-                let shown = if saved(Backdrop::Lock) {
-                    Some(("Use iPhone wallpaper", "Showing the iPhone wallpaper"))
-                } else if saved(Backdrop::Home) {
-                    Some((
-                        "Use iPhone colours",
-                        "Showing the iPhone wallpaper's colours",
-                    ))
-                } else {
-                    None
-                };
-                if let Some((label, status)) = shown {
-                    entries.push((
-                        "popup-phone-wallpaper",
-                        label.into(),
-                        Box::new(move |this, _, cx| {
-                            let _ = std::fs::remove_file(this.data_dir().join("wallpaper"));
-                            this.load_wallpaper(cx);
-                            this.status = status.into();
-                            cx.notify();
-                        }),
-                    ));
-                }
-            }
             Popup::Page(n) => {
                 let last = pages(&self.draft, List::Page(0)).len().saturating_sub(1);
                 entries.push((
@@ -1898,7 +1817,7 @@ impl Editor {
         cx.notify();
     }
 
-    // Page dots in the middle, the wallpaper on the left and zoom on the right.
+    // Page dots in the middle and zoom on the right.
     fn footer(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let part = (self.zoom - ZOOM_MIN) / (1. - ZOOM_MIN);
         row()
@@ -1906,20 +1825,8 @@ impl Editor {
             .h(px(FOOTER))
             .flex_none()
             .px(px(16.))
-            .child(
-                row().w(px(190.)).gap(px(4.)).child(
-                    self.tool("wallpaper", "photo", "Wallpaper", true, t)
-                        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                            // A menu of one entry would only add a click.
-                            if let [(_, _, run)] = &this.popup_entries(Popup::Wallpaper)[..] {
-                                run(this, window, cx);
-                            } else {
-                                this.popup = Some((event.position(), Popup::Wallpaper));
-                            }
-                            cx.notify();
-                        })),
-                ),
-            )
+            // As wide as the zoom controls, so the dots stay centred.
+            .child(div().w(px(190.)))
             .child(row().flex_1().min_w_0().justify_center().children(
                 pages(&self.draft, self.active).into_iter().map(|list| {
                     let n = page_number(list);
@@ -2533,11 +2440,6 @@ impl Render for Editor {
                         this.move_page(drag.0, to, w, cx);
                     }
                     cx.notify();
-                }))
-                .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
-                    if let Some(path) = files.paths().first() {
-                        this.set_wallpaper(path, cx);
-                    }
                 }))
                 .children(lists.iter().map(|&list| {
                     let editor = editor.clone();

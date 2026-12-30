@@ -2,14 +2,13 @@
 use super::*;
 use board::{ACCENT, Board, Frame, ROW, Run, WHITE, picture, row};
 use gpui::{
-    Anchor, AnchoredPositionMode, Div, DragMoveEvent, FontWeight, Role, Stateful, anchored,
-    deferred, div, img, point, rgb, rgba,
+    Anchor, AnchoredPositionMode, Div, FontWeight, Role, Stateful, anchored, deferred, div, img,
+    point, rgb, rgba,
 };
 use homefolio::FolderEdit;
 use std::time::Duration;
 
 const PEEK: Duration = Duration::from_millis(500);
-const SPRING: Duration = Duration::from_millis(600);
 const OPEN: Duration = Duration::from_millis(200);
 const PEEK_APPS: usize = 12;
 const SHEET: u32 = 0x2c2c2eff;
@@ -317,39 +316,29 @@ impl Editor {
         }
     }
 
-    // Rest on a folder tile: after a moment a drag opens it, otherwise it shows a preview.
-    fn hold(
-        &mut self,
-        id: PlacementId,
-        host: Option<List>,
-        delay: Duration,
-        cx: &mut Context<Self>,
-    ) {
+    // Rest on a folder tile: after a moment it shows a preview. A drag never opens a folder.
+    fn hold(&mut self, id: PlacementId, host: Option<List>, cx: &mut Context<Self>) {
         self.ticket += 1;
         let ticket = self.ticket;
         self.held = Some((id, host, ticket));
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
+            cx.background_executor().timer(PEEK).await;
             this.update(cx, |this, cx| {
                 if this.held.is_none_or(|held| held.2 != ticket) {
                     return;
                 }
                 this.held = None;
-                if cx.has_active_drag() {
-                    this.open = Some((id, 0));
-                    this.naming = None;
-                } else {
+                if !cx.has_active_drag() {
                     this.peek = Some((id, host));
+                    cx.notify();
                 }
-                cx.notify();
             })
             .ok();
         })
         .detach();
     }
 
-    // A folder tile: marked while open or holding a search match, with its preview beside it,
-    // spring-loaded only while a drop would put an app inside.
+    // A folder tile: marked while open or holding a search match, with its preview beside it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn folder_tile(
         &self,
@@ -369,32 +358,13 @@ impl Editor {
         if open {
             tile = tile.bg(rgba(0xffffff33));
         }
-        let apps = !self.selected.is_empty() && !self.selected.iter().any(|&s| self.is_folder(s));
-        if apps && !open {
-            let split = board.split_target(pos.list).is_some();
-            tile = tile.on_drag_move(cx.listener(
-                move |this, event: &DragMoveEvent<PlacementId>, _, cx| {
-                    let (at, bounds) = (event.event.position, event.bounds);
-                    let x = (at.x - bounds.origin.x) / bounds.size.width;
-                    let inside = bounds.contains(&at)
-                        && (0.25..=0.75).contains(&x)
-                        && (!split || at.y >= bounds.center().y);
-                    let held = this.held.is_some_and(|h| h.0 == id && h.1 == host);
-                    if inside && !held {
-                        this.hold(id, host, SPRING, cx);
-                    } else if !inside && held {
-                        this.held = None;
-                    }
-                },
-            ));
-        }
         tile = tile.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
             if *hovered {
                 if !cx.has_active_drag()
                     && this.popup.is_none()
                     && this.open.is_none_or(|open| open.0 != id)
                 {
-                    this.hold(id, host, PEEK, cx);
+                    this.hold(id, host, cx);
                 }
                 return;
             }

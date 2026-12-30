@@ -339,12 +339,6 @@ fn the_phone_wallpaper_shows_blurred_so_no_edge_survives() {
         assert!(steepest <= 16, "neighbouring pixels differ by {steepest}");
         // Both sides still show: the colours survive.
         assert!(value(0, height / 2) < 40 && value(width - 1, height / 2) > 215);
-        // A picture chosen on the Mac stays sharp.
-        let dir = e.data_dir();
-        std::fs::write(dir.join("wallpaper"), sharp_edge()).unwrap();
-        e.load_wallpaper(cx);
-        let mac = e.wallpaper.to_image_data(cx.svg_renderer()).unwrap();
-        assert_eq!(mac.size(0).width.0, 120);
     });
 }
 
@@ -393,23 +387,23 @@ fn the_lock_screen_wallpaper_stays_sharp_except_its_clock_and_home_bar() {
 }
 
 #[test]
-fn wallpaper_is_checked_by_content_saved_per_phone_and_zoom_stays_in_range() {
+fn the_phone_wallpaper_is_saved_per_phone_and_zoom_stays_in_range() {
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
-    let dir = tempfile::tempdir().unwrap();
-    let (text, picture) = (dir.path().join("photo.png"), dir.path().join("photo"));
-    std::fs::write(&text, "not a picture").unwrap();
-    std::fs::write(&picture, b"\x89PNG\r\n\x1a\nsample").unwrap();
     editor.update(cx, |e, cx| {
         let bundled = e.wallpaper.id();
-        e.set_wallpaper(&text, cx);
-        assert!(e.status.starts_with("Choose") && e.wallpaper.id() == bundled);
-        e.set_wallpaper(&picture, cx);
-        assert_eq!(e.status, "Wallpaper updated on this Mac");
-        let chosen = e.wallpaper.id();
-        assert_ne!(chosen, bundled);
+        e.save_phone_wallpaper(Home, sharp_edge(), cx);
+        let saved = e.wallpaper.id();
+        assert_ne!(saved, bundled);
+        let dir = e.data_dir();
+        assert!(dir.join("phone-wallpaper").is_file());
         e.load_wallpaper(cx);
-        assert_eq!(e.wallpaper.id(), chosen);
+        assert_eq!(e.wallpaper.id(), saved);
+        // Another phone has its own folder, and none saved yet.
+        e.connection.connect_fixture();
+        assert_ne!(e.data_dir(), dir);
+        e.load_wallpaper(cx);
+        assert_eq!(e.wallpaper.id(), bundled);
         e.set_zoom(9., cx);
         assert_eq!(e.zoom, 1.);
         e.set_zoom(0., cx);
@@ -417,56 +411,39 @@ fn wallpaper_is_checked_by_content_saved_per_phone_and_zoom_stays_in_range() {
     });
 }
 
+#[cfg(debug_assertions)]
 #[test]
-fn the_mac_picture_beats_the_phones_until_use_iphone_colours_removes_it() {
+fn the_iphone_wallpaper_always_shows_and_nothing_chooses_another() {
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);
-    editor.update_in(cx, |e, window, cx| {
-        let ids = |e: &Editor| {
-            e.popup_entries(board::Popup::Wallpaper)
-                .iter()
-                .map(|entry| entry.0)
-                .collect::<Vec<_>>()
-        };
+    editor.update(cx, |e, cx| {
         let bundled = e.wallpaper.id();
-        assert_eq!(ids(e), ["popup-choose-wallpaper"]);
-        // A phone read saves its preview. With no Mac picture it shows.
-        e.save_phone_wallpaper(Home, sharp_edge(), cx);
-        let phone = e.wallpaper.id();
-        assert_ne!(phone, bundled);
-        assert_eq!(ids(e), ["popup-choose-wallpaper", "popup-phone-wallpaper"]);
         let dir = e.data_dir();
-        assert!(dir.join("phone-wallpaper").is_file() && !dir.join("wallpaper").exists());
-        // A picture chosen on the Mac wins and survives a later read.
+        // A picture left by an earlier version is ignored and kept on disk.
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("wallpaper"), b"\x89PNG\r\n\x1a\nmac").unwrap();
         e.load_wallpaper(cx);
-        let mac = e.wallpaper.id();
-        assert!(mac != phone && mac != bundled);
+        assert_eq!(e.wallpaper.id(), bundled);
+        // A phone read saves its Home Screen preview, which shows.
         e.save_phone_wallpaper(Home, sharp_edge(), cx);
-        assert_eq!(e.wallpaper.id(), mac);
-        // Use iPhone colours deletes only the Mac picture.
-        let entries = e.popup_entries(board::Popup::Wallpaper);
-        (entries
-            .iter()
-            .find(|entry| entry.0 == "popup-phone-wallpaper")
-            .unwrap()
-            .2)(e, window, cx);
-        assert_eq!(e.wallpaper.id(), phone);
-        assert!(!dir.join("wallpaper").exists() && dir.join("phone-wallpaper").is_file());
-        let label = |e: &Editor| {
-            let entries = e.popup_entries(board::Popup::Wallpaper);
-            entries[1].1.clone()
-        };
-        assert_eq!(label(e), "Use iPhone colours");
-        // A Lock Screen preview replaces the blurred Home Screen one.
+        let home = e.wallpaper.id();
+        assert_ne!(home, bundled);
+        assert!(dir.join("phone-wallpaper").is_file());
+        e.load_wallpaper(cx);
+        assert_eq!(e.wallpaper.id(), home);
+        // A Lock Screen preview replaces the blurred Home Screen one, and back.
         e.save_phone_wallpaper(Lock, sharp_edge(), cx);
-        assert_ne!(e.wallpaper.id(), phone);
+        assert!(e.wallpaper.id() != home && e.wallpaper.id() != bundled);
         assert!(dir.join("phone-lockscreen").is_file() && !dir.join("phone-wallpaper").exists());
-        assert_eq!(label(e), "Use iPhone wallpaper");
         e.save_phone_wallpaper(Home, sharp_edge(), cx);
+        assert_eq!(e.wallpaper.id(), home);
         assert!(!dir.join("phone-lockscreen").exists() && dir.join("phone-wallpaper").is_file());
-        assert_eq!(label(e), "Use iPhone colours");
+        assert!(dir.join("wallpaper").is_file());
     });
+    // The footer keeps its zoom controls and has no wallpaper control.
+    draw(cx);
+    assert!(cx.debug_bounds("zoom-out").is_some());
+    assert!(cx.debug_bounds("wallpaper").is_none());
 }
 
 #[cfg(debug_assertions)]
@@ -1118,22 +1095,6 @@ fn a_caption_dropped_outside_the_strip_leaves_no_insertion_bar() {
     draw(cx);
     assert!(!cx.update(|_, app| app.has_active_drag()));
     assert!(cx.debug_bounds("page-drop").is_none());
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn the_wallpaper_control_opens_the_picker_when_it_has_one_choice() {
-    let mut app = TestAppContext::single();
-    let (editor, cx) = app.add_window_view(Editor::new);
-    draw(cx);
-    let control = cx.debug_bounds("wallpaper").unwrap().center();
-    cx.simulate_click(control, Default::default());
-    assert!(cx.did_prompt_for_paths());
-    assert!(editor.read_with(cx, |e, _| e.popup.is_none()));
-    editor.update(cx, |e, cx| e.save_phone_wallpaper(Home, sharp_edge(), cx));
-    draw(cx);
-    cx.simulate_click(control, Default::default());
-    assert!(editor.read_with(cx, |e, _| e.popup.is_some()));
 }
 
 #[cfg(debug_assertions)]
@@ -1850,7 +1811,7 @@ fn lower_drop_or_option_on_an_app_creates_a_folder_at_the_target() {
 
 #[cfg(debug_assertions)]
 #[test]
-fn resting_on_a_folder_previews_it_and_holding_a_dragged_app_over_it_opens_it() {
+fn resting_on_a_folder_previews_it_and_holding_a_dragged_app_over_it_keeps_it_closed() {
     use gpui::{Modifiers, MouseButton, point};
     use std::time::Duration;
     let mut app = TestAppContext::single();
@@ -1864,7 +1825,9 @@ fn resting_on_a_folder_previews_it_and_holding_a_dragged_app_over_it_opens_it() 
         draw(cx);
     };
     let folder = editor.read_with(cx, |e, _| travel(e));
-    let tile = cx.debug_bounds("Page(0)-0").unwrap().center();
+    let camera = editor.read_with(cx, |e, _| e.draft.layout()[&List::Page(0)][3]);
+    let bounds = cx.debug_bounds("Page(0)-0").unwrap();
+    let tile = bounds.center();
     let start = cx.debug_bounds("Page(0)-3").unwrap().center();
     cx.simulate_mouse_move(tile, None, mods);
     wait(cx, 300);
@@ -1876,30 +1839,31 @@ fn resting_on_a_folder_previews_it_and_holding_a_dragged_app_over_it_opens_it() 
     draw(cx);
     assert!(cx.debug_bounds("folder-peek").is_none());
 
-    // Drag Camera over the folder. Leaving before 600 ms does nothing.
+    // Drag Camera over the folder's lower half and keep it there. The folder stays closed,
+    // with no preview, however long the app is held.
+    let lower = tile + point(px(0.), bounds.size.height * 0.25);
     cx.simulate_mouse_down(start, left, mods);
     cx.simulate_mouse_move(start + point(px(6.), px(2.)), Some(left), mods);
     draw(cx);
-    cx.simulate_mouse_move(tile, Some(left), mods);
-    wait(cx, 300);
-    cx.simulate_mouse_move(start, Some(left), mods);
-    wait(cx, 400);
-    assert_eq!(editor.read_with(cx, |e, _| e.open), None);
-    cx.simulate_mouse_move(tile, Some(left), mods);
-    wait(cx, 650);
-    assert_eq!(editor.read_with(cx, |e, _| e.open), Some((folder, 0)));
-    wait(cx, 250);
-    // No preview while dragging or with the drawer open.
-    assert!(cx.debug_bounds("folder-peek").is_none());
-    // Placed precisely: on the drawer's free cell.
-    let slot = cx.debug_bounds("Folder(0)-2").expect("panel open").center();
-    cx.simulate_mouse_move(slot, Some(left), mods);
-    draw(cx);
-    cx.simulate_mouse_up(slot, left, mods);
+    cx.simulate_mouse_move(lower, Some(left), mods);
+    for _ in 0..4 {
+        wait(cx, 650);
+        // Moving within the tile does not open it either.
+        cx.simulate_mouse_move(lower + point(px(1.), px(0.)), Some(left), mods);
+        cx.simulate_mouse_move(lower, Some(left), mods);
+        draw(cx);
+        assert_eq!(editor.read_with(cx, |e, _| e.open), None);
+        assert!(cx.debug_bounds("folder-panel").is_none());
+        assert!(cx.debug_bounds("folder-peek").is_none());
+    }
+    assert!(cx.debug_bounds("drop-add").is_some());
+    // The drop adds Camera to the folder's last page.
+    cx.simulate_mouse_up(lower, left, mods);
     editor.read_with(cx, |e, _| {
+        assert_eq!(e.draft.layout()[&List::Page(0)][3], PlacementId::GAP);
         assert_eq!(
-            e.name(e.draft.layout()[&List::Folder(folder, 0)][2]),
-            "Camera"
+            e.draft.layout()[&List::Folder(folder, 1)].last(),
+            Some(&camera)
         );
     });
 }

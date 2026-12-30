@@ -2,7 +2,7 @@ use gpui::{Image, ImageFormat, SvgRenderer};
 use homefolio::usb::Backdrop;
 use std::sync::Arc;
 
-// A picture chosen by the user, recognized by its leading bytes instead of its file name.
+// A saved picture, recognized by its leading bytes instead of its file name.
 pub fn photo(bytes: Vec<u8>) -> Option<Arc<Image>> {
     let format = match bytes.as_slice() {
         [0x89, b'P', b'N', b'G', ..] => ImageFormat::Png,

@@ -30,7 +30,7 @@ macro_rules! commands {
     ($($menu:literal $label:literal $keys:literal $action:ident),* $(,)?) => {
         gpui::actions!(
             homefolio,
-            [Quit, ChooseWallpaper, Backups, CompareIphone, Simulate, $($action),*]
+            [Quit, Backups, CompareIphone, Simulate, $($action),*]
         );
 
         fn bindings() -> Vec<gpui::KeyBinding> {
@@ -57,9 +57,6 @@ macro_rules! commands {
                     };
                     this.key(&event, window, cx);
                 })))*
-                .on_action(cx.listener(|this, _: &ChooseWallpaper, window, cx| {
-                    this.choose_wallpaper(window, cx);
-                }))
                 .on_action(cx.listener(|this, _: &Backups, window, cx| {
                     this.open_backups(window, cx);
                 }))
@@ -115,7 +112,6 @@ fn install_commands(cx: &mut App) {
     let mut direct = vec![
         gpui::MenuItem::action("Backups…", Backups),
         gpui::MenuItem::action("Compare with iPhone", CompareIphone),
-        gpui::MenuItem::action("Choose Wallpaper…", ChooseWallpaper),
     ];
     if cfg!(debug_assertions) {
         direct.push(gpui::MenuItem::action(
@@ -170,7 +166,7 @@ struct Editor {
     // The open folder's name while it is edited, and whether all of it is selected.
     naming: Option<(String, bool)>,
     // A folder tile the pointer rests on, by dock copy, and the ticket of the timer that will
-    // open it during a drag or preview it otherwise.
+    // preview it.
     held: Option<(PlacementId, Option<List>, usize)>,
     ticket: usize,
     peek: Option<(PlacementId, Option<List>)>,
