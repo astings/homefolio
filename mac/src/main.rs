@@ -4,6 +4,7 @@ mod bridge;
 mod connection;
 mod device;
 mod folder;
+mod genres;
 mod layout;
 mod mcp;
 mod organize;

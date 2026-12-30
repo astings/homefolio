@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     board::{accent, button, picture, row},
+    genres,
     organize::{self, Order, Scope},
 };
 use gpui::{Div, FontWeight, Hsla, Rgba, Task, div, rgba};
@@ -26,6 +27,9 @@ pub(super) struct Organizer {
     mode: Mode,
     area: Area,
     choices: Option<Dictionary>,
+    // App Store genres by bundle identifier, kept on this Mac. "" when Apple has none.
+    genres: Dictionary,
+    lookup: Option<Task<()>>,
     destinations: BTreeMap<String, List>,
     // Category groups go to new folders instead of the chosen pages.
     new_folders: bool,
@@ -95,6 +99,8 @@ impl Editor {
                 Area::Selection
             },
             choices: load_choices(&self.data_dir().join("categories.plist")),
+            genres: load_choices(&self.data_dir().join("genres.plist")).unwrap_or_default(),
+            lookup: None,
             destinations: BTreeMap::new(),
             new_folders: false,
             unpack: false,
@@ -150,16 +156,19 @@ impl Editor {
 
     fn category(&self, id: PlacementId) -> (&str, &'static str) {
         let bundle = self.bundle(id);
-        if let Some(value) = self
-            .organizer
-            .as_ref()
-            .unwrap()
+        let panel = self.organizer.as_ref().unwrap();
+        if let Some(value) = panel
             .choices
             .as_ref()
             .and_then(|choices| choices.get(bundle))
             .and_then(Value::as_string)
         {
             return (value, "Your choice");
+        }
+        if let Some(genre) = panel.genres.get(bundle).and_then(Value::as_string)
+            && !genre.is_empty()
+        {
+            return (genre, "App Store");
         }
         if !self.connection.live() {
             match bundle {
@@ -173,6 +182,60 @@ impl Editor {
             }
         }
         ("", "Uncategorized")
+    }
+
+    /// The bundle identifiers a lookup would send: those of the listed apps of a phone that
+    /// have neither a saved choice nor a cached answer. Nothing in the demo.
+    fn lookup_ids(&self) -> Vec<String> {
+        let panel = self.organizer.as_ref().unwrap();
+        let (true, Some(choices)) = (self.connection.live(), &panel.choices) else {
+            return Vec::new();
+        };
+        let mut ids: Vec<_> = organize::candidates(&self.draft, self.scope())
+            .into_iter()
+            .map(|id| self.bundle(id))
+            .filter(|&id| genres::sendable(id))
+            .filter(|&id| !choices.contains_key(id) && !panel.genres.contains_key(id))
+            .map(str::to_owned)
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    // Runs on a click only. The answers are kept beside the saved choices.
+    fn lookup_categories(&mut self, cx: &mut Context<Self>) {
+        let ids = self.lookup_ids();
+        let path = self.data_dir().join("genres.plist");
+        let panel = self.organizer.as_mut().unwrap();
+        if ids.is_empty() || panel.lookup.is_some() {
+            return;
+        }
+        panel.message.clear();
+        // ponytail: closing the sheet drops the answer, but a lookup under way still sends
+        // its remaining batches. Fetch one batch per task if that matters.
+        let work = cx.background_spawn(async move { genres::fetch(&ids) });
+        panel.lookup = Some(cx.spawn(async move |this, cx| {
+            let (found, complete) = work.await;
+            let _ = this.update(cx, |editor, cx| {
+                let Some(panel) = &mut editor.organizer else {
+                    return;
+                };
+                panel.lookup = None;
+                for (id, genre) in found {
+                    panel.genres.insert(id, genre.into());
+                }
+                let cache = Value::Dictionary(panel.genres.clone());
+                if !complete {
+                    panel.message = "The App Store did not answer.".into();
+                }
+                if crate::storage::save(&path, &cache, true).is_err() && complete {
+                    panel.message = "Could not save the categories.".into();
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     fn save_category(&mut self) {
@@ -518,7 +581,12 @@ impl Editor {
             .min_h_0()
             .overflow_y_scroll();
         if category_mode {
-            let mut choice = row().w_full().h(px(42.)).gap_1().child("Into");
+            let mut choice = row()
+                .w_full()
+                .min_h(px(42.))
+                .gap_1()
+                .flex_wrap()
+                .child("Into");
             for (on, label) in [(false, "Pages"), (true, "New folders")] {
                 choice = choice.child(
                     button(format!("destination-{label}"), label)
@@ -528,6 +596,28 @@ impl Editor {
                             cx.listener(move |editor, _, _, cx| editor.set_new_folders(on, cx)),
                         ),
                 );
+            }
+            let asked = self.lookup_ids().len();
+            if asked > 0 {
+                let label = if panel.lookup.is_some() {
+                    "Asking the App Store…"
+                } else {
+                    "Get App Store categories"
+                };
+                // The count is never cut off: in a narrow window the pair takes its own line.
+                let lookup = row()
+                    .gap_2()
+                    .flex_none()
+                    .ml_auto()
+                    .child(
+                        button("lookup-categories", label)
+                            .on_click(cx.listener(|editor, _, _, cx| editor.lookup_categories(cx))),
+                    )
+                    .child(div().text_size(px(11.)).child(format!(
+                        "Sends {asked} app identifier{} to Apple",
+                        if asked == 1 { "" } else { "s" }
+                    )));
+                choice = choice.child(lookup);
             }
             list = list.child(choice);
             let mut groups = BTreeMap::new();
@@ -961,6 +1051,136 @@ mod tests {
         editor.read_with(cx, |e, _| {
             assert!(e.organizer.is_some());
             assert_eq!(e.draft.revision(), revision);
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn app_store_categories_rank_below_choices_and_the_button_counts_what_it_would_send() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        let button = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, app| w.draw(app).clear(app));
+            cx.debug_bounds("lookup-categories")
+        };
+        let write = |e: &Editor, file: &str, entries: &[(&str, &str)]| {
+            let entries = entries
+                .iter()
+                .map(|&(id, text)| (id.to_owned(), Value::from(text)));
+            let path = e.data_dir().join(file);
+            crate::storage::save(&path, &Value::Dictionary(entries.collect()), true).unwrap();
+        };
+        let named = |e: &Editor, label: &str| {
+            let mut ids = e.draft.layout().values().flatten().copied();
+            ids.find(|&id| e.name(id) == label).unwrap()
+        };
+
+        // The demo never asks. A cached answer still ranks between a choice and an example.
+        editor.update(cx, |e, _| {
+            let genres = [
+                ("example.files", "Productivity"),
+                ("example.messages", "Social Networking"),
+                ("example.mail", "Productivity"),
+                ("example.focus", ""),
+            ];
+            write(e, "genres.plist", &genres);
+            let choices = [("example.messages", "Family"), ("example.mail", "")];
+            write(e, "categories.plist", &choices);
+        });
+        cx.simulate_keystrokes("cmd-o");
+        assert!(button(cx).is_none());
+        editor.read_with(cx, |e, _| {
+            let category = |label| e.category(named(e, label));
+            assert_eq!(category("Files"), ("Productivity", "App Store"));
+            assert_eq!(category("Messages"), ("Family", "Your choice"));
+            assert_eq!(category("Mail"), ("", "Your choice"));
+            assert_eq!(category("Focus"), ("Business", "Example"));
+            assert_eq!(category("Books"), ("Entertainment", "Example"));
+            assert_eq!(category("Studio"), ("", "Uncategorized"));
+            assert!(e.lookup_ids().is_empty());
+        });
+
+        // A phone has no examples, and its own files.
+        cx.simulate_keystrokes("escape 8");
+        editor.update(cx, |e, _| e.connection.connect_fixture());
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, cx| {
+            e.organizer.as_mut().unwrap().area = Area::Page;
+            cx.notify();
+        });
+        assert!(button(cx).is_some());
+        editor.update(cx, |e, cx| {
+            assert_eq!(e.category(named(e, "Files")), ("", "Uncategorized"));
+            let ids = e.lookup_ids();
+            assert_eq!(ids.len(), 8);
+            assert!(ids.is_sorted());
+            assert!(ids.contains(&"example.orbit".to_owned()));
+            e.set_mode(Mode::Name, cx);
+        });
+        assert!(button(cx).is_none());
+
+        // The same app in the dock and on a page is asked once.
+        cx.simulate_keystrokes("escape");
+        editor.update(cx, |e, _| {
+            e.selected = vec![
+                e.draft.layout()[&List::Dock][1],
+                e.draft.layout()[&List::Page(0)][2],
+            ];
+        });
+        cx.simulate_keystrokes("cmd-o");
+        editor.read_with(cx, |e, _| assert_eq!(e.lookup_ids(), ["example.maps"]));
+
+        // A choice or a cached answer, even an empty one, is not asked again.
+        cx.simulate_keystrokes("escape");
+        editor.update(cx, |e, _| {
+            e.selected.clear();
+            write(e, "categories.plist", &[("example.orbit", "")]);
+            let genres = [("example.stars", "Reference"), ("example.moon", "")];
+            write(e, "genres.plist", &genres);
+        });
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, cx| {
+            e.organizer.as_mut().unwrap().area = Area::Page;
+            cx.notify();
+        });
+        assert!(button(cx).is_some());
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.lookup_ids().len(), 5);
+            assert_eq!(e.category(named(e, "Stars")), ("Reference", "App Store"));
+            assert_eq!(e.category(named(e, "Moon")), ("", "Uncategorized"));
+        });
+        cx.simulate_keystrokes("escape");
+        editor.update(cx, |e, _| {
+            let rest = ["constellations", "telescope", "solar", "sky", "lantern"];
+            let genres: Vec<_> = rest.map(|app| format!("example.{app}")).into();
+            let mut genres: Vec<_> = genres.iter().map(|id| (id.as_str(), "")).collect();
+            genres.push(("example.stars", "Reference"));
+            genres.push(("example.moon", ""));
+            write(e, "genres.plist", &genres);
+        });
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, cx| {
+            e.organizer.as_mut().unwrap().area = Area::Page;
+            cx.notify();
+        });
+        assert!(button(cx).is_none());
+        editor.read_with(cx, |e, _| assert!(e.lookup_ids().is_empty()));
+    }
+
+    #[test]
+    fn an_unreadable_genre_cache_is_empty_and_never_fails_the_sheet() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        editor.update(cx, |e, _| {
+            std::fs::create_dir_all(e.data_dir()).unwrap();
+            std::fs::write(e.data_dir().join("genres.plist"), "not a plist").unwrap();
+        });
+        cx.simulate_keystrokes("cmd-o");
+        editor.read_with(cx, |e, _| {
+            let files = e.draft.layout()[&List::Page(1)][8];
+            assert_eq!(e.category(files), ("Business", "Example"));
+            assert!(e.organized().is_ok());
         });
     }
 
