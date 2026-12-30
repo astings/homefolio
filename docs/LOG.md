@@ -4,10 +4,10 @@
 
 | State | Details |
 | --- | --- |
-| Last completed | [UI3 follow-up](#2026-12-29--ui3-swap-or-group-two-apps) · Icon-only drag cues for swapping and grouping apps. [S13](#2026-12-27--s13) · reversible swap verified offline. |
+| Last completed | [UX2](#2026-12-30--ux2-organize-and-cleanup) and [UX1](#2026-12-29--ux1-streamlined-flow) · streamlined flow and Organize cleanup, [merged into `main`](#2026-12-31--ux1-and-ux2-merged-into-main). [UI3 follow-up](#2026-12-29--ui3-swap-or-group-two-apps) · Icon-only drag cues for swapping and grouping apps. [S13](#2026-12-27--s13) · reversible swap verified offline. |
 | Partial | [S14 and S05](#2026-12-27--s14-extra-page-recovery) · Owner reports the correction seems to work. A detailed comparison and physical Restore remain open. [S02](#2026-12-25--s02) · VoiceOver listening deferred. [S09](#2026-12-26--s09-verified-draft) · clean Mac check open for draft 6.2. S10 · private updater on `s10/updates` at `793d6b1`. Only a disposable app completed an upgrade. |
 | Next | [S14](superpowers/plans/2026-12-25-homefolio.md#s14--apply-one-reviewed-change-and-restore-it) · After owner review, compare any confirmed correction with a fresh read and visual check. Preserve the page 2 edit and recovery copies. [S11 and S12](superpowers/plans/2026-12-25-homefolio.md#starting-order-and-ownership) can proceed independently. |
-| Active owner | None. [UX2](#2026-12-30--ux2-organize-and-cleanup) and [UX1](#2026-12-29--ux1-streamlined-flow) are complete on `ux/streamlined-flow` (`.claude/worktrees/ux-flow`), not merged. Together they rewrite `board.rs`, `device.rs`, `connection.rs`, `recovery.rs`, `profiles.rs`, `folder.rs`, `organize.rs`, `organizer_panel.rs`, `main.rs` and `tests.rs` under `mac/src/` and add `genres.rs`. Until the owner decides on the merge, rebase Mac work on that branch or keep changes in `src/`. UX2 started the first half of S15. |
+| Active owner | None. [UX2](#2026-12-30--ux2-organize-and-cleanup) and [UX1](#2026-12-29--ux1-streamlined-flow) are on `main`. Together they rewrite `board.rs`, `device.rs`, `connection.rs`, `recovery.rs`, `profiles.rs`, `folder.rs`, `organize.rs`, `organizer_panel.rs`, `main.rs` and `tests.rs` under `mac/src/` and add `genres.rs`. Rebase open Mac work on `main` before continuing. UX2 started the first half of S15. |
 | Open input | The owner authorized multi-page write and recovery testing on the current iPhone and accepted manual rearrangement risk. The owner chooses and confirms the exact change in the Mac app. The owner approved a manual workflow in the public repository with downloads kept in a draft. Private repository signing stays disabled. No public launch authorization. Confirm the private HTTPS destination and signing key custody before S16. |
 | UI checks to carry forward | The owner used the development build with a phone. Confirm the [wallpaper](#2026-12-26--ui2-owner-round-3), Dock and Finder [icon](#2026-12-26--icon1-app-icon-in-the-bundle), folder drawer and pinch zoom in the signed candidate. |
 
@@ -559,3 +559,11 @@ Not covered by any test, because a test build panics before any request: the `cu
 **For S15** — The first half is started: the lookup, the per-phone cache and the **App Store** label. Still open: the first live press on a phone, ambiguous apps, offline use and every MCP item. Coordinate here before changing `genres.rs` or the category code in [`organizer_panel.rs`](../mac/src/organizer_panel.rs).
 
 **For S14** — Unpack folders removes original folders and can add pages. New folders creates folders and moves apps into existing ones. An Apply after either sends folder and page changes that are still untested on a real iPhone. The [UX1 follow-up](#2026-12-29--ux1-streamlined-flow) stays open.
+
+### 2026-12-31 — UX1 and UX2 merged into main
+
+**Claude · complete · `main`** — The owner asked for the merge after the UX2 development build was started for them. `main` moves by fast-forward from `2b7bc0b` to the head of `ux/streamlined-flow`: 23 commits, this entry included. Nothing was pushed. The branch and `.claude/worktrees/ux-flow` are kept, because the owner's development build runs from that worktree.
+
+**Checks** — On the tree that was merged: `cargo fmt --all --check`, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo test --locked --offline --workspace` (209 passed, 0 failed, 1 ignored, the USB test, not run), `cargo check --locked --offline --release -p homefolio-mac` and `git diff --check` pass. No phone access by the agent. Tests and simulation only.
+
+**Decision or blocker** — The open points of the [UX2 entry](#2026-12-30--ux2-organize-and-cleanup) stay open. No result is recorded yet for the first press of **Get App Store categories** on a phone, or for an Apply after Unpack folders or New folders.
