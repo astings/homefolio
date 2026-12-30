@@ -83,7 +83,7 @@ Use **Rename** or **Duplicate** in Profiles. **⌘Backspace** clears the propose
 
 Use **Selection**, **This page** or **All pages**. All pages covers loose apps and leaves the dock and folder contents alone. Select individual apps to include them, or open a folder and choose This page. A group that would shift an excluded item is blocked.
 
-- **Name** sorts alphabetically. **Color** sorts loaded icons by average hue, with neutrals last. Missing images keep their positions. Click Color again to include newly loaded art.
+- **Name** sorts alphabetically. **Color** sorts loaded icons by average hue, with neutrals last. Missing images keep their positions. Click Color again to include newly loaded art. For This page or All pages, **Unpack folders** takes the apps out of the folders there before sorting.
 - **Category** shows invented categories, marked **Example**, only in the demo. On a phone, start with **Uncategorized**. Click the category by an app, type a label and press **Return** to save it locally. An empty label clears the assignment. **Your choice** applies to the same bundle on that phone and survives layout undo. Choose a destination for each group before adding the changes to the draft.
 - **New folders**, beside **Pages** at the top of the category list, turns each category with at least two apps in scope into a new folder named after the category, at the place of its first app. The preview lists each folder with its app count and where each app comes from. Categories with one app and uncategorized apps stay where they are. One **⌘Z** removes all the new folders. In the demo, this makes a Business and an Entertainment folder with three apps each.
 

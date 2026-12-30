@@ -6,7 +6,7 @@ use crate::{
 use gpui::{Div, FontWeight, Hsla, Rgba, Task, div, rgba};
 use homefolio::Layout;
 use plist::{Dictionary, Value};
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -29,6 +29,8 @@ pub(super) struct Organizer {
     destinations: BTreeMap<String, List>,
     // Category groups go to new folders instead of the chosen pages.
     new_folders: bool,
+    // A Name or Color sort over pages empties their folders first.
+    unpack: bool,
     editing: Option<(PlacementId, String)>,
     message: String,
     colors: BTreeMap<PlacementId, u32>,
@@ -95,6 +97,7 @@ impl Editor {
             choices: load_choices(&self.data_dir().join("categories.plist")),
             destinations: BTreeMap::new(),
             new_folders: false,
+            unpack: false,
             editing: None,
             message: String::new(),
             colors: BTreeMap::new(),
@@ -314,7 +317,44 @@ impl Editor {
         Ok(groups)
     }
 
+    // Name and Color sorts over pages can take the apps out of the folders there.
+    fn can_unpack(&self) -> bool {
+        let panel = self.organizer.as_ref().unwrap();
+        panel.mode != Mode::Category
+            && match panel.area {
+                Area::All => true,
+                Area::Page => matches!(self.active, List::Page(_)),
+                Area::Selection => false,
+            }
+    }
+
+    /// The draft a sort reads: this one, or a copy with the folders in scope emptied.
+    fn source(&self) -> Result<Cow<'_, Draft>, String> {
+        if !(self.organizer.as_ref().unwrap().unpack && self.can_unpack()) {
+            return Ok(Cow::Borrowed(&self.draft));
+        }
+        // ponytail: clones the whole draft on every render; keep the result if drafts get large.
+        organize::unpacked(&self.draft, self.scope())
+            .map(Cow::Owned)
+            .map_err(|e| self.refusal(e))
+    }
+
+    fn refusal(&self, error: Error) -> String {
+        match error {
+            Error::Fixed(id) => {
+                format!("Would shift {}. Choose another destination.", self.name(id))
+            }
+            Error::Overflow(list) => format!("{} is full.", self.title(list)),
+            _ => self.explain(error),
+        }
+    }
+
     fn organized(&self) -> Result<Layout, String> {
+        self.organized_from(&*self.source()?)
+    }
+
+    /// The sorted or grouped layout of `draft`, which is this draft or its unpacked copy.
+    fn organized_from(&self, draft: &Draft) -> Result<Layout, String> {
         let panel = self.organizer.as_ref().unwrap();
         let scope = self.scope();
         let mut targets = BTreeMap::new();
@@ -328,7 +368,7 @@ impl Editor {
                 if panel.choices.is_none() {
                     return Err("Cannot read saved categories. Your file was kept.".into());
                 }
-                for id in organize::candidates(&self.draft, scope) {
+                for id in organize::candidates(draft, scope) {
                     let (category, _) = self.category(id);
                     if !category.is_empty() {
                         let list = self
@@ -340,13 +380,7 @@ impl Editor {
                 Order::Category(&targets)
             }
         };
-        organize::propose(&self.draft, scope, order).map_err(|e| match e {
-            Error::Fixed(id) => {
-                format!("Would shift {}. Choose another destination.", self.name(id))
-            }
-            Error::Overflow(list) => format!("{} is full.", self.title(list)),
-            _ => self.explain(e),
-        })
+        organize::propose(draft, scope, order).map_err(|e| self.refusal(e))
     }
 
     fn commit_organization(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -391,9 +425,10 @@ impl Editor {
 
     pub(super) fn organizer_panel(&self, cx: &mut Context<Self>) -> Div {
         let panel = self.organizer.as_ref().unwrap();
-        let mut apps = organize::candidates(&self.draft, self.scope());
+        let source = self.source();
+        let mut apps = organize::candidates(source.as_deref().unwrap_or(&self.draft), self.scope());
         let category_mode = panel.mode == Mode::Category;
-        let mut controls = row().w_full().gap_1().flex_none();
+        let mut controls = row().w_full().gap_1().flex_none().flex_wrap();
         for (area, label) in [
             (Area::All, "All pages"),
             (Area::Page, "This page"),
@@ -415,19 +450,35 @@ impl Editor {
                     })),
             );
         }
-        controls = controls.child(div().flex_1());
+        if self.can_unpack() {
+            controls = controls.child(
+                button("unpack-folders", "Unpack folders")
+                    .ml_2()
+                    .when(panel.unpack, accent)
+                    .aria_selected(panel.unpack)
+                    .on_click(cx.listener(|editor, _, _, cx| {
+                        let panel = editor.organizer.as_mut().unwrap();
+                        panel.unpack = !panel.unpack;
+                        panel.message.clear();
+                        cx.notify();
+                    })),
+            );
+        }
+        // The orders stay together. In a narrow window they take a second line.
+        let mut orders = row().gap_1().flex_none().ml_auto();
         for (mode, label) in [
             (Mode::Category, "Category"),
             (Mode::Name, "Name"),
             (Mode::Color, "Color"),
         ] {
-            controls = controls.child(
+            orders = orders.child(
                 button(format!("order-{label}"), label)
                     .when(panel.mode == mode, accent)
                     .aria_selected(panel.mode == mode)
                     .on_click(cx.listener(move |editor, _, _, cx| editor.set_mode(mode, cx))),
             );
         }
+        controls = controls.child(orders);
 
         let new_folders = category_mode && panel.new_folders;
         let groups = if new_folders {
@@ -444,11 +495,15 @@ impl Editor {
         let preview = if new_folders {
             groups.clone().map(|_| Vec::new())
         } else {
-            self.organized().and_then(|next| {
-                self.draft
-                    .preview_layout(&next)
-                    .map_err(|e| self.explain(e))
-            })
+            source
+                .as_deref()
+                .map_err(String::clone)
+                .and_then(|draft| self.organized_from(draft))
+                .and_then(|next| {
+                    self.draft
+                        .preview_layout(&next)
+                        .map_err(|e| self.explain(e))
+                })
         };
         let changes: BTreeMap<_, _> = preview
             .as_deref()
@@ -806,6 +861,106 @@ mod tests {
         editor.read_with(cx, |e, _| {
             assert_eq!(e.draft.layout(), &original);
             assert!(e.draft.folder_edits().is_empty());
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn unpack_toggle_shows_for_page_sorts_and_commits_as_one_undo() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        let original = editor.read_with(cx, |e, _| e.draft.layout().clone());
+        let toggle = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, app| w.draw(app).clear(app));
+            cx.debug_bounds("unpack-folders")
+        };
+        editor.update(cx, |e, _| e.selected.push(original[&List::Page(7)][0]));
+        cx.simulate_keystrokes("cmd-o");
+        assert!(toggle(cx).is_none());
+        editor.update(cx, |e, cx| e.set_mode(Mode::Name, cx));
+        assert!(toggle(cx).is_none());
+        editor.update(cx, |e, cx| {
+            e.organizer.as_mut().unwrap().area = Area::All;
+            cx.notify();
+        });
+        let bounds = toggle(cx).unwrap();
+        editor.update(cx, |e, cx| e.set_mode(Mode::Category, cx));
+        assert!(toggle(cx).is_none());
+        editor.update(cx, |e, cx| e.set_mode(Mode::Name, cx));
+        let packed = editor.read_with(cx, |e, _| e.organized().unwrap());
+        cx.simulate_click(bounds.center(), Default::default());
+        editor.read_with(cx, |e, _| {
+            assert!(e.organizer.as_ref().unwrap().unpack);
+            assert_ne!(e.organized().unwrap(), packed);
+            assert_eq!(e.draft.layout(), &original);
+        });
+        cx.simulate_keystrokes("cmd-enter");
+        editor.read_with(cx, |e, _| {
+            assert!(e.organizer.is_none());
+            assert_eq!(
+                e.folder_lines(),
+                [
+                    "Removed folder Design",
+                    "Removed folder Business",
+                    "Removed folder Entertainment"
+                ]
+            );
+            assert_eq!(e.status, "Organized · ⌘Z to undo");
+        });
+        cx.simulate_keystrokes("cmd-z");
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.draft.layout(), &original);
+            assert!(e.draft.folder_edits().is_empty());
+        });
+        cx.simulate_keystrokes("cmd-z");
+        editor.read_with(cx, |e, _| assert_eq!(e.status, "Nothing to undo"));
+
+        // This page: the Design folder leaves page 3 only.
+        cx.simulate_keystrokes("3 cmd-o");
+        editor.update(cx, |e, cx| {
+            e.organizer.as_mut().unwrap().area = Area::Page;
+            e.set_mode(Mode::Name, cx);
+        });
+        let bounds = toggle(cx).unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.simulate_keystrokes("cmd-enter");
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.folder_lines(), ["Removed folder Design"]);
+        });
+
+        // A full page has no cell for a folder's second app.
+        cx.simulate_keystrokes("4");
+        editor.update(cx, |e, cx| {
+            let full = List::Page(3);
+            let apps = [e.draft.layout()[&full][0], e.draft.layout()[&full][1]];
+            e.draft.create_folder(&apps, "Hikes").unwrap();
+            let lantern = e.draft.layout()[&List::Page(7)][0];
+            let second = Position {
+                list: full,
+                index: 1,
+            };
+            e.draft.move_item(lantern, second).unwrap();
+            e.sync_slots(cx);
+        });
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, cx| {
+            e.organizer.as_mut().unwrap().area = Area::Page;
+            e.set_mode(Mode::Name, cx);
+        });
+        let bounds = toggle(cx).unwrap();
+        assert!(cx.debug_bounds("organize-commit").is_some());
+        cx.simulate_click(bounds.center(), Default::default());
+        assert!(toggle(cx).is_some());
+        assert!(cx.debug_bounds("organize-commit").is_none());
+        let revision = editor.read_with(cx, |e, _| {
+            assert_eq!(e.organized().unwrap_err(), "Page 4 is full.");
+            e.draft.revision()
+        });
+        cx.simulate_keystrokes("cmd-enter");
+        editor.read_with(cx, |e, _| {
+            assert!(e.organizer.is_some());
+            assert_eq!(e.draft.revision(), revision);
         });
     }
 

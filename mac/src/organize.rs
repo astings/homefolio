@@ -64,6 +64,48 @@ pub(super) fn folder_groups(
         .collect()
 }
 
+/// A copy of the draft with the folders on the pages in scope emptied onto those pages.
+/// A folder that holds a protected app stays. Under `Scope::All` the apps that find no cell
+/// go to new last pages. A selection or a folder page has nothing to unpack.
+pub(super) fn unpacked(draft: &Draft, scope: Scope) -> Result<Draft, Error> {
+    let mut copy = draft.clone();
+    let only = match scope {
+        Scope::All => None,
+        Scope::Page(page @ List::Page(_)) => Some(page),
+        _ => return Ok(copy),
+    };
+    let folders: Vec<_> = draft
+        .layout()
+        .iter()
+        .filter(|&(&list, _)| matches!(list, List::Page(_)) && only.is_none_or(|page| page == list))
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .filter(|&id| draft.folder_pages(id) > 0)
+        .collect();
+    let parked = draft.shelf().len();
+    for id in folders {
+        match copy.dissolve_folder(id) {
+            Ok(()) | Err(Error::Fixed(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    // Dissolving appends to the shelf, so what follows the parked items came out of folders.
+    let over = copy.shelf()[parked..].to_vec();
+    if over.is_empty() {
+        return Ok(copy);
+    }
+    if let Some(page) = only {
+        return Err(Error::Overflow(page));
+    }
+    let mut next = copy.layout().clone();
+    next.get_mut(&List::Shelf).expect("shelf").truncate(parked);
+    let (columns, rows) = draft.snapshot().grid(List::Page(0));
+    for (extra, apps) in over.chunks(columns * rows).enumerate() {
+        next.insert(List::Page(copy.page_count() + extra), apps.to_vec());
+    }
+    copy.replace_layout(next)?;
+    Ok(copy)
+}
+
 /// Unclassified apps and missing artwork reserve their slots in the relevant mode.
 /// Pages the result touches are packed again in their new order, so organizing closes them.
 pub(super) fn propose(draft: &Draft, scope: Scope, order: Order) -> Result<Layout, Error> {
@@ -388,6 +430,134 @@ mod tests {
         assert!(draft.undo());
         assert_eq!(draft.layout(), &original);
         assert!(draft.folder_edits().is_empty());
+    }
+
+    fn folder_lists(draft: &Draft) -> Vec<PlacementId> {
+        let folder = |list: &List| match *list {
+            List::Folder(id, _) => Some(id),
+            _ => None,
+        };
+        draft.layout().keys().filter_map(folder).collect()
+    }
+
+    #[test]
+    fn unpacking_then_sorting_all_pages_takes_apps_out_of_folders_as_one_undo() {
+        let mut draft = sample::load();
+        let original = draft.layout().clone();
+        let travel = named(&draft, "Travel");
+        let inside: Vec<_> = ["Design", "Business", "Entertainment"]
+            .iter()
+            .flat_map(|folder| original[&List::Folder(named(&draft, folder), 0)].clone())
+            .collect();
+        assert_eq!(inside.len(), 6);
+        let copy = unpacked(&draft, Scope::All).unwrap();
+        let next = propose(&copy, Scope::All, Order::Name).unwrap();
+        assert_eq!(draft.layout(), &original);
+        let changes = draft.preview_layout(&next).unwrap();
+        let moved: BTreeSet<_> = changes.iter().map(|change| change.id).collect();
+        assert!(inside.iter().all(|id| moved.contains(id)));
+        draft.replace_layout(next).unwrap();
+        // Travel holds a protected record, so it is the one folder that stays.
+        assert_eq!(folder_lists(&draft), [travel, travel]);
+        for id in inside {
+            assert!(matches!(locate(&draft, id).list, List::Page(_)));
+        }
+        assert!(
+            candidates(&draft, Scope::All)
+                .iter()
+                .map(|&id| name(&draft, id).to_lowercase())
+                .is_sorted()
+        );
+        assert_eq!(draft.layout()[&List::Dock], original[&List::Dock]);
+        assert!(draft.shelf().is_empty());
+        assert!(draft.undo());
+        assert_eq!(draft.layout(), &original);
+        assert!(!draft.undo());
+    }
+
+    #[test]
+    fn unpacking_a_full_page_refuses_that_page_and_adds_a_last_page_for_all_pages() {
+        let mut draft = sample::load();
+        let full = List::Page(3);
+        let apps = [draft.layout()[&full][0], draft.layout()[&full][1]];
+        draft.create_folder(&apps, "Hikes").unwrap();
+        let lantern = named(&draft, "Lantern");
+        let second = homefolio::Position {
+            list: full,
+            index: 1,
+        };
+        draft.move_item(lantern, second).unwrap();
+        let parked = named(&draft, "Orbit");
+        let shelf = homefolio::Position {
+            list: List::Shelf,
+            index: 0,
+        };
+        draft.move_item(parked, shelf).unwrap();
+        let before = draft.layout().clone();
+
+        assert_eq!(
+            unpacked(&draft, Scope::Page(full)).err(),
+            Some(Error::Overflow(full))
+        );
+        let pages = draft.page_count();
+        let copy = unpacked(&draft, Scope::All).unwrap();
+        assert_eq!(draft.layout(), &before);
+        assert_eq!(copy.page_count(), pages + 1);
+        assert_eq!(copy.layout()[&full][..2], [apps[0], lantern]);
+        assert_eq!(copy.layout()[&List::Page(pages)][0], apps[1]);
+        assert_eq!(copy.shelf(), [parked]);
+
+        let next = propose(&copy, Scope::All, Order::Name).unwrap();
+        draft.replace_layout(next).unwrap();
+        assert_eq!(draft.page_count(), pages + 1);
+        assert_eq!(draft.shelf(), [parked]);
+        assert!(draft.undo());
+        assert_eq!(draft.layout(), &before);
+    }
+
+    #[test]
+    fn unpacking_keeps_to_its_page_and_leaves_the_dock_and_other_scopes_alone() {
+        let mut draft = sample::load();
+        let design = named(&draft, "Design");
+        let business = named(&draft, "Business");
+        let dock = homefolio::Position {
+            list: List::Dock,
+            index: 0,
+        };
+        draft.move_item(business, dock).unwrap();
+        let travel = named(&draft, "Travel");
+        let selection = [draft.layout()[&List::Folder(design, 0)][0]];
+        for scope in [
+            Scope::Selection(&selection),
+            Scope::Page(List::Folder(design, 0)),
+            Scope::Page(List::Dock),
+            Scope::Page(List::Page(0)),
+        ] {
+            let copy = unpacked(&draft, scope).unwrap();
+            assert_eq!(copy.layout(), draft.layout());
+        }
+        let page = List::Page(2);
+        let copy = unpacked(&draft, Scope::Page(page)).unwrap();
+        let entertainment = named(&draft, "Entertainment");
+        assert_eq!(
+            folder_lists(&copy),
+            [travel, travel, business, entertainment]
+        );
+        let next = propose(&copy, Scope::Page(page), Order::Name).unwrap();
+        let sorted: Vec<_> = next[&page]
+            .iter()
+            .filter(|id| !id.is_gap())
+            .map(|&id| name(&draft, id))
+            .collect();
+        assert_eq!(sorted.len(), 12);
+        assert!(sorted.is_sorted());
+        for (list, ids) in draft.layout() {
+            if *list != page && !matches!(list, List::Folder(id, _) if *id == design) {
+                assert_eq!(&next[list], ids);
+            }
+        }
+        let all = unpacked(&draft, Scope::All).unwrap();
+        assert_eq!(folder_lists(&all), [travel, travel, business]);
     }
 
     #[test]
