@@ -152,6 +152,8 @@ Start with `cargo test --locked --offline -p homefolio --test recovery`. Extend 
 
 **Pass when** the [Work example](../../MCP.md#try-the-work-example) works with an authorized draft. Declining lookup sends nothing. Check ambiguous apps, offline use, stale proposals, edits during review, switching drafts and revocation. A client cannot apply or restore, access other windows, or retrieve raw device IDs, backups, wallpaper or icons.
 
+**Started in UX2 (2026-12-30).** The lookup is built on `ux/streamlined-flow`: a button, a per-phone cache and the **App Store** label, see the [log](../../LOG.md#2026-12-30--ux2-organize-and-cleanup) and the [research note](../../RESEARCH.md#s07-category-sources). Still open here: the first live press on a phone, ambiguous apps, offline use and every MCP item.
+
 ### S16 — Rehearse the release candidate on a clean Mac
 
 - [ ] Preserve the unpublished [6.2 draft](../../LOG.md#2026-12-26--s09-verified-draft) for the outstanding [S09 checklist](../../RELEASE.md#check-the-downloaded-candidate). It predates the new editor and updater. Confirm private HTTPS hosting and signing key custody with the owner. Follow the integrated S10 runbook to produce two fresh, notarized, update-enabled Homefolio builds from reviewed commits.
