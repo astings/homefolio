@@ -198,6 +198,8 @@ struct Editor {
     confirm_read: bool,
     profiles: Option<profiles::Profiles>,
     organizer: Option<organizer_panel::Organizer>,
+    // An App Store lookup under way. It outlives the Organize sheet that started it.
+    lookup: Option<gpui::Task<()>>,
     sharing: bool,
     share: Option<bridge::Share>,
     pending: Option<homefolio::proposals::Pending>,
@@ -257,6 +259,7 @@ impl Editor {
             confirm_read: false,
             profiles: None,
             organizer: None,
+            lookup: None,
             sharing: false,
             share: None,
             pending: None,

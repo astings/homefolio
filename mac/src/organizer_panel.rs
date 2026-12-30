@@ -29,7 +29,6 @@ pub(super) struct Organizer {
     choices: Option<Dictionary>,
     // App Store genres by bundle identifier, kept on this Mac. "" when Apple has none.
     genres: Dictionary,
-    lookup: Option<Task<()>>,
     destinations: BTreeMap<String, List>,
     // Category groups go to new folders instead of the chosen pages.
     new_folders: bool,
@@ -55,6 +54,17 @@ fn load_choices(path: &Path) -> Option<Dictionary> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Dictionary::new()),
         Err(_) => None,
     }
+}
+
+// Merge a lookup's answers into the cache at `path`. Runs off the main thread, so the answers
+// are kept even when the sheet has closed. An unreadable cache starts over.
+fn keep_genres(path: &Path, found: BTreeMap<String, String>) -> std::io::Result<()> {
+    if found.is_empty() {
+        return Ok(());
+    }
+    let mut cache = load_choices(path).unwrap_or_default();
+    cache.extend(found.into_iter().map(|(id, genre)| (id, genre.into())));
+    crate::storage::save(path, &Value::Dictionary(cache), true)
 }
 
 // GPUI decodes both the demo SVGs and phone PNGs to BGRA. Neutrals follow the hue wheel.
@@ -126,7 +136,6 @@ impl Editor {
             },
             choices: load_choices(&self.data_dir().join("categories.plist")),
             genres: load_choices(&self.data_dir().join("genres.plist")).unwrap_or_default(),
-            lookup: None,
             destinations: BTreeMap::new(),
             // A phone has no destinations yet, so start with the choice that needs none.
             new_folders: self.connection.live(),
@@ -230,39 +239,49 @@ impl Editor {
         ids
     }
 
-    // Runs on a click only. The answers are kept beside the saved choices.
+    // Runs on a click only. The lookup belongs to the editor, so it goes on, and its answers
+    // are kept beside the saved choices, when the sheet closes.
     fn lookup_categories(&mut self, cx: &mut Context<Self>) {
         let ids = self.lookup_ids();
-        let path = self.data_dir().join("genres.plist");
-        let panel = self.organizer.as_mut().unwrap();
-        if ids.is_empty() || panel.lookup.is_some() {
+        if ids.is_empty() || self.lookup.is_some() {
             return;
         }
-        panel.message.clear();
-        // ponytail: closing the sheet drops the answer, but a lookup under way still sends
-        // its remaining batches. Fetch one batch per task if that matters.
-        let work = cx.background_spawn(async move { genres::fetch(&ids) });
-        panel.lookup = Some(cx.spawn(async move |this, cx| {
-            let (found, complete) = work.await;
-            let _ = this.update(cx, |editor, cx| {
-                let Some(panel) = &mut editor.organizer else {
-                    return;
-                };
-                panel.lookup = None;
-                for (id, genre) in found {
-                    panel.genres.insert(id, genre.into());
-                }
-                let cache = Value::Dictionary(panel.genres.clone());
-                if !complete {
-                    panel.message = "The App Store did not answer.".into();
-                }
-                if crate::storage::save(&path, &cache, true).is_err() && complete {
-                    panel.message = "Could not save the categories.".into();
-                }
-                cx.notify();
-            });
+        // This phone's folder, fixed now: a late answer never lands in another phone's.
+        let path = self.data_dir().join("genres.plist");
+        self.organizer.as_mut().unwrap().message.clear();
+        let work = cx.background_spawn(async move {
+            let (found, complete) = genres::fetch(&ids);
+            (complete, keep_genres(&path, found).is_ok())
+        });
+        self.lookup = Some(cx.spawn(async move |this, cx| {
+            let (complete, saved) = work.await;
+            let _ = this.update(cx, |editor, cx| editor.lookup_done(complete, saved, cx));
         }));
         cx.notify();
+    }
+
+    // A lookup ended. `complete`: every request was answered. `saved`: what arrived is on
+    // disk. An open sheet reads the cache of the phone it shows again.
+    fn lookup_done(&mut self, complete: bool, saved: bool, cx: &mut Context<Self>) {
+        self.lookup = None;
+        let path = self.data_dir().join("genres.plist");
+        if let Some(panel) = &mut self.organizer {
+            panel.genres = load_choices(&path).unwrap_or_default();
+            if !complete {
+                panel.message = "The App Store did not answer.".into();
+            } else if !saved {
+                panel.message = "Could not save the categories.".into();
+            }
+        }
+        cx.notify();
+    }
+
+    fn lookup_label(&self) -> &'static str {
+        if self.lookup.is_some() {
+            "Asking the App Store…"
+        } else {
+            "Get App Store categories"
+        }
     }
 
     fn save_category(&mut self) {
@@ -630,18 +649,13 @@ impl Editor {
             }
             let asked = self.lookup_ids().len();
             if asked > 0 {
-                let label = if panel.lookup.is_some() {
-                    "Asking the App Store…"
-                } else {
-                    "Get App Store categories"
-                };
                 // The count is never cut off: in a narrow window the pair takes its own line.
                 let lookup = row()
                     .gap_2()
                     .flex_none()
                     .ml_auto()
                     .child(
-                        button("lookup-categories", label)
+                        button("lookup-categories", self.lookup_label())
                             .on_click(cx.listener(|editor, _, _, cx| editor.lookup_categories(cx))),
                     )
                     .child(div().text_size(px(11.)).child(format!(
@@ -1335,6 +1349,121 @@ mod tests {
         });
         assert!(button(cx).is_none());
         editor.read_with(cx, |e, _| assert!(e.lookup_ids().is_empty()));
+    }
+
+    fn found(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+        let entry = |&(id, genre): &(&str, &str)| (format!("example.{id}"), genre.to_owned());
+        entries.iter().map(entry).collect()
+    }
+
+    #[test]
+    fn a_lookup_answer_is_merged_into_the_cache_on_disk() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("phone/genres.plist");
+        let cached = |path: &Path| -> Vec<(String, String)> {
+            let cache = load_choices(path).unwrap();
+            let entry = |(id, genre): (&String, &Value)| {
+                (id.clone(), genre.as_string().unwrap().to_owned())
+            };
+            cache.iter().map(entry).collect()
+        };
+        // Nothing arrived: no file and no folder are made.
+        keep_genres(&path, BTreeMap::new()).unwrap();
+        assert!(!path.parent().unwrap().exists());
+        keep_genres(&path, found(&[("notes", "Productivity"), ("orbit", "")])).unwrap();
+        // A later answer joins the cache and replaces what it asked again.
+        keep_genres(&path, found(&[("orbit", "Reference"), ("stars", "")])).unwrap();
+        let all = found(&[
+            ("notes", "Productivity"),
+            ("orbit", "Reference"),
+            ("stars", ""),
+        ]);
+        assert!(cached(&path).into_iter().eq(all));
+        // An unreadable cache starts over.
+        std::fs::write(&path, "not a plist").unwrap();
+        keep_genres(&path, found(&[("moon", "Weather")])).unwrap();
+        assert!(cached(&path).into_iter().eq(found(&[("moon", "Weather")])));
+
+        // A save that fails says so and leaves the cache as it was.
+        let inside = path.join("genres.plist");
+        assert!(keep_genres(&inside, found(&[("sky", "Weather")])).is_err());
+        assert!(keep_genres(Path::new("genres.plist"), found(&[("sky", "Weather")])).is_err());
+        assert!(cached(&path).into_iter().eq(found(&[("moon", "Weather")])));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_finished_lookup_reloads_an_open_sheet_and_a_running_one_survives_closing_it() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        let genre = |e: &Editor, app: &str| {
+            let panel = e.organizer.as_ref().unwrap();
+            let genre = panel.genres.get(&format!("example.{app}"));
+            genre.and_then(Value::as_string).map(str::to_owned)
+        };
+        editor.update(cx, |e, cx| {
+            e.connection.connect_fixture();
+            // The sheet is closed: the lookup is over and nothing else changes.
+            e.lookup = Some(Task::ready(()));
+            e.lookup_done(false, false, cx);
+            assert!(e.lookup.is_none() && e.organizer.is_none());
+            assert!(e.status.is_empty());
+        });
+
+        // The sheet is open: it reads this phone's cache again, as the lookup left it.
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, cx| {
+            assert_eq!(e.lookup_label(), "Get App Store categories");
+            assert_eq!(genre(e, "orbit"), None);
+            let other = e.data_dir().with_file_name("other").join("genres.plist");
+            keep_genres(&other, found(&[("orbit", "Travel")])).unwrap();
+            e.lookup = Some(Task::ready(()));
+            e.lookup_done(true, true, cx);
+            assert_eq!(genre(e, "orbit"), None);
+
+            let path = e.data_dir().join("genres.plist");
+            keep_genres(&path, found(&[("orbit", "Reference"), ("moon", "")])).unwrap();
+            e.lookup = Some(Task::ready(()));
+            e.lookup_done(true, true, cx);
+            assert!(e.lookup.is_none());
+            assert_eq!(genre(e, "orbit").as_deref(), Some("Reference"));
+            assert_eq!(genre(e, "moon").as_deref(), Some(""));
+            assert_eq!(e.organizer.as_ref().unwrap().message, "");
+            let orbit = e.draft.layout()[&List::Page(7)][0];
+            assert_eq!(e.category(orbit), ("Reference", "App Store"));
+            assert!(!e.lookup_ids().contains(&"example.orbit".to_owned()));
+
+            let message = |e: &Editor| e.organizer.as_ref().unwrap().message.clone();
+            e.lookup_done(true, false, cx);
+            assert_eq!(message(e), "Could not save the categories.");
+            e.lookup_done(false, true, cx);
+            assert_eq!(message(e), "The App Store did not answer.");
+            e.organizer.as_mut().unwrap().message.clear();
+            e.lookup_done(false, false, cx);
+            assert_eq!(message(e), "The App Store did not answer.");
+        });
+
+        // A lookup under way outlives the sheet. Reopened, the button waits and sends nothing.
+        editor.update(cx, |e, _| e.lookup = Some(Task::ready(())));
+        cx.simulate_keystrokes("escape");
+        editor.read_with(cx, |e, _| {
+            assert!(e.organizer.is_none() && e.lookup.is_some())
+        });
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, _| {
+            assert_eq!(e.lookup_label(), "Asking the App Store…");
+            assert!(!e.lookup_ids().is_empty());
+            e.organizer.as_mut().unwrap().message = "Kept".into();
+        });
+        cx.run_until_parked();
+        cx.update(|w, app| w.draw(app).clear(app));
+        let bounds = cx.debug_bounds("lookup-categories").unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+        editor.read_with(cx, |e, _| {
+            assert!(e.lookup.is_some());
+            assert_eq!(e.organizer.as_ref().unwrap().message, "Kept");
+        });
     }
 
     #[test]
