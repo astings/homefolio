@@ -1,5 +1,5 @@
 use crate::layout::{locate, name};
-use homefolio::{Draft, Error, Layout, List, PlacementId};
+use homefolio::{Draft, Error, Layout, List, PlacementId, Position};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
@@ -38,30 +38,82 @@ pub(super) fn candidates(draft: &Draft, scope: Scope) -> Vec<PlacementId> {
     apps
 }
 
-/// Each category with at least two apps in scope becomes a group named after it, in layout
-/// order. The model puts the folder at the first app's place, which cannot be in a folder or
-/// the App Library, so such apps go last.
-pub(super) fn folder_groups(
+/// One category under New folders: the apps that move, into a new folder named after the
+/// category or into the one folder that already has that name.
+#[derive(Debug, PartialEq)]
+pub(super) struct Step {
+    pub name: String,
+    pub apps: Vec<PlacementId>,
+    pub new: bool,
+}
+
+/// What New folders would do: a copy of the draft with every step the model accepts, those
+/// steps, and the first refusal.
+pub(super) struct FolderPlan {
+    pub draft: Draft,
+    pub steps: Vec<Step>,
+    pub refused: Option<Error>,
+}
+
+/// Categories go into folders one at a time, in name order, on a copy of the draft. A category
+/// named like exactly one folder in the layout adds its apps in scope to that folder, after its
+/// last app, as a drop on the folder does. Any other category with at least two apps in scope
+/// becomes a new folder at its first app's place, which cannot be in a folder or the App
+/// Library, so such apps go last. A step the model refuses is left out and its apps stay in
+/// place.
+pub(super) fn into_folders(
     draft: &Draft,
     scope: Scope,
     categories: &BTreeMap<PlacementId, &str>,
-) -> Vec<(Vec<PlacementId>, String)> {
+) -> FolderPlan {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for id in candidates(draft, scope) {
         if let Some(&category) = categories.get(&id) {
             groups.entry(category).or_default().push(id);
         }
     }
-    groups
-        .into_iter()
-        .filter(|(_, ids)| ids.len() > 1)
-        .map(|(category, mut ids)| {
-            ids.sort_by_key(|&id| {
-                matches!(locate(draft, id).list, List::Folder(..) | List::Library)
+    let mut plan = FolderPlan {
+        draft: draft.clone(),
+        steps: Vec::new(),
+        refused: None,
+    };
+    for (category, mut apps) in groups {
+        let copy = &mut plan.draft;
+        let mut named = copy.layout().keys().filter_map(|list| match *list {
+            List::Folder(id, 0) if name(copy, id) == category => Some(id),
+            _ => None,
+        });
+        let existing = named.next().filter(|_| named.next().is_none());
+        let result = if let Some(folder) = existing {
+            apps.retain(
+                |&id| !matches!(locate(copy, id).list, List::Folder(at, _) if at == folder),
+            );
+            if apps.is_empty() {
+                continue;
+            }
+            let list = List::Folder(folder, copy.folder_pages(folder) - 1);
+            let index = copy.layout()[&list].len();
+            copy.move_items(&apps, Position { list, index })
+        } else if apps.len() < 2 {
+            continue;
+        } else {
+            apps.sort_by_key(|&id| {
+                matches!(locate(copy, id).list, List::Folder(..) | List::Library)
             });
-            (ids, category.to_owned())
-        })
-        .collect()
+            copy.create_folder(&apps, category).map(drop)
+        };
+        match result {
+            Ok(()) => plan.steps.push(Step {
+                name: category.to_owned(),
+                apps,
+                new: existing.is_none(),
+            }),
+            Err(error) => {
+                plan.refused.get_or_insert(error);
+            }
+        }
+    }
+    plan
 }
 
 /// A copy of the draft with the folders on the pages in scope emptied onto those pages.
@@ -396,6 +448,30 @@ mod tests {
         }
     }
 
+    // The saved names of the six demo apps, under these two categories.
+    fn six<'a>(draft: &Draft, first: &'a str, second: &'a str) -> BTreeMap<PlacementId, &'a str> {
+        [
+            ("Files", first),
+            ("Messages", first),
+            ("Focus", first),
+            ("Photos", second),
+            ("Podcasts", second),
+            ("Books", second),
+            ("Camera", "Photo"),
+        ]
+        .map(|(app, category)| (named(draft, app), category))
+        .into()
+    }
+
+    // Commit a plan the way the sheet does: the copy becomes the draft, as one edit.
+    fn commit(draft: &mut Draft, plan: &FolderPlan) {
+        let folders = plan.draft.folders();
+        draft
+            .restore_folders(plan.draft.layout().clone(), &folders)
+            .unwrap();
+        assert_eq!(draft.materialize(), plan.draft.materialize());
+    }
+
     #[test]
     fn categories_become_new_folders_at_their_first_app_and_undo_together() {
         let mut draft = sample::load();
@@ -409,36 +485,32 @@ mod tests {
                     || draft.layout().contains_key(&List::Folder(id, 0))
             })
             .collect();
-        let categories: BTreeMap<_, _> = [
-            ("Files", "Business"),
-            ("Messages", "Business"),
-            ("Focus", "Business"),
-            ("Photos", "Entertainment"),
-            ("Podcasts", "Entertainment"),
-            ("Books", "Entertainment"),
-            ("Camera", "Photo"),
-        ]
-        .map(|(app, category)| (named(&draft, app), category))
-        .into();
-        let groups = folder_groups(&draft, Scope::All, &categories);
+        let plan = into_folders(&draft, Scope::All, &six(&draft, "Work", "Fun"));
         let ids = |names: &[&str]| names.iter().map(|n| named(&draft, n)).collect::<Vec<_>>();
+        let step = |name: &str, apps: &[&str]| Step {
+            name: name.to_owned(),
+            apps: ids(apps),
+            new: true,
+        };
+        // In name order. Photo has one app, so it stays.
         assert_eq!(
-            groups,
+            plan.steps,
             [
-                (ids(&["Files", "Messages", "Focus"]), "Business".to_owned()),
-                (
-                    ids(&["Photos", "Podcasts", "Books"]),
-                    "Entertainment".to_owned()
-                ),
+                step("Fun", &["Photos", "Podcasts", "Books"]),
+                step("Work", &["Files", "Messages", "Focus"]),
             ]
         );
+        assert_eq!(plan.refused, None);
+        assert_eq!(draft.layout(), &original);
         let photos = locate(&draft, named(&draft, "Photos"));
         let camera = locate(&draft, named(&draft, "Camera"));
-        let made = draft.create_folders(&groups).unwrap();
+        commit(&mut draft, &plan);
         assert_eq!(draft.folder_edits().len(), 2);
-        assert_eq!(draft.layout()[&photos.list][photos.index], made[1]);
-        assert_eq!(draft.layout()[&List::Folder(made[0], 0)], groups[0].0);
-        assert_eq!(draft.layout()[&List::Folder(made[1], 0)], groups[1].0);
+        let fun = draft.layout()[&photos.list][photos.index];
+        assert_eq!(name(&draft, fun), "Fun");
+        assert_eq!(draft.layout()[&List::Folder(fun, 0)], plan.steps[0].apps);
+        let work = locate(&draft, named(&draft, "Files")).list;
+        assert_eq!(draft.layout()[&work], plan.steps[1].apps);
         assert_eq!(locate(&draft, named(&draft, "Camera")), camera);
         for (list, index, id) in fixed {
             assert_eq!(draft.layout()[&list][index], id, "{}", name(&draft, id));
@@ -446,6 +518,115 @@ mod tests {
         assert!(draft.undo());
         assert_eq!(draft.layout(), &original);
         assert!(draft.folder_edits().is_empty());
+        assert!(!draft.undo());
+    }
+
+    #[test]
+    fn a_category_named_like_one_folder_joins_it_and_like_two_makes_a_new_one() {
+        let mut draft = sample::load();
+        let original = draft.layout().clone();
+        let business = named(&draft, "Business");
+        let entertainment = named(&draft, "Entertainment");
+        let inside = original[&List::Folder(business, 0)].clone();
+        let categories = six(&draft, "Business", "Entertainment");
+        let plan = into_folders(&draft, Scope::All, &categories);
+        let work = ["Files", "Messages", "Focus"].map(|app| named(&draft, app));
+        let play = ["Photos", "Podcasts", "Books"].map(|app| named(&draft, app));
+        let step = |name: &str, apps: &[PlacementId], new| Step {
+            name: name.to_owned(),
+            apps: apps.to_vec(),
+            new,
+        };
+        let joined = [
+            step("Business", &work, false),
+            step("Entertainment", &play, false),
+        ];
+        assert_eq!(plan.steps, joined);
+        commit(&mut draft, &plan);
+        // The apps follow the folder's own, and no second folder appears.
+        let all = [inside, joined[0].apps.clone()].concat();
+        assert_eq!(draft.layout()[&List::Folder(business, 0)], all);
+        assert_eq!(draft.layout()[&List::Folder(entertainment, 0)].len(), 5);
+        assert!(draft.folder_edits().is_empty());
+        assert_eq!(draft.folder_pages(business), 1);
+        // Asked again, the apps are in their folders and nothing is left to do.
+        let again = into_folders(&draft, Scope::All, &categories);
+        assert!(again.steps.is_empty() && again.refused.is_none());
+        // One app is enough to join a folder. The selection reaches into another folder.
+        let tickets = original[&List::Folder(named(&draft, "Travel"), 0)][0];
+        let one = BTreeMap::from([(tickets, "Design")]);
+        let plan = into_folders(&draft, Scope::Selection(&[tickets]), &one);
+        let design = List::Folder(named(&draft, "Design"), 0);
+        assert_eq!(plan.draft.layout()[&design].last(), Some(&tickets));
+        assert!(draft.undo());
+        assert_eq!(draft.layout(), &original);
+        assert!(!draft.undo());
+
+        // Two folders with the name: neither is chosen, so the category makes a new one.
+        draft
+            .rename_folder(named(&draft, "Design"), "Business")
+            .unwrap();
+        let plan = into_folders(&draft, Scope::All, &categories);
+        let mixed = [
+            step("Business", &work, true),
+            step("Entertainment", &play, false),
+        ];
+        assert_eq!(plan.steps, mixed);
+        let renamed = draft.layout().clone();
+        commit(&mut draft, &plan);
+        assert_eq!(draft.folder_edits().len(), 2);
+        assert_eq!(draft.layout()[&List::Folder(business, 0)].len(), 2);
+        assert!(draft.undo());
+        assert_eq!(draft.layout(), &renamed);
+    }
+
+    #[test]
+    fn a_category_that_would_shift_a_protected_record_stays_and_the_others_go_ahead() {
+        let mut draft = sample::protected_page();
+        let original = draft.layout().clone();
+        let page = List::Page(0);
+        let [alpha, bravo, fixed, charlie, delta] = original[&page][..5] else {
+            panic!("five items");
+        };
+        assert!(!draft.snapshot().movable(fixed));
+        let categories = BTreeMap::from([
+            (alpha, "Games"),
+            (bravo, "Games"),
+            (charlie, "Tools"),
+            (delta, "Tools"),
+        ]);
+        // All at once the model refuses both, as it refuses the first alone.
+        let groups = [
+            (vec![alpha, bravo], "Games".to_owned()),
+            (vec![charlie, delta], "Tools".to_owned()),
+        ];
+        assert_eq!(
+            draft.clone().create_folders(&groups),
+            Err(Error::Fixed(fixed))
+        );
+        let plan = into_folders(&draft, Scope::All, &categories);
+        let tools = Step {
+            name: "Tools".to_owned(),
+            apps: vec![charlie, delta],
+            new: true,
+        };
+        assert_eq!(plan.steps, [tools]);
+        assert_eq!(plan.refused, Some(Error::Fixed(fixed)));
+        commit(&mut draft, &plan);
+        let after = &draft.layout()[&page];
+        assert_eq!(after[..3], [alpha, bravo, fixed]);
+        assert_eq!(draft.layout()[&List::Folder(after[3], 0)], [charlie, delta]);
+        assert!(after[4].is_gap());
+        assert!(draft.undo());
+        assert_eq!(draft.layout(), &original);
+        assert!(!draft.undo());
+
+        // Refused everywhere: nothing to commit, and the refusal is kept.
+        let games: BTreeMap<_, _> = categories.into_iter().take(2).collect();
+        let plan = into_folders(&draft, Scope::All, &games);
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.refused, Some(Error::Fixed(fixed)));
+        assert_eq!(plan.draft.layout(), &original);
     }
 
     fn folder_lists(draft: &Draft) -> Vec<PlacementId> {

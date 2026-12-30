@@ -101,6 +101,21 @@ pub fn record(key: &str, name: &str) -> Value {
     .into()
 }
 
+/// One page: Alpha, Bravo, a protected record, Charlie, Delta.
+#[cfg(test)]
+pub fn protected_page() -> Draft {
+    let app = |name| record("bundleIdentifier", name);
+    let fixed = record("displayIdentifier", "Fixed");
+    let page = vec![
+        app("Alpha"),
+        app("Bravo"),
+        fixed,
+        app("Charlie"),
+        app("Delta"),
+    ];
+    phone(4, 6, vec![page])
+}
+
 #[cfg(test)]
 pub fn folder(name: &str, apps: Vec<Value>) -> Value {
     Dictionary::from_iter([

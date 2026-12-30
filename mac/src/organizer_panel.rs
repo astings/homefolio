@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     board::{accent, button, picture, row},
     genres,
-    organize::{self, Order, Scope},
+    organize::{self, FolderPlan, Order, Scope, Step},
 };
 use gpui::{Div, FontWeight, Hsla, Rgba, Task, div, rgba};
 use homefolio::Layout;
@@ -87,6 +87,32 @@ pub(super) fn mean_color(bytes: &[u8]) -> Option<Hsla> {
         b: mean(b),
         a: 1.,
     }))
+}
+
+// A category's row under New folders. A category that makes or joins no folder stays.
+fn folder_row(step: Option<&Step>) -> String {
+    match step {
+        Some(step) if step.new => format!("New folder with {} apps", step.apps.len()),
+        Some(step) => format!("Into {}", step.name),
+        None => "Stays in place".into(),
+    }
+}
+
+// The footer under New folders: what is made, or with a folder that exists, what goes where.
+fn folders_summary(steps: &[Step]) -> String {
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    let apps: usize = steps.iter().map(|step| step.apps.len()).sum();
+    let made = steps.iter().filter(|step| step.new).count();
+    if made == steps.len() {
+        format!("{made} new folder{} · {apps} apps", plural(made))
+    } else {
+        let folders = steps.len();
+        format!(
+            "{apps} app{} into {folders} folder{}",
+            plural(apps),
+            plural(folders)
+        )
+    }
 }
 
 impl Editor {
@@ -360,8 +386,10 @@ impl Editor {
         cx.notify();
     }
 
-    /// Groups for `Draft::create_folders`, checked on a copy of the draft.
-    fn new_folders(&self) -> Result<Vec<(Vec<PlacementId>, String)>, String> {
+    /// What New folders would do, on a copy of the draft. The preview reads the plan and the
+    /// commit installs its copy, so both are the same thing. An error when no category can go
+    /// into a folder.
+    fn new_folders(&self) -> Result<FolderPlan, String> {
         if self.organizer.as_ref().unwrap().choices.is_none() {
             return Err("Cannot read saved categories. Your file was kept.".into());
         }
@@ -371,14 +399,15 @@ impl Editor {
             .map(|id| (id, self.category(id).0))
             .filter(|(_, category)| !category.is_empty())
             .collect();
-        let groups = organize::folder_groups(&self.draft, scope, &categories);
-        if groups.is_empty() {
-            return Err("No category has two apps here.".into());
-        }
         // ponytail: clones the whole draft on every render; keep the result if drafts get large.
-        let mut copy = self.draft.clone();
-        copy.create_folders(&groups).map_err(|e| self.explain(e))?;
-        Ok(groups)
+        let plan = organize::into_folders(&self.draft, scope, &categories);
+        if plan.steps.is_empty() {
+            return Err(plan.refused.map_or_else(
+                || "No category has two apps here.".into(),
+                |error| self.explain(error),
+            ));
+        }
+        Ok(plan)
     }
 
     // Name and Color sorts over pages can take the apps out of the folders there.
@@ -453,10 +482,12 @@ impl Editor {
         }
         let panel = self.organizer.as_ref().unwrap();
         if panel.mode == Mode::Category && panel.new_folders {
-            let Ok(groups) = self.new_folders() else {
+            let Ok(plan) = self.new_folders() else {
                 return;
             };
-            if let Err(error) = self.draft.create_folders(&groups) {
+            // The copy the preview showed becomes the draft, as one edit.
+            let (layout, folders) = (plan.draft.layout().clone(), plan.draft.folders());
+            if let Err(error) = self.draft.restore_folders(layout, &folders) {
                 self.organizer.as_mut().unwrap().message = self.explain(error);
                 cx.notify();
                 return;
@@ -464,7 +495,8 @@ impl Editor {
             self.clear(w, cx);
             self.sync_slots(cx);
             self.jump(self.active, w, cx);
-            self.status = match groups.len() {
+            self.status = match plan.steps.iter().filter(|step| step.new).count() {
+                0 => "Organized · ⌘Z to undo".into(),
                 1 => "1 new folder · ⌘Z to undo".into(),
                 n => format!("{n} new folders · ⌘Z to undo"),
             };
@@ -545,21 +577,19 @@ impl Editor {
         controls = controls.child(orders);
 
         let new_folders = category_mode && panel.new_folders;
-        let groups = if new_folders {
-            self.new_folders()
-        } else {
-            Ok(Vec::new())
+        let plan = new_folders.then(|| self.new_folders());
+        let steps = match &plan {
+            Some(Ok(plan)) => plan.steps.as_slice(),
+            _ => &[],
         };
-        // Apps that would go into a new folder, by its name.
-        let folder_of: BTreeMap<_, _> = groups
+        // Apps that would go into a folder, by the step that takes them.
+        let folder_of: BTreeMap<_, _> = steps
             .iter()
-            .flatten()
-            .flat_map(|(ids, name)| ids.iter().map(move |&id| (id, name.as_str())))
+            .flat_map(|step| step.apps.iter().map(move |&id| (id, step)))
             .collect();
-        let preview = if new_folders {
-            groups.clone().map(|_| Vec::new())
-        } else {
-            source
+        let preview = match &plan {
+            Some(plan) => plan.as_ref().map(|_| Vec::new()).map_err(String::clone),
+            None => source
                 .as_deref()
                 .map_err(String::clone)
                 .and_then(|draft| self.organized_from(draft))
@@ -567,7 +597,7 @@ impl Editor {
                     self.draft
                         .preview_layout(&next)
                         .map_err(|e| self.explain(e))
-                })
+                }),
         };
         let changes: BTreeMap<_, _> = preview
             .as_deref()
@@ -630,12 +660,10 @@ impl Editor {
             }
             for (i, (category, count)) in groups.into_iter().enumerate() {
                 let to = self.target_list(category);
-                let destination = match (new_folders, count) {
-                    (true, 1) => "Stays where it is".into(),
-                    (true, n) => format!("New folder with {n} apps"),
-                    (false, _) => {
-                        to.map_or_else(|| "Choose a destination".into(), |l| self.title(l))
-                    }
+                let destination = if new_folders {
+                    folder_row(steps.iter().find(|step| step.name == category))
+                } else {
+                    to.map_or_else(|| "Choose a destination".into(), |l| self.title(l))
                 };
                 let mut group = row()
                     .w_full()
@@ -697,12 +725,7 @@ impl Editor {
         } else if let Err(message) = &preview {
             message.clone()
         } else if new_folders {
-            let made = groups.as_ref().map_or(0, Vec::len);
-            format!(
-                "{made} new folder{} · {} apps",
-                if made == 1 { "" } else { "s" },
-                folder_of.len()
-            )
+            folders_summary(steps)
         } else if changes.is_empty() {
             "Nothing to move".into()
         } else {
@@ -711,10 +734,12 @@ impl Editor {
         };
         for (i, id) in apps.into_iter().enumerate() {
             let name = self.name(id);
-            let route = if let Some(folder) = folder_of.get(&id) {
+            let route = if let Some(step) = folder_of.get(&id) {
                 format!(
-                    "{} → New folder {folder}",
-                    self.location(locate(&self.draft, id))
+                    "{} → {}{}",
+                    self.location(locate(&self.draft, id)),
+                    if step.new { "New folder " } else { "" },
+                    step.name
                 )
             } else if let Some(change) = changes.get(&id) {
                 format!(
@@ -916,9 +941,28 @@ mod tests {
         });
     }
 
+    // Saved category choices by bundle identifier, in the open editor's data folder.
+    fn choose(e: &Editor, entries: &[(&str, &str)]) {
+        let entries = entries
+            .iter()
+            .map(|&(id, text)| (format!("example.{id}"), Value::from(text)));
+        let path = e.data_dir().join("categories.plist");
+        crate::storage::save(&path, &Value::Dictionary(entries.collect()), true).unwrap();
+    }
+
+    // What the sheet shows under New folders: the plan's rows and its footer.
+    fn shown(e: &Editor) -> (Vec<String>, String) {
+        let plan = e.new_folders().unwrap();
+        let rows = plan.steps.iter().map(|step| {
+            let row = folder_row(Some(step));
+            format!("{} · {} · {row}", step.name, step.apps.len())
+        });
+        (rows.collect(), folders_summary(&plan.steps))
+    }
+
     #[cfg(debug_assertions)]
     #[test]
-    fn new_folders_preview_counts_then_commit_as_one_undo() {
+    fn new_folders_join_a_folder_of_the_same_name_and_commit_as_one_undo() {
         let mut app = TestAppContext::single();
         let (editor, cx) = app.add_window_view(Editor::new);
         let original = editor.read_with(cx, |e, _| e.draft.layout().clone());
@@ -927,31 +971,149 @@ mod tests {
         cx.update(|w, app| w.draw(app).clear(app));
         let bounds = cx.debug_bounds("destination-New folders").unwrap();
         cx.simulate_click(bounds.center(), Default::default());
-        editor.read_with(cx, |e, _| {
-            let groups = e.new_folders().unwrap();
-            let summary: Vec<_> = groups
-                .iter()
-                .map(|(ids, n)| (n.as_str(), ids.len()))
-                .collect();
-            assert_eq!(summary, [("Business", 3), ("Entertainment", 3)]);
+        // The demo has a Business and an Entertainment folder, so its categories join them.
+        let expected = editor.read_with(cx, |e, _| {
+            let (rows, footer) = shown(e);
+            assert_eq!(
+                rows,
+                [
+                    "Business · 3 · Into Business",
+                    "Entertainment · 3 · Into Entertainment"
+                ]
+            );
+            assert_eq!(footer, "6 apps into 2 folders");
             assert!(e.draft.folder_edits().is_empty());
+            e.new_folders().unwrap().draft.materialize()
         });
         cx.simulate_keystrokes("cmd-enter");
         editor.read_with(cx, |e, _| {
             assert!(e.organizer.is_none());
-            assert_eq!(e.status, "2 new folders · ⌘Z to undo");
-            assert_eq!(
-                e.folder_lines(),
-                [
-                    "New folder Business with 3 apps",
-                    "New folder Entertainment with 3 apps"
-                ]
-            );
+            assert_eq!(e.status, "Organized · ⌘Z to undo");
+            // What was previewed is what was committed, and no folder was made.
+            assert_eq!(e.draft.materialize(), expected);
+            assert!(e.folder_lines().is_empty());
+            assert_eq!(e.draft.preview().len(), 6);
         });
         cx.simulate_keystrokes("cmd-z");
         editor.read_with(cx, |e, _| {
             assert_eq!(e.draft.layout(), &original);
             assert!(e.draft.folder_edits().is_empty());
+        });
+        cx.simulate_keystrokes("cmd-z");
+        editor.read_with(cx, |e, _| assert_eq!(e.status, "Nothing to undo"));
+
+        // Other names make new folders. A category with one app stays in place.
+        editor.update(cx, |e, _| {
+            let work = ["files", "messages", "focus"].map(|app| (app, "Work"));
+            choose(e, &[work[0], work[1], work[2], ("camera", "Photo")]);
+        });
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, cx| {
+            e.set_new_folders(true, cx);
+            let (rows, footer) = shown(e);
+            assert_eq!(
+                rows,
+                [
+                    "Entertainment · 3 · Into Entertainment",
+                    "Work · 3 · New folder with 3 apps"
+                ]
+            );
+            assert_eq!(footer, "6 apps into 2 folders");
+            assert_eq!(folder_row(None), "Stays in place");
+        });
+        cx.simulate_keystrokes("cmd-enter");
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.status, "1 new folder · ⌘Z to undo");
+            assert_eq!(e.folder_lines(), ["New folder Work with 3 apps"]);
+        });
+        cx.simulate_keystrokes("cmd-z");
+        editor.read_with(cx, |e, _| assert_eq!(e.draft.layout(), &original));
+
+        // Only new folders: the footer counts them.
+        editor.update(cx, |e, _| {
+            let work = ["files", "messages", "focus"].map(|app| (app, "Work"));
+            let fun = ["photos", "podcasts", "books"].map(|app| (app, "Fun"));
+            choose(e, &[work, fun].concat());
+        });
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, cx| {
+            e.set_new_folders(true, cx);
+            assert_eq!(shown(e).1, "2 new folders · 6 apps");
+        });
+        cx.simulate_keystrokes("cmd-enter");
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.status, "2 new folders · ⌘Z to undo");
+            assert_eq!(
+                e.folder_lines(),
+                ["New folder Fun with 3 apps", "New folder Work with 3 apps"]
+            );
+        });
+        cx.simulate_keystrokes("cmd-z");
+        editor.read_with(cx, |e, _| assert_eq!(e.draft.layout(), &original));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn new_folders_keep_the_categories_that_fit_beside_a_protected_record() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        let commit = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, app| w.draw(app).clear(app));
+            cx.debug_bounds("organize-commit")
+        };
+        editor.update_in(cx, |e, w, cx| {
+            e.install(crate::sample::protected_page(), w, cx);
+            let games = ["alpha", "bravo"].map(|app| (app, "Games"));
+            let tools = ["charlie", "delta"].map(|app| (app, "Tools"));
+            choose(e, &[games, tools].concat());
+        });
+        let original = editor.read_with(cx, |e, _| e.draft.layout().clone());
+        let page = &original[&List::Page(0)];
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, cx| {
+            e.set_new_folders(true, cx);
+            // Games would shift the protected record, so it stays. Tools goes ahead.
+            let (rows, footer) = shown(e);
+            assert_eq!(rows, ["Tools · 2 · New folder with 2 apps"]);
+            assert_eq!(footer, "1 new folder · 2 apps");
+        });
+        assert!(commit(cx).is_some());
+        cx.simulate_keystrokes("cmd-enter");
+        editor.read_with(cx, |e, _| {
+            assert!(e.organizer.is_none());
+            assert_eq!(e.status, "1 new folder · ⌘Z to undo");
+            let after = &e.draft.layout()[&List::Page(0)];
+            assert_eq!(after[..3], page[..3]);
+            assert_eq!(e.draft.layout()[&List::Folder(after[3], 0)], page[3..5]);
+            assert_eq!(e.folder_lines(), ["New folder Tools with 2 apps"]);
+        });
+        cx.simulate_keystrokes("cmd-z");
+        editor.read_with(cx, |e, _| assert_eq!(e.draft.layout(), &original));
+
+        // When nothing can go into a folder the sheet says why and offers no commit.
+        editor.update(cx, |e, _| {
+            choose(e, &[("alpha", "Games"), ("bravo", "Games")]);
+        });
+        cx.simulate_keystrokes("cmd-o");
+        editor.update(cx, |e, cx| {
+            e.set_new_folders(true, cx);
+            let refusal = e.new_folders().err().unwrap();
+            assert_eq!(refusal, e.explain(Error::Fixed(page[2])));
+        });
+        assert!(commit(cx).is_none());
+        let revision = editor.read_with(cx, |e, _| e.draft.revision());
+        cx.simulate_keystrokes("cmd-enter");
+        editor.update(cx, |e, _| {
+            assert!(e.organizer.is_some());
+            assert_eq!(e.draft.revision(), revision);
+            choose(e, &[("alpha", "Games")]);
+        });
+        cx.simulate_keystrokes("escape cmd-o");
+        editor.update(cx, |e, cx| {
+            e.set_new_folders(true, cx);
+            let refusal = e.new_folders().err().unwrap();
+            assert_eq!(refusal, "No category has two apps here.");
         });
     }
 
