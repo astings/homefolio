@@ -380,6 +380,27 @@ impl Editor {
             || self.device_panel.is_some()
     }
 
+    // Work in this window that a restart would lose or cut short. Undo history alone is not.
+    // Only the updater asks so far, before it relaunches.
+    #[cfg(any(feature = "updates", test))]
+    fn holds_work(&self, cx: &App) -> bool {
+        // A move under way: a drag, or items picked up to place.
+        cx.has_active_drag()
+            || !self.selected.is_empty()
+            // A folder name being typed.
+            || self.naming.is_some()
+            // Edits since the draft was loaded. A rename leaves the layout as it was.
+            || self.draft.layout() != self.draft.snapshot().original()
+            || !self.draft.folder_edits().is_empty()
+            // A draft shared over MCP, with or without a proposal to review.
+            || self.share.is_some()
+            // A read or a comparison, an App Store lookup, and any sheet: a job on the phone
+            // and its result are sheets.
+            || self.connection.busy()
+            || self.lookup.is_some()
+            || self.modal()
+    }
+
     // Only a development build can change the phone, and only in a live session.
     fn can_apply(&self) -> bool {
         cfg!(debug_assertions) && self.connection.ready() && !self.connection.busy()

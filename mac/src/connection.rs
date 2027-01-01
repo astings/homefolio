@@ -459,13 +459,26 @@ mod tests {
     use homefolio::{List, Position};
 
     #[test]
-    fn busy_device_defers_update_even_with_a_clean_draft() {
+    fn a_busy_device_postpones_restart_with_a_clean_draft() {
+        use crate::device::Panel;
         let mut app = gpui::TestAppContext::single();
         let editor = app.add_window(Editor::new);
-        editor
-            .update(&mut app, |e, _, _| e.connection.busy = true)
-            .unwrap();
-        assert!(!app.read(crate::updates::can_restart));
+        // A read, a comparison, a job on the phone, its result on screen and an App Store
+        // lookup, one at a time. Each lets the restart go once it is over.
+        let jobs: [fn(&mut Editor, bool); 5] = [
+            |e, on| e.connection.busy = on,
+            |e, on| e.connection.comparing = on,
+            |e, on| e.device_panel = on.then_some(Panel::Working("Applying to iPhone…")),
+            |e, on| e.device_panel = on.then_some(Panel::Stopped("Not sent", "Device")),
+            |e, on| e.lookup = on.then(|| Task::ready(())),
+        ];
+        for job in jobs {
+            assert!(app.read(crate::updates::can_restart));
+            editor.update(&mut app, |e, _, _| job(e, true)).unwrap();
+            assert!(!app.read(crate::updates::can_restart));
+            editor.update(&mut app, |e, _, _| job(e, false)).unwrap();
+        }
+        assert!(app.read(crate::updates::can_restart));
     }
 
     #[cfg(debug_assertions)]
