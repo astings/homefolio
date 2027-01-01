@@ -14,6 +14,8 @@ pub(super) struct Kept {
     phone: Option<PathBuf>,
     // The draft revision the file was last written or removed for.
     revision: Option<u64>,
+    // The file did not fit the layout last read, and no change has overwritten it since.
+    unfit: bool,
 }
 
 // An edit sets its own status after `sync_slots`, and `start` clears it, so these go last.
@@ -48,6 +50,7 @@ impl Editor {
         let dir = self.data_dir();
         let path = dir.join(FILE);
         let kept = if self.changed() {
+            self.kept.unfit = false;
             let folders = self.draft.folders();
             let data = files::encode(&dir, &self.draft, self.draft.layout(), &folders);
             storage::save(&path, &data, true).is_ok()
@@ -73,7 +76,8 @@ impl Editor {
 
     // From `install`, before the new layout shows. The first layout of a phone in this window
     // takes the draft kept for that phone, as one edit. A later read of the same phone
-    // replaces the draft, and `keep` then removes the file.
+    // replaces the draft, and `keep` then removes the file. A kept draft that did not fit is
+    // tried again instead: the phone may be as it was.
     pub(super) fn bring_back(&mut self, cx: &mut Context<Self>) {
         self.kept.revision = None;
         if !self.connection.live() {
@@ -81,8 +85,9 @@ impl Editor {
         }
         let dir = self.data_dir();
         let path = dir.join(FILE);
-        let shown = self.kept.phone.as_ref() == Some(&dir);
+        let shown = self.kept.phone.as_ref() == Some(&dir) && !self.kept.unfit;
         self.kept.phone = Some(dir.clone());
+        self.kept.unfit = false;
         if shown || !path.exists() {
             return;
         }
@@ -91,7 +96,8 @@ impl Editor {
             .and_then(|value| files::decode(&dir, &self.draft, &value).ok())
             .is_some_and(|(layout, folders)| self.draft.restore_folders(layout, &folders).is_ok());
         if !fits {
-            // Left on disk until the next change overwrites it.
+            // Left on disk for the next read of this phone. Only a change overwrites it.
+            self.kept.unfit = true;
             self.kept.revision = Some(self.draft.revision());
             say(cx, "Last draft no longer fits");
         } else if self.changed() {
@@ -347,6 +353,33 @@ mod tests {
             assert_eq!(file(&editor, cx).unwrap(), damaged);
             root = quit(&editor, cx);
         }
+    }
+
+    #[test]
+    fn a_kept_draft_that_did_not_fit_is_tried_again_at_the_next_read() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = launch(&mut app, None, fixture());
+        edit(&editor, cx);
+        let kept = editor.read_with(cx, |e, _| e.draft.layout().clone());
+        let root = quit(&editor, cx);
+
+        let wider = || phone_on(5, &["Alpha", "Bravo", "Charlie"]);
+        let (editor, cx) = launch(&mut app, Some(root), wider());
+        assert_eq!(status(&editor, cx), UNFIT);
+        // The phone is as it was. Read iPhone, in the same window.
+        editor.update_in(cx, |e, w, cx| e.install(fixture(), w, cx));
+        assert_eq!(status(&editor, cx), RESTORED);
+        editor.read_with(cx, |e, _| assert_eq!(e.draft.layout(), &kept));
+        assert!(file(&editor, cx).is_some());
+        let root = quit(&editor, cx);
+
+        // A change made after it did not fit is this window's draft, which a read replaces.
+        let (editor, cx) = launch(&mut app, Some(root), wider());
+        assert_eq!(status(&editor, cx), UNFIT);
+        edit(&editor, cx);
+        editor.update_in(cx, |e, w, cx| e.install(wider(), w, cx));
+        assert!(original(&editor, cx) && file(&editor, cx).is_none());
+        assert_eq!(status(&editor, cx), "");
     }
 
     // No test reaches the read after a verified Apply without USB. That read installs the
