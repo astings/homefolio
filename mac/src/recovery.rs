@@ -1,12 +1,10 @@
+//! The offline rehearsal of Apply and Restore on an invented phone, in development builds.
 use super::*;
 use board::{accent, button, row};
 use gpui::{ClickEvent, Div, FontWeight, div};
 use homefolio::recovery::{Device, Report, Review, Simulator, Status, load, swap};
-use std::{
-    fs,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
+use storage::copies_dir;
 
 const ORIGINAL: &str = "before-apply.plist";
 
@@ -158,26 +156,6 @@ impl Rehearsal {
     }
 }
 
-pub(super) fn copies_dir(root: &Path) -> std::io::Result<PathBuf> {
-    if !root.is_absolute() {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(root)?;
-    let meta = root.symlink_metadata()?;
-    if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
-        return Err(std::io::ErrorKind::PermissionDenied.into());
-    }
-    let dir = tempfile::Builder::new()
-        .prefix("swap-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(root)?;
-    fs::File::open(root)?.sync_all()?;
-    Ok(dir.keep())
-}
-
 #[test]
 fn restore_stops_if_the_original_changes_after_review() {
     let home = tempfile::tempdir().unwrap();
@@ -189,7 +167,7 @@ fn restore_stops_if_the_original_changes_after_review() {
     assert!(matches!(trial.step, Step::Confirm(_)));
     let after_apply = trial.phone.read().unwrap();
     let dir = trial.copies.clone().unwrap();
-    fs::write(dir.join(ORIGINAL), b"damaged").unwrap();
+    std::fs::write(dir.join(ORIGINAL), b"damaged").unwrap();
     trial.confirm(&root);
     assert!(matches!(
         trial.step,

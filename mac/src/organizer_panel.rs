@@ -206,15 +206,19 @@ impl Editor {
         {
             return (genre, "App Store");
         }
-        if !self.connection.live() {
-            match bundle {
-                "example.files" | "example.messages" | "example.focus" => {
-                    return ("Business", "Example");
+        // The sample's invented categories.
+        #[cfg(any(debug_assertions, test))]
+        {
+            if !self.connection.live() {
+                match bundle {
+                    "example.files" | "example.messages" | "example.focus" => {
+                        return ("Business", "Example");
+                    }
+                    "example.photos" | "example.podcasts" | "example.books" => {
+                        return ("Entertainment", "Example");
+                    }
+                    _ => {}
                 }
-                "example.photos" | "example.podcasts" | "example.books" => {
-                    return ("Entertainment", "Example");
-                }
-                _ => {}
             }
         }
         ("", "Uncategorized")

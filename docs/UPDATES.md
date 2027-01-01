@@ -14,10 +14,10 @@ Before restarting, Homefolio asks every window whether it [holds work](../mac/sr
 | A folder name is being typed | Press **Return** or **Esc** |
 | The draft differs from the layout it was loaded from, including a folder that was only renamed | Undo the edits, or press **⌘I** and choose **Discard Changes**. To keep them, save a profile with **⌘P** first |
 | A sheet is open, such as Profiles, Organize, Backups, a phone job or its result | Finish and close it |
-| The draft is shared over MCP | Choose **Revoke access** |
+| The draft is shared over MCP, in a development build | Choose **Revoke access** |
 | The iPhone is being read or compared, or the App Store is being asked for categories | Wait for it to end |
 
-Then choose **Check for Updates…** again. Quitting discards unsaved work and undo history. Release builds, including update-enabled ones, apply and restore like the development build.
+Then choose **Check for Updates…** again. Quitting discards unsaved work and undo history. Release builds, including update-enabled ones, apply and restore like the development build. A release build's window with no layout holds no work, unless it is reading a phone.
 
 ## Check locally without release credentials
 
@@ -61,9 +61,9 @@ UPDATE_FEED_URL=https://example.invalid/appcast.xml UPDATE_PUBLIC_KEY="$(openssl
 
 ## Clean Mac acceptance
 
-1. Promote A. On a clean Apple silicon Mac or VM running macOS 26, use the [download checklist](RELEASE.md#check-the-downloaded-candidate). Verify the menus, manual check and saved automatic-check setting across launches. Save [Work and Weekend](../README.md#try-work-and-weekend-offline). Record private hashes of those profiles. Use a copy of the [invented recovery fixture](../tests/fixtures/recovery.plist) as a file preservation check only. Real recovery data still requires S05.
+1. Promote A. On a clean Apple silicon Mac or VM running macOS 26, use the [download checklist](RELEASE.md#check-the-downloaded-candidate). Verify the menus, manual check and saved automatic-check setting across launches. A release build has no sample, so profiles need a phone: with authorization to read one, save two [profiles](../README.md#try-work-and-weekend-offline). Record private hashes of those profiles. Use a copy of the [invented recovery fixture](../tests/fixtures/recovery.plist) as a file preservation check only. Real recovery data still requires S05.
 2. Repeat the workflow and promotion for B with a higher bundle build number, the same key, URL, identity and team. On a disposable copy of the server, point the same test hostname at a truncated or byte-modified B ZIP with the original signed feed. Test each failure separately. Confirm A remains launchable, profiles still open and the file hashes match. Restore the original server bytes. Verify a failed notarization never reaches feed signing or publication.
-3. Check from A. During the download, leave an edit in a window, a second one where the build can open one, and request installation. Confirm **Update postponed** appears and A keeps running with the edit. Resolve the edit, choose **Check for Updates…** again, then install B. Verify the running build, profiles, preserved file hashes, MCP, menus, signing and Gatekeeper again. Repeat device checks only with authorization. Record sanitized results and versions in the [log](LOG.md).
+3. Check from A. During the download, leave an edit to the layout read from the authorized phone and request installation. Confirm **Update postponed** appears and A keeps running with the edit. Resolve the edit, choose **Check for Updates…** again, then install B. Verify the running build, profiles, preserved file hashes, the [`--mcp` entry point](../mac/check-mcp.sh), menus, signing and Gatekeeper again. Repeat device checks only with authorization. Record sanitized results and versions in the [log](LOG.md).
 
 ## Withdraw a bad build
 

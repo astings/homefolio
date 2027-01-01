@@ -245,7 +245,7 @@ fn selected_copy(paths: Vec<Backup>, index: usize, device: &str) -> Panel {
     // write, which did not yet name the apps to keep off the Home Screen.
     let extra = paths
         .get(index)
-        .filter(|_| layout.is_ok() && cfg!(debug_assertions))
+        .filter(|_| layout.is_ok() && crate::development())
         .and_then(|backup| {
             let approved = load(&backup.path.with_file_name("approved.plist"), device).ok()?;
             let observed = load(&backup.path.with_file_name("observed.plist"), device).ok()?;
@@ -276,7 +276,7 @@ fn back_up(read: Check<Reading>, root: &Path) -> Panel {
 }
 
 fn new_directory(root: &Path) -> Check<PathBuf> {
-    recovery::copies_dir(root).map_err(|_| "Cannot create the backups folder.")
+    storage::copies_dir(root).map_err(|_| "Cannot create the backups folder.")
 }
 
 fn device_lock(root: &Path) -> Check<fs::File> {

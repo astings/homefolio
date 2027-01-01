@@ -170,6 +170,7 @@ pub fn svg(source: &str) -> Arc<Image> {
 }
 
 // Original sample art. Each icon has the same intrinsic size as the S01 PNG samples.
+#[cfg(any(debug_assertions, test))]
 pub fn icon(name: &str) -> Arc<Image> {
     let (top, bottom, mark) = match name {
         "Maps" => (

@@ -96,6 +96,15 @@ mod tests {
         assert!(cx.read(can_restart));
     }
 
+    // A release build before its first read.
+    #[test]
+    fn a_window_with_no_layout_holds_no_work() {
+        crate::RELEASE.set(true);
+        let mut app = TestAppContext::single();
+        let (editor, cx) = clean(&mut app);
+        editor.read_with(cx, |e, cx| assert!(e.blank && !e.holds_work(cx)));
+    }
+
     // The test build names elements only with debug assertions.
     #[cfg(debug_assertions)]
     #[test]

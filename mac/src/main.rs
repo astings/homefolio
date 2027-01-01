@@ -10,8 +10,11 @@ mod mcp;
 mod organize;
 mod organizer_panel;
 mod profiles;
+#[cfg(any(debug_assertions, test))]
 mod recovery;
+#[cfg(any(debug_assertions, test))]
 mod sample;
+#[cfg(any(debug_assertions, test))]
 mod sharing;
 mod storage;
 #[cfg(test)]
@@ -27,13 +30,40 @@ use homefolio::{Draft, Error, Layout, List, PlacementId, Position};
 use layout::{destination, locate, matches, page_number, pages};
 use std::{collections::BTreeMap, sync::Arc};
 
+// A test sets this to see what a release build does: the ordinary test run is a development
+// build.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static RELEASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// A development build opens on an invented phone, which it can rehearse on and share over MCP.
+// A release build opens with no layout. What must not be in its binary is behind `cfg` too.
+fn development() -> bool {
+    #[cfg(test)]
+    return !RELEASE.get();
+    #[cfg(not(test))]
+    cfg!(debug_assertions)
+}
+
+// What only a development build can hold: a rehearsal on the sample and a share of it over
+// MCP. A release build has neither, so nothing can make one and these fields stay empty.
+#[cfg(not(any(debug_assertions, test)))]
+enum Rehearsal {}
+#[cfg(not(any(debug_assertions, test)))]
+enum Share {}
+#[cfg(any(debug_assertions, test))]
+use {bridge::Share, recovery::Rehearsal};
+#[cfg(any(debug_assertions, test))]
+gpui::actions!(homefolio, [Simulate, Sharing]);
+
 // Menu commands. Each one replays the keystroke the editor already handles, so the menu bar,
 // the key bindings and the key handler share one set of rules.
 macro_rules! commands {
     ($($menu:literal $label:literal $keys:literal $action:ident),* $(,)?) => {
         gpui::actions!(
             homefolio,
-            [Quit, Backups, CompareIphone, Simulate, $($action),*]
+            [Quit, Backups, CompareIphone, $($action),*]
         );
 
         fn bindings() -> Vec<gpui::KeyBinding> {
@@ -53,21 +83,13 @@ macro_rules! commands {
         impl Editor {
             fn commands(el: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
                 el$(.on_action(cx.listener(|this, _: &$action, window, cx| {
-                    let event = KeyDownEvent {
-                        keystroke: gpui::Keystroke::parse($keys).unwrap(),
-                        is_held: false,
-                        prefer_character_input: false,
-                    };
-                    this.key(&event, window, cx);
+                    this.replay($keys, window, cx);
                 })))*
                 .on_action(cx.listener(|this, _: &Backups, window, cx| {
                     this.open_backups(window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &CompareIphone, window, cx| {
                     this.compare_iphone(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &Simulate, window, cx| {
-                    this.open_simulation(window, cx);
                 }))
             }
         }
@@ -90,7 +112,6 @@ commands! {
     "View" "App Library" "cmd-l" ToggleLibrary,
     "View" "Shelf" "cmd-shift-l" ToggleShelf,
     "View" "Review Changes" "cmd-i" Review,
-    "View" "MCP Server…" "cmd-k" Sharing,
     "View" "Zoom In" "cmd-=" ZoomIn,
     "View" "Zoom Out" "cmd--" ZoomOut,
     "View" "Actual Size" "cmd-0" ActualSize,
@@ -116,27 +137,58 @@ fn install_commands(cx: &mut App) {
         gpui::MenuItem::action("Backups…", Backups),
         gpui::MenuItem::action("Compare with iPhone", CompareIphone),
     ];
-    if cfg!(debug_assertions) {
-        direct.push(gpui::MenuItem::action(
-            "Simulate Apply and Restore…",
-            Simulate,
-        ));
-    }
+    let view = menu("View");
+    #[cfg(any(debug_assertions, test))]
+    let view = install_development(&mut direct, view, cx);
     direct.push(gpui::MenuItem::separator());
     file.splice(2..2, direct);
     cx.set_menus([
         gpui::Menu::new("Homefolio").items([gpui::MenuItem::action("Quit Homefolio", Quit)]),
         gpui::Menu::new("File").items(file),
         gpui::Menu::new("Edit").items(menu("Edit")),
-        gpui::Menu::new("View").items(menu("View")),
+        gpui::Menu::new("View").items(view),
         gpui::Menu::new("Page").items(menu("Page")),
     ]);
     #[cfg(all(feature = "updates", not(test)))]
     updates::start(cx);
 }
 
+// A development build's own commands: File ▸ Simulate Apply and Restore… and, after Review
+// Changes, View ▸ MCP Server… with ⌘K.
+#[cfg(any(debug_assertions, test))]
+fn install_development(
+    file: &mut Vec<gpui::MenuItem>,
+    mut view: Vec<gpui::MenuItem>,
+    cx: &mut App,
+) -> Vec<gpui::MenuItem> {
+    if development() {
+        cx.bind_keys([gpui::KeyBinding::new("cmd-k", Sharing, None)]);
+        file.push(gpui::MenuItem::action(
+            "Simulate Apply and Restore…",
+            Simulate,
+        ));
+        view.insert(3, gpui::MenuItem::action("MCP Server…", Sharing));
+    }
+    view
+}
+
+// What a window opens on: the invented phone in a development build. A release build has no
+// layout before its first read, so an empty phone stands in.
+fn opening_draft() -> Draft {
+    #[cfg(any(debug_assertions, test))]
+    {
+        if development() {
+            return sample::load();
+        }
+    }
+    layout::phone(4, 6, vec![Vec::new()])
+}
+
 struct Editor {
     draft: Draft,
+    // No layout yet: a release build before its first read. `draft` is then an empty stand-in
+    // that is never drawn or edited.
+    blank: bool,
     connection: connection::Connection,
     icons: BTreeMap<PlacementId, Arc<Image>>,
     // Average icon colour of apps that own a widget, for the widget's card.
@@ -193,7 +245,7 @@ struct Editor {
     review: bool,
     // Show full layout is open. It closes again whenever a sheet opens.
     full_layout: bool,
-    rehearsal: Option<recovery::Rehearsal>,
+    rehearsal: Option<Rehearsal>,
     device_panel: Option<device::Panel>,
     review_scroll: gpui::ScrollHandle,
     review_focus: FocusHandle,
@@ -204,8 +256,9 @@ struct Editor {
     organizer: Option<organizer_panel::Organizer>,
     // An App Store lookup under way. It outlives the Organize sheet that started it.
     lookup: Option<gpui::Task<()>>,
+    // The MCP sheet is open, and the share it started.
     sharing: bool,
-    share: Option<bridge::Share>,
+    share: Option<Share>,
     pending: Option<homefolio::proposals::Pending>,
     #[cfg(test)]
     data_root: tempfile::TempDir,
@@ -215,7 +268,8 @@ impl Editor {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         install_commands(cx);
         let mut editor = Self {
-            draft: sample::load(),
+            draft: opening_draft(),
+            blank: !development(),
             connection: connection::Connection::default(),
             icons: BTreeMap::new(),
             tints: BTreeMap::new(),
@@ -270,13 +324,48 @@ impl Editor {
             #[cfg(test)]
             data_root: tempfile::tempdir().unwrap(),
         };
-        editor.start(window, cx);
-        sample::load_icons(cx);
+        if editor.blank {
+            // Nothing to lay out or load. The start screen's button holds the focus.
+            editor.sync_slots(cx);
+            window.focus(&editor.review_focus, cx);
+        } else {
+            editor.start(window, cx);
+            #[cfg(any(debug_assertions, test))]
+            sample::load_icons(cx);
+        }
         editor
+    }
+
+    // A development build's own menu commands.
+    #[cfg(any(debug_assertions, test))]
+    fn development_commands(
+        el: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if !development() {
+            return el;
+        }
+        el.on_action(cx.listener(|this, _: &Simulate, window, cx| {
+            this.open_simulation(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Sharing, window, cx| {
+            this.replay("cmd-k", window, cx);
+        }))
+    }
+
+    // A menu command runs as the keystroke the editor already handles.
+    fn replay(&mut self, keys: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let event = KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(keys).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        self.key(&event, window, cx);
     }
 
     fn install(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.draft = draft;
+        self.blank = false;
         self.icons.clear();
         self.tints.clear();
         self.start(window, cx);
@@ -326,7 +415,7 @@ impl Editor {
     }
 
     fn open_panel(&mut self, profiles: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.connection.busy() || cx.has_active_drag() {
+        if self.blank || self.connection.busy() || cx.has_active_drag() {
             return;
         }
         if !self.data_dir().is_absolute() {
@@ -980,6 +1069,14 @@ impl Editor {
             window.remove_window();
             return;
         }
+        // No layout yet: only reading a phone does anything.
+        if self.blank {
+            if key.modifiers.platform && k == "r" && !self.connection.busy() {
+                self.read_usb(false, window, cx);
+                window.prevent_default();
+            }
+            return;
+        }
         // The layout-changed dialog takes every key. Esc keeps the draft. It can appear while
         // you type, so only ⌘Return that is not held loads the iPhone: Return alone, a repeat
         // or another modifier replaces nothing.
@@ -1032,9 +1129,12 @@ impl Editor {
             self.organizer_key(event, window, cx);
             return;
         }
-        if self.sharing {
-            self.sharing_key(event, window, cx);
-            return;
+        #[cfg(any(debug_assertions, test))]
+        {
+            if self.sharing {
+                self.sharing_key(event, window, cx);
+                return;
+            }
         }
         if cx.has_active_drag() && matches!(k, "space" | "enter") {
             window.prevent_default();
@@ -1043,7 +1143,8 @@ impl Editor {
         if key.modifiers.platform {
             match k {
                 "p" | "o" => self.open_panel(k == "p", window, cx),
-                "k" => self.open_sharing(window, cx),
+                #[cfg(any(debug_assertions, test))]
+                "k" if development() => self.open_sharing(window, cx),
                 "f" => self.find(String::new(), 0, window, cx),
                 "z" => self.history(shift, window, cx),
                 "i" => self.review(window, cx),
@@ -1178,7 +1279,11 @@ impl Editor {
     }
 }
 
-fn open_editor(cx: &mut App, show_sharing: bool) {
+// `ready` runs on the new window's editor before it is first drawn.
+fn open_editor(
+    cx: &mut App,
+    ready: impl FnOnce(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
+) {
     let bounds = Bounds::centered(None, size(px(940.), px(786.)), cx);
     cx.open_window(
         WindowOptions {
@@ -1195,9 +1300,7 @@ fn open_editor(cx: &mut App, show_sharing: bool) {
         move |window, cx| {
             cx.new(|cx| {
                 let mut editor = Editor::new(window, cx);
-                if show_sharing {
-                    editor.open_sharing(window, cx);
-                }
+                ready(&mut editor, window, cx);
                 editor
             })
         },
@@ -1226,7 +1329,7 @@ fn main() -> std::io::Result<()> {
             }
         })
         .detach();
-        open_editor(cx, false);
+        open_editor(cx, |_, _, _| {});
         cx.activate(true);
     });
     Ok(())

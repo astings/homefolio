@@ -1,26 +1,39 @@
 //! One local request per socket. Only the editor holds a draft or a pending review.
+//! A release build keeps the client's end for `--mcp` and has no draft to share.
 use crate::Editor;
-use gpui::{Context, Task, Window};
-use homefolio::proposals;
-use ring::rand::{SecureRandom, SystemRandom};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
-    fs::{self, File},
     io::{self, Read, Write},
     net::Shutdown,
-    os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
-        net::{UnixListener, UnixStream},
-    },
-    path::{Path, PathBuf},
+    os::unix::net::UnixStream,
     time::Duration,
+};
+#[cfg(any(debug_assertions, test))]
+use {
+    gpui::{Context, Task, Window},
+    homefolio::proposals,
+    ring::rand::{SecureRandom, SystemRandom},
+    serde_json::json,
+    std::{
+        fs::{self, File},
+        os::unix::{
+            fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
+            net::UnixListener,
+        },
+        path::{Path, PathBuf},
+    },
 };
 
 const DIR: &str = "Library/Caches/Homefolio";
 const SOCKET: &str = "draft.sock";
+#[cfg(any(debug_assertions, test))]
 const OFF: &str = "No shared draft. Open MCP server in Homefolio and choose Share sample draft.";
+// A release build has no MCP sheet to point to.
+#[cfg(not(any(debug_assertions, test)))]
+const OFF: &str = "No shared draft. This version of Homefolio cannot share one.";
 type Reply = Result<Value, String>;
 
+#[cfg(any(debug_assertions, test))]
 pub(super) struct Share {
     id: String,
     pub(super) last_read: Option<u64>,
@@ -29,12 +42,14 @@ pub(super) struct Share {
     _task: Task<()>,
 }
 
+#[cfg(any(debug_assertions, test))]
 impl Drop for Share {
     fn drop(&mut self) {
         let _ = remove_socket(&self.path);
     }
 }
 
+#[cfg(any(debug_assertions, test))]
 fn remove_socket(path: &Path) -> io::Result<()> {
     if path
         .symlink_metadata()
@@ -45,6 +60,7 @@ fn remove_socket(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(any(debug_assertions, test))]
 fn listen(dir: &Path, cx: &mut Context<Editor>) -> io::Result<Share> {
     if !dir.is_absolute() {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -154,6 +170,14 @@ fn send(mut stream: UnixStream, tool: &str, args: Value) -> io::Result<Reply> {
 }
 
 impl Editor {
+    pub(super) fn revoke(&mut self) {
+        self.pending = None;
+        self.share = None;
+    }
+}
+
+#[cfg(any(debug_assertions, test))]
+impl Editor {
     pub(super) fn start_sharing(&mut self, cx: &mut Context<Self>) {
         if self.share.is_some() || self.connection.live() || self.connection.busy() {
             return;
@@ -172,11 +196,6 @@ impl Editor {
             }
         }
         cx.notify();
-    }
-
-    pub(super) fn revoke(&mut self) {
-        self.pending = None;
-        self.share = None;
     }
 
     fn request(&mut self, session: &str, tool: &str, args: Value, cx: &mut Context<Self>) -> Reply {

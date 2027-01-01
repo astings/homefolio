@@ -1,5 +1,7 @@
 # Propose a layout with MCP
 
+**MCP is in the development build only.** A release build has no **MCP Server…** command, no **⌘K** and no sample to share. Its `--mcp` entry point still starts and lists both tools, which is what the [bundle check](../mac/check-mcp.sh) verifies. A tool call answers "No shared draft. This version of Homefolio cannot share one."
+
 Homefolio starts with sharing off. You can share the **offline sample** while the editor is open. Any local process running under your Mac account can read that draft and propose moves while sharing is on. A client may forward the data to a model provider. Use a client you trust.
 
 The client sees a share ID, revision, placement IDs, labels, positions and which items can move. It has no access through MCP to a connected phone, device identifiers, inventory, artwork, profile files or backups. Only you can accept a proposal in the editor.
@@ -14,7 +16,7 @@ Your client launches its own server process on demand. If you run `Homefolio --m
 
 ## Connect a local client
 
-1. [Build and open the Mac app](../README.md#try-the-mac-prototype). Leave it on the original eight-page sample. No phone is needed.
+1. [Build and open the development app](../README.md#try-the-mac-prototype). Leave it on the original eight-page sample. No phone is needed.
 2. From the repository root, run `printf '%s\n' "$PWD/target/Homefolio.app/Contents/MacOS/Homefolio"`. Copy the printed path.
 3. Add a local [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio) server in a client that supports MCP 2025-11-25. Set the command to the copied path and the single argument to `--mcp`. No credentials or URL are needed. For clients using `mcpServers`, replace the example path below and merge the entry into your settings.
 

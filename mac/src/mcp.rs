@@ -2,15 +2,20 @@
 
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
-use std::process::{Command, Stdio};
 
 const MAX_MESSAGE: u64 = 64 * 1024;
+#[cfg(any(debug_assertions, test))]
 const INIT: &str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"Homefolio check","version":"1"}}}"#;
+#[cfg(any(debug_assertions, test))]
 const READY: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+#[cfg(any(debug_assertions, test))]
 const LIST: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
 
-/// Check the same executable a client starts, without requesting access to a draft.
+/// Check the same executable a client starts, without requesting access to a draft. The MCP
+/// sheet's Test server, in development builds.
+#[cfg(any(debug_assertions, test))]
 pub(super) fn check_server() -> io::Result<bool> {
+    use std::process::{Command, Stdio};
     let mut child = Command::new(std::env::current_exe()?)
         .arg("--mcp")
         .stdin(Stdio::piped())

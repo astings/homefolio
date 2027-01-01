@@ -48,10 +48,14 @@ impl Connection {
             .map_or_else(|| "demo".into(), |(key, _)| key.storage_key())
     }
 
+    // The toolbar's title: the phone, or what the window holds before one is read.
     pub fn label(&self) -> &str {
-        self.device
-            .as_ref()
-            .map_or("Offline sample", |(_, label)| label)
+        match &self.device {
+            Some((_, label)) => label,
+            #[cfg(any(debug_assertions, test))]
+            None if crate::development() => "Offline sample",
+            None => "Homefolio",
+        }
     }
 
     pub fn live(&self) -> bool {
@@ -257,14 +261,15 @@ enum Load {
 
 // What a read does to the draft. The same layout from the same phone keeps the draft and its
 // history. Edits made since the read began (`confirmed`) are kept too. Another layout loads
-// when that loses nothing: no history, the offline sample, or a phone that already holds the
-// draft's layout, as after Apply. That layout leaves out the shelf, so the shelf must be empty.
-// Otherwise ask, unless the owner already chose to load.
+// when that loses nothing: no history, a `first` read, which replaces the offline sample or
+// no layout at all, or a phone that already holds the draft's layout, as after Apply. That
+// layout leaves out the shelf, so the shelf must be empty. Otherwise ask, unless the owner
+// already chose to load.
 fn replace_draft(
     draft: &Draft,
     source: &Value,
     same_phone: bool,
-    sample: bool,
+    first: bool,
     confirmed: u64,
     force: bool,
 ) -> Result<Load, &'static str> {
@@ -273,7 +278,7 @@ fn replace_draft(
     } else if draft.revision() != confirmed && draft.has_history() {
         Err("Edited during the read · Read again to load the iPhone")
     } else if force
-        || sample
+        || first
         || !draft.has_history()
         || (draft.shelf().is_empty() && *source == draft.materialize())
     {
@@ -299,8 +304,8 @@ async fn read_and_watch(
                 .device
                 .as_ref()
                 .is_some_and(|(key, _)| *key == phone.key);
-            let sample = !editor.connection.live();
-            let load = replace_draft(&editor.draft, &source, same_phone, sample, confirmed, force)?;
+            let first = !editor.connection.live();
+            let load = replace_draft(&editor.draft, &source, same_phone, first, confirmed, force)?;
             let snapshot = match load {
                 Load::Replace => Some(
                     Snapshot::parse_named(source, &phone.names)

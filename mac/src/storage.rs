@@ -2,7 +2,7 @@ use crate::Editor;
 use plist::Value;
 use std::{
     fs, io,
-    os::unix::fs::DirBuilderExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -38,4 +38,25 @@ pub(super) fn save(path: &Path, value: &Value, overwrite: bool) -> io::Result<()
         temp.persist_noclobber(path)?;
     }
     Ok(())
+}
+
+// A new private folder under `root`, for one backup or rehearsal.
+pub(super) fn copies_dir(root: &Path) -> io::Result<PathBuf> {
+    if !root.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(root)?;
+    let meta = root.symlink_metadata()?;
+    if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("swap-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(root)?;
+    fs::File::open(root)?.sync_all()?;
+    Ok(dir.keep())
 }

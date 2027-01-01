@@ -2578,3 +2578,210 @@ fn check_again_keeps_the_result_when_no_read_can_start() {
         assert!(matches!(e.device_panel, Some(device::Panel::Result(..))));
     });
 }
+
+// A release build's window. The ordinary test run is a development build.
+fn release(app: &mut TestAppContext) -> (gpui::Entity<Editor>, &mut VisualTestContext) {
+    RELEASE.set(true);
+    app.add_window_view(Editor::new)
+}
+
+// Every command in the menu bar, by name.
+fn menu_items(cx: &mut VisualTestContext) -> Vec<(String, Box<dyn gpui::Action>)> {
+    let menus = cx.update(|_, app| app.get_menus()).unwrap();
+    let items = menus.into_iter().flat_map(|menu| menu.items);
+    items
+        .filter_map(|item| match item {
+            gpui::OwnedMenuItem::Action { name, action, .. } => Some((name, action)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn only_a_development_build_has_the_mcp_and_simulation_commands() {
+    const OWN: [&str; 2] = ["MCP Server…", "Simulate Apply and Restore…"];
+    let names = |cx: &mut VisualTestContext| -> Vec<String> {
+        menu_items(cx).into_iter().map(|item| item.0).collect()
+    };
+    let shortcuts = |cx: &mut VisualTestContext| {
+        let keys = cx.update(|_, app| app.key_bindings());
+        keys.borrow().bindings_for_action(&Sharing).count()
+    };
+    let mut app = TestAppContext::single();
+    let (_, cx) = app.add_window_view(Editor::new);
+    let development = names(cx);
+    assert!(
+        OWN.iter()
+            .all(|own| development.iter().any(|name| name == own))
+    );
+    assert_eq!(shortcuts(cx), 1);
+    let mut app = TestAppContext::single();
+    let (_, cx) = release(&mut app);
+    let release = names(cx);
+    assert_eq!(release.len(), development.len() - OWN.len());
+    assert!(release.iter().all(|name| !OWN.contains(&name.as_str())));
+    assert!(release.iter().all(|name| development.contains(name)));
+    assert_eq!(shortcuts(cx), 0);
+}
+
+// GPUI records element bounds only in debug builds.
+#[cfg(debug_assertions)]
+#[test]
+fn a_release_build_starts_with_one_read_button_and_no_layout_to_act_on() {
+    use gpui::{Modifiers, MouseButton, point};
+    let mut app = TestAppContext::single();
+    let (editor, cx) = release(&mut app);
+    cx.simulate_resize(size(px(940.), px(786.)));
+    draw(cx);
+    // Nothing of a layout is drawn, and the toolbar has no second Read button or tools.
+    let only_read = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let read = cx.debug_bounds("read").unwrap();
+        assert_eq!(read.center().x, px(470.));
+        assert!(read.top() > px(300.) && read.bottom() < px(486.));
+        for id in [
+            "Page(0)-0",
+            "Dock-0",
+            "caption-0",
+            "add-page",
+            "page-menu-0",
+            "review",
+            "undo",
+            "redo",
+            "find",
+            "organize",
+            "new-folder",
+            "library",
+            "shelf",
+            "zoom-in",
+            "zoom-out",
+            "search",
+            "sheet",
+            "loading",
+            "changes",
+            "apply-iphone",
+            "status-text",
+        ] {
+            assert!(cx.debug_bounds(id).is_none(), "{id}");
+        }
+        read
+    };
+    let read = only_read(cx);
+    let untouched = |cx: &mut VisualTestContext, status: &str| {
+        editor.read_with(cx, |e, cx| {
+            assert!(e.blank && !e.connection.live() && !e.connection.busy());
+            assert_eq!(e.connection.label(), "Homefolio");
+            assert_eq!(e.draft.revision(), 0);
+            assert!(!e.draft.has_history() && e.draft.preview().is_empty());
+            assert_eq!(pages(&e.draft, List::Page(0)).len(), 1);
+            assert!(e.selected.is_empty() && e.query.is_none() && e.naming.is_none());
+            assert!(!e.review && !e.modal() && !e.show_library && !e.show_shelf);
+            assert!(e.open.is_none() && e.popup.is_none() && e.lookup.is_none());
+            assert!(!cx.has_active_drag() && !e.holds_work(cx));
+            assert_eq!((e.zoom, e.status.as_str()), (1., status));
+            // Nothing is stored for a phone that was never read.
+            assert!(e.data_root.path().read_dir().unwrap().next().is_none());
+        });
+    };
+    untouched(cx, "");
+    // Every shortcut but ⌘R, which would read a phone: Organize, Profiles, Find, the changes
+    // sheet, Apply, MCP, selection, navigation, undo, redo, a folder, pages and zoom.
+    cx.simulate_keystrokes("cmd-o cmd-p cmd-f a cmd-i cmd-enter cmd-k escape");
+    cx.simulate_keystrokes("space enter right down tab shift-tab d end home alt-enter");
+    cx.simulate_keystrokes("cmd-z cmd-shift-z alt-cmd-n cmd-right cmd-down backspace");
+    cx.simulate_keystrokes("alt-cmd-right cmd-backspace cmd-l cmd-shift-l cmd-= cmd-- cmd-0");
+    untouched(cx, "");
+    only_read(cx);
+    // A click and a drag beside the button.
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let from = read.center() - point(px(0.), px(120.));
+    cx.simulate_click(from, mods);
+    cx.simulate_mouse_move(from, None, mods);
+    cx.simulate_mouse_down(from, left, mods);
+    cx.simulate_mouse_move(from + point(px(40.), px(0.)), Some(left), mods);
+    draw(cx);
+    untouched(cx, "");
+    cx.simulate_mouse_up(from + point(px(40.), px(0.)), left, mods);
+    // Every menu command but the read and the two that close the window.
+    let mut ran = 0;
+    for (name, action) in menu_items(cx) {
+        if !["Read iPhone", "Close Window", "Quit Homefolio"].contains(&name.as_str()) {
+            cx.update(|window, app| window.dispatch_action(action, app));
+            cx.run_until_parked();
+            ran += 1;
+        }
+    }
+    assert_eq!(ran, 21);
+    // Backups and Compare ask for a phone. Neither opens a sheet or shows a sample.
+    untouched(cx, "Read an iPhone to compare");
+    cx.dispatch_action(Backups);
+    untouched(cx, "Read an iPhone to see its backups");
+    // A development build's commands have no handler here.
+    cx.dispatch_action(Simulate);
+    cx.dispatch_action(Sharing);
+    untouched(cx, "Read an iPhone to see its backups");
+    editor.read_with(cx, |e, _| {
+        assert!(e.rehearsal.is_none() && e.share.is_none())
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("read").is_some() && cx.debug_bounds("status-text").is_some());
+    assert!(cx.debug_bounds("sheet").is_none() && cx.debug_bounds("Page(0)-0").is_none());
+}
+
+// After its first read a release build is the development build with a phone.
+#[cfg(debug_assertions)]
+#[test]
+fn a_release_build_shows_the_layout_it_read_and_offers_apply_for_an_edit() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = release(&mut app);
+    cx.simulate_resize(size(px(940.), px(786.)));
+    draw(cx);
+    assert!(cx.debug_bounds("Page(0)-0").is_none());
+    // What a read does, without USB: the phone, then its layout.
+    editor.update_in(cx, |e, window, cx| {
+        e.connection.connect_fixture();
+        e.install(sample::protected_page(), window, cx);
+    });
+    draw(cx);
+    for id in ["Page(0)-0", "Page(0)-4", "caption-0", "add-page", "review"] {
+        assert!(cx.debug_bounds(id).is_some(), "{id}");
+    }
+    // A ready phone needs no Read button.
+    assert!(cx.debug_bounds("read").is_none());
+    editor.read_with(cx, |e, _| {
+        assert!(!e.blank && !e.apply_offered());
+        assert_eq!(e.connection.label(), "Test iPhone");
+        assert_eq!(e.name(e.draft.layout()[&List::Page(0)][0]), "Alpha");
+        assert_eq!(e.primary_label(0), "Apply to iPhone");
+    });
+    // Still no MCP or rehearsal.
+    cx.simulate_keystrokes("cmd-k");
+    cx.dispatch_action(Sharing);
+    cx.dispatch_action(Simulate);
+    editor.read_with(cx, |e, _| assert!(!e.modal() && e.share.is_none()));
+    // One edit: Charlie after Delta.
+    editor.update_in(cx, |e, window, cx| {
+        let list = List::Page(0);
+        e.select(e.draft.layout()[&list][3], cx);
+        e.activate(Position { list, index: 4 }, false, false, window, cx);
+        assert!(!e.draft.preview().is_empty());
+    });
+    cx.simulate_keystrokes("cmd-i");
+    draw(cx);
+    for id in [
+        "changes",
+        "change-0",
+        "apply-note",
+        "cancel-review",
+        "apply-iphone",
+    ] {
+        assert!(cx.debug_bounds(id).is_some(), "{id}");
+    }
+    editor.read_with(cx, |e, _| {
+        assert!(e.review && e.apply_offered());
+        assert_eq!(
+            e.apply_note().unwrap(),
+            "A backup is saved on this Mac first. iOS may close gaps or remove empty pages."
+        );
+    });
+}

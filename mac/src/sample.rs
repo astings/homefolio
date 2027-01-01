@@ -69,26 +69,9 @@ pub fn load() -> Draft {
     Draft::new(Snapshot::parse_named(fixture, &names).expect("valid demo"))
 }
 
-/// An invented phone for tests: an empty dock, then one list of records per page.
+/// An invented phone for tests.
 #[cfg(test)]
-pub fn phone(columns: u8, rows: u8, pages: Vec<Vec<Value>>) -> Draft {
-    let metrics = [
-        ("homeScreenIconColumns", columns),
-        ("homeScreenIconRows", rows),
-        ("homeScreenIconDockMaxCount", 4),
-        ("homeScreenIconFolderColumns", 3),
-        ("homeScreenIconFolderRows", 3),
-    ]
-    .map(|(key, size)| (key, Value::from(u64::from(size))));
-    let mut lists = vec![Value::Array(Vec::new())];
-    lists.extend(pages.into_iter().map(Value::Array));
-    let source = Dictionary::from_iter([
-        ("metrics", Value::Dictionary(Dictionary::from_iter(metrics))),
-        ("iconState", Value::Array(lists)),
-        ("inventory", Value::Array(Vec::new())),
-    ]);
-    Draft::new(Snapshot::parse(source.into()).expect("valid test phone"))
-}
+pub use crate::layout::phone;
 
 /// A record named `name` for `phone`: an app under "bundleIdentifier", a protected
 /// display-only record under "displayIdentifier".

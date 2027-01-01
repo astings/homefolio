@@ -1,8 +1,23 @@
+//! The MCP sheet. Only a development build has a draft to share: the sample.
 use super::*;
 use board::{accent, button, row};
 use gpui::{ClickEvent, Div, FontWeight, Role, div};
 
 impl Editor {
+    // The sheets only a development build has: the rehearsal and MCP sharing.
+    pub(super) fn development_sheet(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(&'static str, Div)> {
+        if let Some(trial) = &self.rehearsal {
+            Some(("Apply and Restore · Simulation", trial.panel(cx)))
+        } else if self.sharing {
+            Some(("MCP server", self.sharing_panel(cx)))
+        } else {
+            None
+        }
+    }
+
     pub(super) fn sharing_label(&self) -> &'static str {
         match &self.share {
             None => "MCP server",
@@ -94,7 +109,7 @@ impl Editor {
                     accent(button("open-sample", "Open offline sample")).on_click(
                         cx.listener(|_, event: &ClickEvent, _, cx| {
                             if event.click_count() <= 1 {
-                                open_editor(cx, true);
+                                open_editor(cx, Editor::open_sharing);
                             }
                         }),
                     ),

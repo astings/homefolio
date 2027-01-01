@@ -1,5 +1,26 @@
-use homefolio::{Cell, Draft, List, PlacementId, Position};
-use plist::Value;
+use homefolio::{Cell, Draft, List, PlacementId, Position, Snapshot};
+use plist::{Dictionary, Value};
+
+/// A phone with an empty dock, then one list of records per page. With one empty page it
+/// stands in while a window has no layout. Tests fill it with invented records.
+pub fn phone(columns: u8, rows: u8, pages: Vec<Vec<Value>>) -> Draft {
+    let metrics = [
+        ("homeScreenIconColumns", columns),
+        ("homeScreenIconRows", rows),
+        ("homeScreenIconDockMaxCount", 4),
+        ("homeScreenIconFolderColumns", 3),
+        ("homeScreenIconFolderRows", 3),
+    ]
+    .map(|(key, size)| (key, Value::from(u64::from(size))));
+    let mut lists = vec![Value::Array(Vec::new())];
+    lists.extend(pages.into_iter().map(Value::Array));
+    let source = Dictionary::from_iter([
+        ("metrics", Value::Dictionary(Dictionary::from_iter(metrics))),
+        ("iconState", Value::Array(lists)),
+        ("inventory", Value::Array(Vec::new())),
+    ]);
+    Draft::new(Snapshot::parse(source.into()).expect("valid empty or test phone"))
+}
 
 // A folder owns its pages even when its placement moves to the dock.
 pub fn locate(draft: &Draft, id: PlacementId) -> Position {

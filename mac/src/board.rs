@@ -1375,6 +1375,23 @@ impl Editor {
         self.set_zoom(ZOOM_MIN + part.clamp(0., 1.) * (1. - ZOOM_MIN), cx);
     }
 
+    // Read iPhone, in the toolbar or alone on the start screen, there with its key hint. While
+    // a read or a comparison runs it says so and takes no click.
+    fn read_button(&self, hint: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (label, busy) = (self.connection.button(), self.connection.busy());
+        let text = if hint && !busy {
+            format!("{label}  ⌘R")
+        } else {
+            label.into()
+        };
+        button("read", text)
+            .aria_label(label)
+            .aria_keyshortcuts("Meta+R")
+            .when(!busy, |b| {
+                accent(b).on_click(cx.listener(|this, _, w, cx| this.read_usb(false, w, cx)))
+            })
+    }
+
     // The toolbar's primary action: review the changes, or send them once a phone is ready.
     pub(super) fn primary_label(&self, edits: usize) -> String {
         if self.review {
@@ -1393,7 +1410,7 @@ impl Editor {
 
     fn toolbar(&self, changes: &[Change], t: &Theme, width: f32, cx: &mut Context<Self>) -> Div {
         let wide = width >= 820.;
-        let subtitle = if self.connection.notice().is_empty() {
+        let subtitle = if self.connection.notice().is_empty() && !self.blank {
             format!(
                 "{} pages · Approximate grid",
                 pages(&self.draft, List::Page(0)).len()
@@ -1431,6 +1448,10 @@ impl Editor {
                             .child(subtitle),
                     ),
             );
+        // No layout, no tools. The start screen has the one button.
+        if self.blank {
+            return bar;
+        }
         if let Some(query) = &self.query {
             let at = self.result as isize;
             let empty = query.is_empty();
@@ -1518,7 +1539,7 @@ impl Editor {
                 )));
         }
         let edits = changes.len() + self.draft.folder_edits().len();
-        bar.child(
+        let bar = bar.child(
             self.tool("library", "library", "App Library", false, t)
                 .aria_keyshortcuts("Meta+L")
                 .when(self.show_library, |b| b.bg(rgba(FILL)))
@@ -1526,17 +1547,18 @@ impl Editor {
                     this.show_library = !this.show_library;
                     cx.notify();
                 })),
-        )
+        );
         // MCP lives in the View menu. While a draft is shared, the toolbar says so.
-        .when(self.share.is_some(), |bar| {
+        #[cfg(any(debug_assertions, test))]
+        let bar = bar.when(self.share.is_some(), |bar| {
             bar.child(
                 self.tool("sharing", "mcp", self.sharing_label(), true, t)
                     .aria_keyshortcuts("Meta+K")
                     .bg(rgba(FILL))
                     .on_click(cx.listener(|this, _, w, cx| this.open_sharing(w, cx))),
             )
-        })
-        .child(
+        });
+        bar.child(
             self.tool("undo", "undo", "Undo", false, t)
                 .aria_keyshortcuts("Meta+Z")
                 .on_click(cx.listener(|this, _, w, cx| this.history(false, w, cx))),
@@ -1572,14 +1594,7 @@ impl Editor {
         )
         // Once a phone is ready, reading it again stays in the File menu and on ⌘R.
         .when(!self.connection.ready() || self.connection.busy(), |bar| {
-            bar.child(
-                button("read", self.connection.button())
-                    .aria_keyshortcuts("Meta+R")
-                    .when(!self.connection.busy(), |b| {
-                        accent(b)
-                            .on_click(cx.listener(|this, _, w, cx| this.read_usb(false, w, cx)))
-                    }),
-            )
+            bar.child(self.read_button(false, cx))
         })
         .child(
             self.tool("shelf", "shelf", "Shelf", false, t)
@@ -1820,13 +1835,13 @@ impl Editor {
     // Page dots in the middle and zoom on the right.
     fn footer(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let part = (self.zoom - ZOOM_MIN) / (1. - ZOOM_MIN);
-        row()
-            .w_full()
-            .h(px(FOOTER))
-            .flex_none()
-            .px(px(16.))
-            // As wide as the zoom controls, so the dots stay centred.
-            .child(div().w(px(190.)))
+        let bar = row().w_full().h(px(FOOTER)).flex_none().px(px(16.));
+        // No layout, so no pages to go to or zoom.
+        if self.blank {
+            return bar;
+        }
+        // As wide as the zoom controls, so the dots stay centred.
+        bar.child(div().w(px(190.)))
             .child(row().flex_1().min_w_0().justify_center().children(
                 pages(&self.draft, self.active).into_iter().map(|list| {
                     let n = page_number(list);
@@ -1941,10 +1956,14 @@ impl Editor {
         if self.draft.preview().is_empty() && self.draft.folder_edits().is_empty() {
             return None;
         }
+        #[cfg(any(debug_assertions, test))]
+        {
+            if development() && !self.connection.live() {
+                return Some("This is a sample. Read an iPhone to apply changes to it.".into());
+            }
+        }
         let note = if self.apply_offered() {
             "A backup is saved on this Mac first. iOS may close gaps or remove empty pages."
-        } else if !self.connection.live() {
-            "This is a sample. Read an iPhone to apply changes to it."
         } else if !self.connection.ready() {
             "Read the iPhone again to apply."
         } else if !self.draft.shelf().is_empty() {
@@ -2124,6 +2143,12 @@ impl Editor {
         .child(footer.when(!offered, |el| el.child(close("close-review", "Done"))))
     }
 
+    // A release build has neither the rehearsal nor MCP sharing.
+    #[cfg(not(any(debug_assertions, test)))]
+    fn development_sheet(&mut self, _: &mut Context<Self>) -> Option<(&'static str, Div)> {
+        None
+    }
+
     // The one question a read asks: the iPhone holds another layout, and loading it would lose
     // changes or undo history.
     fn read_dialog(&self, cx: &mut Context<Self>) -> Div {
@@ -2248,6 +2273,8 @@ impl Render for Editor {
             // Option over a drop target changes what the drop does.
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()));
         app = Self::commands(app, cx);
+        #[cfg(any(debug_assertions, test))]
+        let mut app = Self::development_commands(app, cx);
         // Panels and the review open as a sheet over the pages.
         let modal = self.modal();
         let dialog = self.confirm_read;
@@ -2267,10 +2294,8 @@ impl Render for Editor {
             Some(("The iPhone's layout has changed", self.read_dialog(cx)))
         } else if let Some(panel) = &self.device_panel {
             Some((panel.title(), panel.render(self.full_layout, cx)))
-        } else if let Some(trial) = &self.rehearsal {
-            Some(("Apply and Restore · Simulation", trial.panel(cx)))
-        } else if self.sharing {
-            Some(("MCP server", self.sharing_panel(cx)))
+        } else if let Some(sheet) = self.development_sheet(cx) {
+            Some(sheet)
         } else if self.profiles.is_some() {
             Some(("Profiles", self.profile_panel(cx)))
         } else if self.organizer.is_some() {
@@ -2331,7 +2356,21 @@ impl Render for Editor {
                 }),
             )
             .child(self.toolbar(&changes, t, width, cx));
-        if let Some((done, total)) = self.loading(cx) {
+        if self.blank {
+            // No layout yet: one button. It holds the focus, so the keys reach the editor.
+            if !self.review_focus.contains_focused(window, cx) {
+                window.focus(&self.review_focus, cx);
+            }
+            app = app.child(
+                row().flex_1().w_full().min_h_0().justify_center().child(
+                    self.read_button(true, cx)
+                        .track_focus(&self.review_focus)
+                        .h(px(34.))
+                        .px(px(16.))
+                        .text_size(px(14.)),
+                ),
+            );
+        } else if let Some((done, total)) = self.loading(cx) {
             // One indicator while a new layout's icons arrive, instead of pages filling in.
             // The focused tile is not drawn. Keep keys such as Esc reaching the editor.
             if !self.review_focus.contains_focused(window, cx) {
@@ -2748,10 +2787,13 @@ impl Render for Editor {
             }
             return app;
         };
+        let phone = self.connection.label().to_owned();
+        // The rehearsal runs on an invented phone, whatever the window holds.
+        #[cfg(any(debug_assertions, test))]
         let phone = if self.rehearsal.is_some() {
             "Offline sample".to_owned()
         } else {
-            self.connection.label().to_owned()
+            phone
         };
         app.child(
             div()
@@ -2815,27 +2857,28 @@ impl Render for Editor {
                                 )
                                 // A dialog has its title only: its buttons are the way out.
                                 .when(!compact, |header| {
-                                    header
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_color(rgb(t.muted))
-                                                .child(phone),
-                                        )
+                                    let header = header.child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(rgb(t.muted))
+                                            .child(phone),
+                                    );
+                                    #[cfg(any(debug_assertions, test))]
+                                    let header = header
                                         .when(!self.sharing && self.share.is_some(), |el| {
                                             el.child(self.sharing_label())
-                                        })
-                                        .when(done, |header| {
-                                            header.child(
-                                                button("close-panel", "Done")
-                                                    .track_focus(&self.review_focus)
-                                                    .on_click(cx.listener(|this, _, w, cx| {
-                                                        this.close_panel(w, cx)
-                                                    })),
-                                            )
-                                        })
+                                        });
+                                    header.when(done, |header| {
+                                        header.child(
+                                            button("close-panel", "Done")
+                                                .track_focus(&self.review_focus)
+                                                .on_click(cx.listener(|this, _, w, cx| {
+                                                    this.close_panel(w, cx)
+                                                })),
+                                        )
+                                    })
                                 }),
                         )
                         .child(panel),
