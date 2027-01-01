@@ -744,6 +744,7 @@ fn versions_1_2_and_3_open_in_a_layout_that_moved_on() {
         if version < 3 {
             data.remove("created");
             data.remove("renamed");
+            data.remove("library");
         }
         if version == 1 {
             // Version 1 wrote bare lists in the original order, without empty cells.
@@ -765,7 +766,7 @@ fn versions_1_2_and_3_open_in_a_layout_that_moved_on() {
 }
 
 #[test]
-fn an_app_taken_out_of_the_library_opens_while_the_library_still_tells_it_apart() {
+fn an_app_taken_out_of_the_library_is_told_apart_by_the_file_or_by_the_library() {
     // Display names order the App Library, here against the bundle identifiers.
     let names = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
         let entry = |(app, name): &(&str, &str)| (format!("example.{app}"), name.to_string());
@@ -785,24 +786,49 @@ fn an_app_taken_out_of_the_library_opens_while_the_library_still_tells_it_apart(
     let mut saved = read("Alpha Bravo", installed);
     relocate(&mut saved, "Zebra", List::Page(0), 2);
     let (_root, dir) = keep(&saved);
-    // One more app in the App Library, sorted before the others.
-    let mut current = read("Bravo Alpha", &format!("{installed} Zulu"));
+    let path = dir.join("profiles/Work.plist");
+    let pulled = |current: &mut Draft| {
+        let profile = entry(&dir, current);
+        assert_eq!(profile.note, "");
+        open(current, &profile);
+        let view = shown(current);
+        assert_eq!(view["Page(0)"][..3], ["Alpha", "Bravo", "Zebra"]);
+        view["Library"].clone()
+    };
+    // The file lists the saved Library, so one app more or one less there changes nothing.
+    let more = || read("Bravo Alpha", &format!("{installed} Zulu"));
+    let fewer = || read("Bravo Alpha", "Phone Alpha Bravo Golf Hotel");
+    assert_eq!(pulled(&mut more()), ["Aardvark", "Xylo", "Yak"]);
+    assert_eq!(pulled(&mut fewer()), ["Xylo"]);
+    // A list that names another app than the saved Library holds is a damaged file.
+    let file = Value::from_file(&path).unwrap();
+    let mut wrong = file.clone();
+    wrong.as_dictionary_mut().unwrap()["library"]
+        .as_array_mut()
+        .unwrap()[0] = "example.other".into();
+    wrong.to_file_binary(&path).unwrap();
+    assert!(refusal(&dir, &more()).starts_with("Damaged"));
+
+    // A file from before the list: the current Library's names give the order back while it
+    // holds every app the saved one held.
+    let mut earlier = file;
+    earlier.as_dictionary_mut().unwrap().remove("library");
+    earlier.to_file_binary(&path).unwrap();
+    assert_eq!(pulled(&mut more()), ["Aardvark", "Xylo", "Yak"]);
+    // Without India that order is unknown, and so is the app taken out of it.
+    assert_eq!(refusal(&dir, &fewer()), "App Library changed");
+    // A profile that leaves the Library alone does not depend on the order.
+    let (_root, dir) = keep(&read("Alpha Bravo", installed));
+    let path = dir.join("profiles/Work.plist");
+    let mut earlier = Value::from_file(&path).unwrap();
+    earlier.as_dictionary_mut().unwrap().remove("library");
+    earlier.to_file_binary(&path).unwrap();
+    let mut current = fewer();
     let profile = entry(&dir, &current);
     assert_eq!(profile.note, "");
     open(&mut current, &profile);
-    assert_eq!(shown(&current)["Page(0)"][..3], ["Alpha", "Bravo", "Zebra"]);
-    assert_eq!(shown(&current)["Library"], ["Aardvark", "Xylo", "Yak"]);
-    // Without India the saved Library's order is unknown, so the app taken out of it is too.
-    let fewer = read("Bravo Alpha", "Phone Alpha Bravo Golf Hotel");
-    assert_eq!(refusal(&dir, &fewer), "App Library changed");
-    // A profile that leaves the Library alone does not depend on that order.
-    let (_root, dir) = keep(&read("Alpha Bravo", installed));
-    let mut fewer = read("Bravo Alpha", "Phone Alpha Bravo Golf Hotel");
-    let profile = entry(&dir, &fewer);
-    assert_eq!(profile.note, "");
-    open(&mut fewer, &profile);
-    assert_eq!(shown(&fewer)["Page(0)"][..2], ["Alpha", "Bravo"]);
-    assert_eq!(shown(&fewer)["Library"], ["Xylo", "Zebra"]);
+    assert_eq!(shown(&current)["Page(0)"][..2], ["Alpha", "Bravo"]);
+    assert_eq!(shown(&current)["Library"], ["Xylo", "Zebra"]);
 }
 
 #[test]

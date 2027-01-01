@@ -65,7 +65,8 @@ fn placements(draft: &Draft) -> Vec<PlacementId> {
 
 // Version 2 stores each list with its key. A gap is -1. Version 3 adds created folders, by
 // their id in the layout, and renamed folders, by slot. A created folder in a list is -2 for
-// the first, -3 for the next and so on.
+// the first, -3 for the next and so on. `library` names the App Library's apps in slot order,
+// which follows display names that the source does not hold.
 fn encode(dir: &Path, draft: &Draft, layout: &Layout, folders: &Folders) -> Value {
     let slots: BTreeMap<_, _> = placements(draft)
         .into_iter()
@@ -106,6 +107,10 @@ fn encode(dir: &Path, draft: &Draft, layout: &Layout, folders: &Folders) -> Valu
         .iter()
         .map(|(id, name)| named(slots[id].into(), name))
         .collect();
+    let library = &draft.snapshot().original()[&List::Library];
+    let library = library
+        .iter()
+        .map(|&id| bundle(draft, id).unwrap_or_default().into());
     Dictionary::from_iter([
         ("version", 3u64.into()),
         ("phone", device(dir).into()),
@@ -113,6 +118,7 @@ fn encode(dir: &Path, draft: &Draft, layout: &Layout, folders: &Folders) -> Valu
         ("lists", Value::Array(rows)),
         ("created", Value::Array(created)),
         ("renamed", Value::Array(renamed)),
+        ("library", Value::Array(library.collect())),
     ])
     .into()
 }
@@ -288,16 +294,28 @@ type Opened = ((Layout, Folders), [usize; 2]);
 fn remap(dir: &Path, draft: &Draft, value: &Value, source: &Value) -> Result<Opened, String> {
     let now = draft.snapshot();
     let home = &now.original()[&List::Library];
-    // Library slots follow display-name order, and the file holds no names. The current
-    // Library's names give that order back while it holds every app the saved one held.
-    let names: BTreeMap<String, String> = home
-        .iter()
-        .filter_map(|&id| {
-            let record = now.record(id)?.as_dictionary()?;
-            let text = |key| Some(record.get(key)?.as_string()?.to_owned());
-            Some((text("bundleIdentifier")?, text("displayName")?))
-        })
-        .collect();
+    // Library slots follow display-name order. A file that lists the Library gives the order
+    // itself. An earlier file holds no names, and the current Library's names give the order
+    // back while it holds every app the saved one held.
+    let data = value.as_dictionary();
+    let listed = data.and_then(|data| data.get("library")?.as_array());
+    let names: BTreeMap<String, String> = match listed {
+        Some(apps) => {
+            let slots = apps.iter().enumerate();
+            let key = |(slot, app): (usize, &Value)| {
+                Some((app.as_string()?.to_owned(), format!("{slot:020}")))
+            };
+            slots.filter_map(key).collect()
+        }
+        None => {
+            let name = |&id: &PlacementId| {
+                let record = now.record(id)?.as_dictionary()?;
+                let text = |key| Some(record.get(key)?.as_string()?.to_owned());
+                Some((text("bundleIdentifier")?, text("displayName")?))
+            };
+            home.iter().filter_map(name).collect()
+        }
+    };
     let saved = Snapshot::parse_named(source.clone(), &names).map_err(|_| DAMAGED)?;
     let mut old = Draft::new(saved);
     let (layout, folders) = decode(dir, &old, value)?;
@@ -317,10 +335,15 @@ fn remap(dir: &Path, draft: &Draft, value: &Value, source: &Value) -> Result<Ope
         return Err("Widgets or fixed items changed".into());
     }
     let shelved = &old.snapshot().original()[&List::Library];
-    let ordered = shelved.iter().all(|&id| {
-        let current = bundle(&old, id).and_then(|app| after.apps.get(app));
-        current.is_some_and(|id| home.contains(id))
-    });
+    let apps = shelved.iter().map(|&id| bundle(&old, id));
+    let ordered = match listed {
+        Some(listed) if apps.eq(listed.iter().map(Value::as_string)) => true,
+        Some(_) => return Err(DAMAGED.into()),
+        None => shelved.iter().all(|&id| {
+            let current = bundle(&old, id).and_then(|app| after.apps.get(app));
+            current.is_some_and(|id| home.contains(id))
+        }),
+    };
     if !ordered && shelved.iter().any(|id| !plan[&List::Library].contains(id)) {
         return Err("App Library changed".into());
     }
