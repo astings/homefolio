@@ -12,6 +12,8 @@ struct Profile {
     name: String,
     // The saved layout and the folders it creates or renames.
     layout: Result<(Layout, Folders), String>,
+    // "2 new · 1 missing" when the phone's apps changed since the profile was saved.
+    note: String,
 }
 
 #[derive(Clone, Copy)]
@@ -76,8 +78,10 @@ impl Editor {
             // A profile equal to the draft is no edit, so there is nothing to undo.
             let status = if self.draft.revision() == revision {
                 format!("{} matches the current layout", entry.name)
-            } else {
+            } else if entry.note.is_empty() {
                 format!("Opened {} · ⌘Z to undo", entry.name)
+            } else {
+                format!("Opened {} · {} · ⌘Z to undo", entry.name, entry.note)
             };
             self.start(w, cx);
             self.status = status;
@@ -295,6 +299,9 @@ impl Editor {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(entry.name.clone()),
                             )
+                            .when(!entry.note.is_empty(), |open| {
+                                open.child(div().flex_none().child(entry.note.clone()))
+                            })
                             .on_click(
                                 cx.listener(move |this, _, w, cx| this.open_profile(i, w, cx)),
                             ),

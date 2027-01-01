@@ -44,7 +44,7 @@ Positions are approximate. Empty cells stay empty, and moving an app never shift
 
 ## Compare a draft with your iPhone
 
-1. Read the iPhone with **⌘R**. Arrange the draft on the Mac and empty the shelf. To keep a local copy, open **Profiles** with **⌘P**, press **⌘S**, name it and press **Return**, then **Esc**. Profiles require the same original phone layout when reopening.
+1. Read the iPhone with **⌘R**. Arrange the draft on the Mac and empty the shelf. To keep a local copy, open **Profiles** with **⌘P**, press **⌘S**, name it and press **Return**, then **Esc**. A profile reopens on the same phone after its layout or apps change.
 2. Press **⌘I** to check the changes, including any **Remove from Home Screen** entries. To try the comparison without changing your phone, swap two dock icons in the draft only.
 3. Choose **File ▸ Compare with iPhone**. A fresh USB read checks the selected phone against the draft and keeps your changes and undo history. The result appears in the status line. For the dock test, expect a difference. Press **⌘Z** and compare again.
 
@@ -77,7 +77,9 @@ Each run keeps two sample recovery files under `~/Library/Application Support/Ho
 3. Use **Previous** on Business to try page 4. The footer says that the page is full. Use **Next** to go back, or **Use folder** to target the existing folder with the same name. Previous and Next cycle through all existing pages and folder pages.
 4. Choose **Add to draft** (**⌘Return**) to accept the preview. Check **⌘I**, then **Esc**. Save this arrangement as **Work**. Reopen the app and use **Profiles** (**⌘P**) to switch between the two. Each thumbnail samples the first page and dock. Click a profile to open it. One **⌘Z** reverses a switch or bulk edit.
 
-Use **Rename** or **Duplicate** in Profiles. **⌘Backspace** clears the proposed name. Existing names are protected. Profiles require the same phone and an exact match to the original read. If the grid, inventory or layout has changed, check the picker for conflicts. Read the phone again to refresh the source before opening the picker.
+Use **Rename** or **Duplicate** in Profiles. **⌘Backspace** clears the proposed name. Existing names are protected. A profile opens only on the phone it was saved for, and still opens after that phone's layout or apps change. Apps go where the profile put them, matched by bundle identifier. Folders are matched by name, created when the phone has none of that name, and removed when the profile does not use them. Apps installed since follow the last item of the profile's last page, then fill new last pages. Apps deleted since leave their cell empty. The picker counts both beside the name, such as **2 new · 1 missing**. Opening never changes the saved file, while **Rename** and **Duplicate** save the arrangement as it opens now.
+
+A profile stays shut, with the reason beside its name, when the grid changed, when a widget or another item Homefolio cannot move was added, removed or moved, when an app or a folder name it needs appears twice, or when it takes an app out of the App Library and the App Library has lost an app since. Read the phone again to refresh the source before opening the picker.
 
 ### Choose what to organize
 
