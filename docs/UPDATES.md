@@ -6,7 +6,18 @@
 
 **Homefolio → Check for Updates…** contacts the configured HTTPS host on demand. **Update Settings…** enables or disables daily checks. Checks start off and installation always needs a choice. The host sees a network request with update client information. Homefolio does not send layouts, phone identifiers or profiles. Development builds and the default release path omit Sparkle. The MCP entry point never starts the updater.
 
-Before restarting, Homefolio checks every window for layout changes, selections, active drags, profile or organizer panels, shared drafts, pending proposals and busy device operations. If postponed, finish editing, revoke sharing and wait for device operations. Save any changed arrangement as a profile. Clear the draft only after confirming the save, then check again. Quitting discards unsaved work and undo history. Live Apply and Restore remain unavailable.
+Before restarting, Homefolio asks every window whether it [holds work](../mac/src/main.rs). One such window postpones the restart for all of them and shows **Update postponed**. Undo history alone does not count.
+
+| A window holds work while | To let the restart go |
+| --- | --- |
+| An item is dragged or picked up | Drop it or press **Esc** |
+| A folder name is being typed | Press **Return** or **Esc** |
+| The draft differs from the layout it was loaded from, including a folder that was only renamed | Undo the edits, or press **⌘I** and choose **Discard Changes**. To keep them, save a profile with **⌘P** first |
+| A sheet is open, such as Profiles, Organize, Backups, a phone job or its result | Finish and close it |
+| The draft is shared over MCP | Choose **Revoke access** |
+| The iPhone is being read or compared, or the App Store is being asked for categories | Wait for it to end |
+
+Then choose **Check for Updates…** again. Quitting discards unsaved work and undo history. Release builds, including update-enabled ones, remain read-only.
 
 ## Check locally without release credentials
 
@@ -52,7 +63,7 @@ UPDATE_FEED_URL=https://example.invalid/appcast.xml UPDATE_PUBLIC_KEY="$(openssl
 
 1. Promote A. On a clean Apple silicon Mac or VM running macOS 26, use the [download checklist](RELEASE.md#check-the-downloaded-candidate). Verify the menus, manual check and saved automatic-check setting across launches. Save [Work and Weekend](../README.md#try-work-and-weekend-offline). Record private hashes of those profiles. Use a copy of the [invented recovery fixture](../tests/fixtures/recovery.plist) as a file preservation check only. Real recovery data still requires S05.
 2. Repeat the workflow and promotion for B with a higher bundle build number, the same key, URL, identity and team. On a disposable copy of the server, point the same test hostname at a truncated or byte-modified B ZIP with the original signed feed. Test each failure separately. Confirm A remains launchable, profiles still open and the file hashes match. Restore the original server bytes. Verify a failed notarization never reaches feed signing or publication.
-3. Check from A, leave an edit in a second window during download and request installation. Confirm the restart is withheld. Resolve the edits, then install B. Verify the running build, profiles, preserved file hashes, MCP, menus, signing and Gatekeeper again. Repeat device checks only with authorization. Record sanitized results and versions in the [log](LOG.md).
+3. Check from A. During the download, leave an edit in a window, a second one where the build can open one, and request installation. Confirm **Update postponed** appears and A keeps running with the edit. Resolve the edit, choose **Check for Updates…** again, then install B. Verify the running build, profiles, preserved file hashes, MCP, menus, signing and Gatekeeper again. Repeat device checks only with authorization. Record sanitized results and versions in the [log](LOG.md).
 
 ## Withdraw a bad build
 

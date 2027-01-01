@@ -15,6 +15,8 @@ See the [S13 preservation matrix](#s13-preservation-matrix) and [S14 physical ch
 
 These observations leave the [notarized Homefolio upgrade](UPDATES.md#clean-mac-acceptance), data preservation, clean Mac and hosted workflow unverified. No device or live release was involved.
 
+**2027-01-01 · S11, same Mac, read from the binary only.** The restart callback now asks each window's [`holds_work`](../mac/src/main.rs). In the pinned 2.11.1 framework, a refused `updaterShouldRelaunchApplication:` makes the installer driver request an abort without an error. That happens before the postpone hook and before the installer's second stage, so the running app is not asked to quit. No running update has confirmed this, or shown what the installer helper does afterwards with an update it already extracted. Check both in the [clean Mac acceptance](UPDATES.md#clean-mac-acceptance).
+
 ## S08 results
 
 **2026-12-25 · Offline sample.** Python MCP SDK 1.29.0 launched the development bundle's `Homefolio --mcp` over [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio) and negotiated MCP 2025-11-25. A temporary GPUI test window used a separate home directory and the eight-page demo. A script supplied the [documented moves](MCP.md#inspect-the-calls). No model provider, personal profiles or phone participated.
