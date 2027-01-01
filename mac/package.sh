@@ -45,6 +45,7 @@ install -m 755 "$binary" "$app/Contents/MacOS/Homefolio"
 # Every build gets the icon. Resources are sealed by the signature, so copy before signing.
 mkdir -p "$app/Contents/Resources"
 cp mac/icon/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+cp mac/notices.txt "$app/Contents/Resources/Third-Party Notices.txt"
 version=$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' mac/Cargo.toml)
 : "${version:?Expected a numeric version in mac/Cargo.toml}"
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"
