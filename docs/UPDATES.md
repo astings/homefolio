@@ -17,7 +17,7 @@ Before restarting, Homefolio asks every window whether it [holds work](../mac/sr
 | The draft is shared over MCP | Choose **Revoke access** |
 | The iPhone is being read or compared, or the App Store is being asked for categories | Wait for it to end |
 
-Then choose **Check for Updates…** again. Quitting discards unsaved work and undo history. Release builds, including update-enabled ones, remain read-only.
+Then choose **Check for Updates…** again. Quitting keeps a phone's draft, which the first read of that phone after the launch brings back as one edit. It discards undo history and the offline sample's edits. Release builds, including update-enabled ones, remain read-only.
 
 ## Check locally without release credentials
 
