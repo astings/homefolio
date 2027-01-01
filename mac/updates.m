@@ -11,9 +11,10 @@
 - (void)settings:(id)sender {
     SPUUpdater *updater = self.controller.updater;
     NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Software Updates";
-    alert.informativeText = @"Homefolio can check daily for new versions. You always choose whether to download and install an update.";
-    NSButton *checks = [NSButton checkboxWithTitle:@"Automatically check for updates" target:nil action:nil];
+    alert.messageText = @"Updates";
+    // The one statement kept beside the opt-in: a check never installs by itself.
+    alert.informativeText = @"Installs only on request";
+    NSButton *checks = [NSButton checkboxWithTitle:@"Check for updates daily" target:nil action:nil];
     checks.state = updater.automaticallyChecksForUpdates ? NSControlStateValueOn : NSControlStateValueOff;
     [checks sizeToFit];
     alert.accessoryView = checks;
@@ -29,7 +30,7 @@
     dispatch_async(dispatch_get_main_queue(), ^{
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Update postponed";
-        alert.informativeText = @"Finish editing, stop sharing and wait for device operations in every window. Save any changed layout as a profile before clearing the draft. Then choose Check for Updates again.";
+        alert.informativeText = @"Work in progress in a window. Check for Updates… again afterwards.";
         [alert runModal];
     });
     return NO;
