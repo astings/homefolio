@@ -836,13 +836,16 @@ fn an_app_taken_out_of_the_library_is_the_same_app_after_one_there_was_renamed()
     let read = |hotel: &str| {
         let names = [("hotel", hotel), ("india", "Yak"), ("golf", "Xylo")];
         let names = names.map(|(app, name)| (format!("example.{app}"), name.to_owned()));
-        let installed = "Phone Alpha Bravo Golf Hotel India";
-        let source = source(6, "Phone", vec![apps("Alpha Bravo")], installed);
+        let installed = "Phone Alpha Bravo Charlie Delta Golf Hotel India";
+        // Two folders of one name, which only the same source tells apart.
+        let tools = vec![folder("Tools", "Charlie"), folder("Tools", "Delta")];
+        let page = [apps("Alpha Bravo"), tools].concat();
+        let source = source(6, "Phone", vec![page], installed);
         Draft::new(Snapshot::parse_named(source, &names.into()).unwrap())
     };
     // Saved while the Library read Xylo, Yak, Zebra.
     let mut saved = read("Zebra");
-    relocate(&mut saved, "Zebra", List::Page(0), 2);
+    relocate(&mut saved, "Zebra", List::Page(0), 4);
     let (_root, dir) = keep(&saved);
     // An update renames Zebra, which now comes first there. The source holds no names.
     let mut current = read("Wombat");
@@ -851,7 +854,8 @@ fn an_app_taken_out_of_the_library_is_the_same_app_after_one_there_was_renamed()
     assert_eq!(profile.note, "");
     open(&mut current, &profile);
     let view = shown(&current);
-    assert_eq!(view["Page(0)"][..3], ["Alpha", "Bravo", "Wombat"]);
+    let page = ["Alpha", "Bravo", "Tools", "Tools", "Wombat"];
+    assert_eq!(view["Page(0)"][..5], page);
     assert_eq!(view["Library"], ["Xylo", "Yak"]);
     // A list that is not the saved Library is a damaged file, with the same source too.
     let path = dir.join("profiles/Work.plist");
