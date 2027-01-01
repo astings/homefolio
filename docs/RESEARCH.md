@@ -253,6 +253,10 @@ The [opt-in GPUI check](../mac/src/connection.rs) made a dock swap in a Mac draf
 
 **Hardware still open.** No new send or restore during this investigation. [Review extra page](../README.md#apply-and-restore-an-iphone-layout) targets the approved layout. Review Restore targets the pre-Apply layout. Each requires its own confirmation, backup and single full write. After any confirmed correction, compare the dock and all pages, check the page 2 widget and verify the 12 apps are still available off the Home Screen. Reread once and investigate any difference before another change.
 
+### S14 owner report
+
+**2027-01-01 · Reported by the owner, not observed by an agent.** The owner ran Apply and Restore many times from the development build on their iPhone, after the [extra page recovery](#s14-extra-page-recovery), and reports that everything worked. Asked beforehand about a simple move, an Organize result that creates a folder and a restore from a backup, the owner answered that all of it had worked and decided that release builds apply and restore from 1.0. No agent saw these runs. The iOS version, the layouts used and a cell-by-cell comparison are not recorded, so the [physical checklist](#s14-physical-checklist) below is still unrecorded rather than passed.
+
 ### S14 physical checklist
 
 The original S13 qualification procedure below is for validating the narrow release baseline. The owner-authorized multi-page development test uses the same review, backup, read-back and separate Restore checks, comparing every page, dock, folder, widget and off-page app with its actual starting state.

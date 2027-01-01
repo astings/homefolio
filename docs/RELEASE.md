@@ -89,4 +89,6 @@ MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --locked --release -p homefolio-mac
 ./mac/check-mcp.sh target/candidate/Homefolio.app
 ```
 
+`package.sh` copies [`mac/notices.txt`](../mac/notices.txt) into the app as **Third-Party Notices.txt**. After changing a dependency, run `./mac/notices.sh` and commit the result. CI fails when the file is out of date.
+
 In that checkout, `env -i PATH="$PATH" ./mac/sign.sh` must exit with a missing certificate error. Running `./mac/stage.sh` against this ad hoc app must fail ticket validation and leave `dist/` absent.

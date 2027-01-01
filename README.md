@@ -153,5 +153,6 @@ Only [update-enabled staging builds](docs/UPDATES.md) include **Homefolio → Ch
 | --- | --- |
 | Walk through the intended experience | [Product brief](docs/PRODUCT.md) |
 | Understand what the reference projects found and what we still need to test | [Research notes](docs/RESEARCH.md) |
+| Know what 1.0 was checked on, what stays on the Mac and what leaves it | [Support and privacy](docs/SUPPORT.md) |
 | See the original milestones and remaining work | [Roadmap](docs/superpowers/plans/2026-12-25-homefolio.md) and [v1 implementation plan, S11–S17](docs/superpowers/plans/2026-12-25-homefolio.md#v1-implementation-plan) |
 | Pick up work from another agent | [Agent instructions](AGENTS.md) and [live handoff log](docs/LOG.md) |
