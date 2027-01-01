@@ -124,6 +124,8 @@ S11, S12 and the offline portion of S14 can proceed independently. Take one sess
 
 **Pass when** the [workspace checks](../../../README.md#check-the-workspace) and S10 local rehearsal pass together. Verify the icon, menus and bundled MCP in both build modes. Exercise two windows and a delayed download. A drag, an uncommitted folder name, a rename without any move, a changed draft, active sharing or a busy device must postpone restart. Repeat after resolving the edits. Leave signed distribution checks for S16.
 
+**Merged in V1 (2027-01-01).** `s10/updates` is merged into `v1/release` with both histories. `Editor::holds_work` in [`main.rs`](../../../mac/src/main.rs) carries the restart rule, and seven tests cover the six conditions, the all-clear case and two windows. Both build modes pass the workspace checks and the S10 local rehearsal. Not exercised in a running app: the menus, the settings dialog, the postponed alert and a delayed download. They move to S16, so this checkbox stays open.
+
 ### S12 — Protect drafts and reopen compatible profiles
 
 - [ ] Cover Close Window, the window close button and Quit across all windows. Offer save, discard and cancel for unsaved work. Reuse the same edit detection for S11. Extend [profile loading](../../../mac/src/profiles/files.rs) beyond exact source equality on the same phone. Preview new, missing, offloaded or ambiguous apps and grid differences. Keep the saved profile and current draft intact when identity or placement is uncertain.
@@ -146,6 +148,8 @@ Start with `cargo test --locked --offline -p homefolio --test recovery`. Extend 
 
 **Partial** — The [first owner Apply](../../RESEARCH.md#s14-first-owner-apply) changed the intended order. The owner confirmed the extra page of 12 icons. Three reads also showed a missing widget field. [Extra page recovery](../../RESEARCH.md#s14-extra-page-recovery) kept the intended edit in memory. The revised write format and Restore still need physical verification. Keep release builds read-only.
 
+**Owner decision (2027-01-01).** Release builds apply and restore with the development build's checks, on the [owner's report](../../RESEARCH.md#s14-owner-report) of repeated runs on their iPhone. This replaces "Keep release builds read-only" above. The recorded comparison, device model and OS build that the check below asks for were not made, so this checkbox and S05 stay open as unrecorded, not as failed.
+
 **Pass when** fake-device tests cover conflicts, backup failure and uncertain results. On an explicitly authorized disposable test layout, perform the reviewed swap, compare the whole phone visually and by rereading, then review and restore through the same safeguards. Verify again, including untouched pages, dock and App Library. Record the device model, OS build and limits without personal data. Close S05 only on that evidence. Otherwise keep live support unavailable.
 
 ### S15 — Extend categorization and MCP to real drafts
@@ -167,5 +171,7 @@ Start with `cargo test --locked --offline -p homefolio --test recovery`. Extend 
 - [ ] Prepare the verified macOS, iOS and device support matrix for publication with the release, distinguishing read-only layouts from those eligible for Apply and Restore. Explain local storage, privacy, optional lookups, MCP sharing, backups and recovery. Review dependency licenses and notices, release notes, production feed, key custody and withdrawal steps.
 
 **Pass when** the release record identifies the exact candidate, test evidence, supported subset and known limitations. Resolve the preceding open product checks, including S05 and the remaining S10 launch conditions. Obtain explicit owner authorization for the public launch before publishing any build or feed. Until then keep release assets private.
+
+**Started in V1 (2027-01-01).** [Support and privacy](../../SUPPORT.md) holds what was checked, what stays on the Mac and what leaves it. Third-party notices ship inside the app. Still open: the production feed, key custody, withdrawal steps, a license for the repository itself and the owner's explicit authorization of the public launch.
 
 **Deferred beyond v1** — Wi-Fi, iPad, cloud sync, cross-device profile migration, widget creation or configuration, changing the iPhone wallpaper and further major redesigns. Existing out-of-scope items still require preservation checks before a write.
