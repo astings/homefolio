@@ -2269,7 +2269,7 @@ dependencies = [
 
 [[package]]
 name = "homefolio"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "idevice",
  "plist",
@@ -2282,7 +2282,7 @@ dependencies = [
 
 [[package]]
 name = "homefolio-mac"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "cc",
  "gpui",
