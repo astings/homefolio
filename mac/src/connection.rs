@@ -458,6 +458,16 @@ mod tests {
     use super::*;
     use homefolio::{List, Position};
 
+    #[test]
+    fn busy_device_defers_update_even_with_a_clean_draft() {
+        let mut app = gpui::TestAppContext::single();
+        let editor = app.add_window(Editor::new);
+        editor
+            .update(&mut app, |e, _, _| e.connection.busy = true)
+            .unwrap();
+        assert!(!app.read(crate::updates::can_restart));
+    }
+
     #[cfg(debug_assertions)]
     #[test]
     fn mcp_opens_a_separate_unshared_sample_during_a_phone_read() {

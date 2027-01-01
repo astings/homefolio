@@ -139,6 +139,8 @@ cargo test --workspace --locked
 
 The bundle check uses `jq` to verify the MCP version and both tools without sharing a draft. Regular CI builds the development app. The owner can manually [build a Mac draft release](docs/RELEASE.md) for Developer ID signing, Apple notarization and clean installation checks.
 
+Only [update-enabled staging builds](docs/UPDATES.md) include **Homefolio → Check for Updates…** and **Update Settings…**. Daily checks start off. You choose when to download and install. Save edited layouts as profiles before restarting. No public update feed is active.
+
 ## Project documents
 
 | If you want to… | Read |

@@ -1,6 +1,12 @@
 name: Mac draft release
 
-"on": workflow_dispatch
+"on":
+  workflow_dispatch:
+    inputs:
+      updates:
+        description: Include Sparkle and a signed private staging feed
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -23,7 +29,18 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --release --locked -p homefolio-mac
+      - if: ${{ !inputs.updates }}
+        run: MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --release --locked -p homefolio-mac
+      - name: Rehearse updates without release credentials
+        if: inputs.updates
+        run: |
+          ./mac/sparkle.sh
+          cargo clippy --locked -p homefolio-mac --features updates -- -D warnings
+          MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --release --locked -p homefolio-mac --features updates
+          ./mac/check-feed.sh
+          ./tests/publish.sh
+          UPDATE_FEED_URL=https://example.invalid/appcast.xml UPDATE_PUBLIC_KEY="$(openssl rand -base64 32)" ./mac/package.sh --candidate 1.1
+          ./mac/check-mcp.sh target/candidate/Homefolio.app
       - name: Transfer the executable through an unpublished draft
         id: transfer
         env:
@@ -42,6 +59,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Validate staging settings before packaging
+        if: inputs.updates
+        env:
+          UPDATE_FEED_URL: ${{ vars.UPDATE_FEED_URL }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          HAS_UPDATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY != '' }}
+        run: |
+          [[ "$HAS_UPDATE_KEY" == true ]] || { echo "Missing UPDATE_PRIVATE_KEY" >&2; exit 1; }
+          ./mac/feed.sh --check-config
+          printf 'UPDATE_FEED_URL=%s\nUPDATE_PUBLIC_KEY=%s\n' "$UPDATE_FEED_URL" "$UPDATE_PUBLIC_KEY" >> "$GITHUB_ENV"
       - name: Verify the transfer and remove the unsigned file
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,7 +82,12 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: ./mac/sign.sh
       - run: ./mac/stage.sh
-      - name: Attach the verified ZIP, checksum and notes to the draft
+      - name: Sign the verified ZIP and staging feed
+        if: inputs.updates
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+        run: ./mac/feed.sh
+      - name: Attach verified files to the unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./mac/draft.sh finish

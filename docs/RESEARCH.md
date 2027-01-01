@@ -1,6 +1,19 @@
 # Research notes
 
-See the [S13 preservation matrix](#s13-preservation-matrix) and [S14 physical checklist](#s14-physical-checklist) for the current write boundary. Earlier results cover [S08](#s08-results) for the local MCP client, [S07](#s07-category-sources) for categorization, [S05](#s05-recovery-simulation) for the recovery rehearsal, [S04](#s04-results) and [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac trial.
+See the [S13 preservation matrix](#s13-preservation-matrix) and [S14 physical checklist](#s14-physical-checklist) for the current write boundary. Earlier results cover [S10](#s10-update-rehearsal) for Sparkle, [S08](#s08-results) for the local MCP client, [S07](#s07-category-sources) for categorization, [S05](#s05-recovery-simulation) for the recovery rehearsal, [S04](#s04-results) and [S01](#s01-results) for USB observations and [S02](#s02-results) for the Mac trial.
+
+## S10 update rehearsal
+
+**2026-12-26 · Development Mac, Apple silicon, macOS 27.2.1.** The opt-in [native bridge](../mac/updates.m) uses the [Sparkle 2.11.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.1) standard controller. The [fetch script](../mac/sparkle.sh) pins the upstream archive digest. Configured apps carry the distribution's license and third-party notices in `Contents/Resources/Sparkle-LICENSE.txt`. The existing locked `cc` crate compiles Objective-C for that build only. The bundle preserves framework symlinks. macOS refused to load Sparkle under ad hoc hardened runtime, so the intermediate linked test bundle uses ad hoc signing without that flag. [Developer ID signing](../mac/sign.sh) enables hardened runtime and timestamps on the [nested code](https://sparkle-project.org/documentation/sandboxing/#code-signing) and outer app.
+
+| Local check | Observed result |
+| --- | --- |
+| Homefolio | The linked arm64 release executable targeting macOS 26.0 started MCP before and after a ZIP round trip. A temporary key signed the archive and feed. Public-key verification passed. A real stapler check rejected the ad hoc app. GPUI tests blocked restart for edits in either window and a simulated busy connection. |
+| Sparkle discovery | A temporary AppKit harness exercised the menu, default settings and restart callback. A file URL failed retrieval. Over loopback HTTP, Sparkle verified a signed 8.1 offer from 7.1 and rejected a modified feed with error 1000. The packager accepts only HTTPS staging URLs. |
+| Sparkle installation | A separate disposable ad hoc app with its own bundle ID and test driver received a truncated archive (2001) and a changed byte (4005). Both left 7.1 launchable and correctly signed. Exiting the test driver immediately on error once caused 1004 on the next check. After acknowledging errors and letting cleanup finish, the sequence passed. The intact ZIP replaced 7.1, the new process reported 8.1 and deep signature verification passed. |
+| Withdrawal | [Local simulation](../tests/publish.sh) used real file operations with substitute signature and policy checks. An interrupted promotion left A advertised. Retrying promoted B. Replacing the feed with A withdrew B and retained both archives. |
+
+These observations leave the [notarized Homefolio upgrade](UPDATES.md#clean-mac-acceptance), data preservation, clean Mac and hosted workflow unverified. No device or live release was involved.
 
 ## S08 results
 
@@ -81,7 +94,7 @@ For the deferred check with the [current controls](../README.md#try-the-mac-prot
 ### Packaging implications
 
 - **MCP in S08** — The [bundle check](#s08-results) verified a dedicated `--mcp` invocation of the app executable before GPUI startup. Keep stdout for protocol messages. Repeat the check with the signed candidate in S09.
-- **Updates in S09–S10** — Evaluate [Sparkle](https://sparkle-project.org/documentation/) via a small native bridge to its updater controller. CI will need to embed and sign the framework and its helpers, preserve framework symlinks, then [generate the signed update feed](https://sparkle-project.org/documentation/publishing/). Test the installed bundle and a staged upgrade. This trial only packaged the editor.
+- **Updates in S09–S10** — S02 only packaged the editor. The [S10 rehearsal](#s10-update-rehearsal) added the controller and [signed feed](https://sparkle-project.org/documentation/publishing/). A clean installation and upgrade are still needed.
 
 ## S01 results
 
