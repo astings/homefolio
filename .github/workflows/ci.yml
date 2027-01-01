@@ -19,6 +19,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: ./mac/notices.sh --check
       - run: ./mac/package.sh
       - run: ./mac/check-mcp.sh target/Homefolio.app
       - name: Build for local signing
