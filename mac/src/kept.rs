@@ -61,6 +61,16 @@ impl Editor {
         }
     }
 
+    // From `finish_device`, once the phone is verified to hold this draft. The read that
+    // follows may not land, and the next launch would bring the applied draft back as an edit.
+    // An edit after this is kept as usual.
+    pub(super) fn forget(&mut self) {
+        if self.connection.live() {
+            self.kept.revision = Some(self.draft.revision());
+            let _ = fs::remove_file(self.data_dir().join(FILE));
+        }
+    }
+
     // From `install`, before the new layout shows. The first layout of a phone in this window
     // takes the draft kept for that phone, as one edit. A later read of the same phone
     // replaces the draft, and `keep` then removes the file.

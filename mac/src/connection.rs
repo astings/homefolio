@@ -606,6 +606,63 @@ mod tests {
         Draft::new(Snapshot::parse(source).unwrap())
     }
 
+    // Only a read that lands takes an applied draft off the disk otherwise, and the next
+    // launch would bring it back as an edit.
+    #[test]
+    fn a_verified_apply_forgets_the_kept_draft_without_the_read_after_it() {
+        use crate::device::Panel;
+        use homefolio::recovery::{Reading, Report, Status, swap};
+        let mut app = gpui::TestAppContext::single();
+        let (editor, cx) = app.add_window_view(Editor::new);
+        editor.update_in(cx, |e, w, cx| {
+            e.connection.connect_fixture();
+            let app = |name| crate::sample::record("bundleIdentifier", name);
+            let page = vec![app("Alpha"), app("Bravo"), app("Charlie")];
+            e.install(crate::sample::phone(4, 6, vec![page]), w, cx);
+            let kept = e.data_dir().join("draft.plist");
+            swap(&mut e.draft).unwrap();
+            e.sync_slots(cx);
+            assert!(kept.exists());
+            let result = |status, source| {
+                let read = Reading {
+                    device: "test".into(),
+                    source,
+                    inspected: true,
+                };
+                let report = Report {
+                    status,
+                    approved: read.clone(),
+                    observed: Some(read),
+                    recording_error: None,
+                };
+                Ok(Panel::Result(Box::new(report), None))
+            };
+            // The phone may not hold the draft, so the work stays on disk.
+            let unknown = result(Status::Unknown("Send timed out"), e.draft.materialize());
+            e.finish_device(unknown, "iPhone updated", w, cx);
+            assert!(kept.exists());
+            // No read can start after these two. A restore put another layout on the phone.
+            e.connection.busy = true;
+            let restored = result(Status::Verified, e.draft.snapshot().source().clone());
+            e.finish_device(restored, "iPhone restored", w, cx);
+            assert!(kept.exists());
+            let applied = result(Status::Verified, e.draft.materialize());
+            e.finish_device(applied, "iPhone updated", w, cx);
+            assert!(!kept.exists());
+            assert_eq!(e.status, "iPhone updated");
+            // The applied draft is not written back. The next edit is kept.
+            e.sync_slots(cx);
+            assert!(!kept.exists());
+            let list = List::Page(0);
+            let first = e.draft.layout()[&list][0];
+            e.draft
+                .move_item(first, Position { list, index: 2 })
+                .unwrap();
+            e.sync_slots(cx);
+            assert!(kept.exists());
+        });
+    }
+
     // The read that follows a verified write is what says so. The write is still reported
     // when that read cannot start or does not land.
     #[test]

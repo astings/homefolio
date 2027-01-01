@@ -467,6 +467,15 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let panel = result.unwrap_or_else(|why| Panel::Stopped(NOT_SENT, why));
+        // The phone holds this draft, whatever becomes of the read after it. A restore of
+        // another layout, or a result that is different or unknown, leaves the kept draft.
+        if let Panel::Result(report, None) = &panel
+            && matches!(outcome(report), Outcome::Finished | Outcome::Unsaved)
+            && self.draft.shelf().is_empty()
+            && report.approved.source == self.draft.materialize()
+        {
+            self.forget();
+        }
         if matches!(&panel, Panel::Result(report, None) if outcome(report) == Outcome::Finished) {
             if self.connection.busy() {
                 // No read can start, so nothing would take a dialog down or say `done` later.
