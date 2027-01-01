@@ -72,7 +72,7 @@ fn placements(draft: &Draft) -> Vec<PlacementId> {
 // Version 2 stores each list with its key. A gap is -1. Version 3 adds created folders, by
 // their id in the layout, and renamed folders, by slot. A created folder in a list is -2 for
 // the first, -3 for the next and so on.
-fn encode(dir: &Path, draft: &Draft, layout: &Layout, folders: &Folders) -> Value {
+pub fn encode(dir: &Path, draft: &Draft, layout: &Layout, folders: &Folders) -> Value {
     let slots: BTreeMap<_, _> = placements(draft)
         .into_iter()
         .enumerate()
@@ -123,7 +123,7 @@ fn encode(dir: &Path, draft: &Draft, layout: &Layout, folders: &Folders) -> Valu
     .into()
 }
 
-fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<(Layout, Folders), String> {
+pub fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<(Layout, Folders), String> {
     let data = value.as_dictionary().ok_or(DAMAGED)?;
     let version = data.get("version").and_then(Value::as_unsigned_integer);
     if !matches!(version, Some(1..=3)) {

@@ -5,6 +5,7 @@ mod connection;
 mod device;
 mod folder;
 mod genres;
+mod kept;
 mod layout;
 mod mcp;
 mod organize;
@@ -201,6 +202,7 @@ struct Editor {
     // undo history.
     confirm_read: bool,
     profiles: Option<profiles::Profiles>,
+    kept: kept::Kept,
     organizer: Option<organizer_panel::Organizer>,
     // An App Store lookup under way. It outlives the Organize sheet that started it.
     lookup: Option<gpui::Task<()>>,
@@ -262,6 +264,7 @@ impl Editor {
             review_focus: cx.focus_handle().tab_stop(true),
             confirm_read: false,
             profiles: None,
+            kept: kept::Kept::default(),
             organizer: None,
             lookup: None,
             sharing: false,
@@ -277,6 +280,7 @@ impl Editor {
 
     fn install(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.draft = draft;
+        self.bring_back(cx);
         self.icons.clear();
         self.tints.clear();
         self.start(window, cx);
@@ -528,6 +532,7 @@ impl Editor {
     }
 
     fn sync_slots(&mut self, cx: &mut Context<Self>) {
+        self.keep(cx);
         if self
             .pending
             .as_ref()
