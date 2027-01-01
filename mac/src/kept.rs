@@ -103,13 +103,17 @@ mod tests {
 
     // An invented phone: `first` on page 1, then a page with Delta and a folder.
     fn phone(first: &[&str]) -> Draft {
+        phone_on(4, first)
+    }
+
+    fn phone_on(columns: u8, first: &[&str]) -> Draft {
         let app = |name: &str| record("bundleIdentifier", name);
         let tools = folder("Tools", vec![app("Echo"), app("Foxtrot")]);
         let pages = vec![
             first.iter().map(|name| app(name)).collect(),
             vec![app("Delta"), tools],
         ];
-        sample::phone(4, 6, pages)
+        sample::phone(columns, 6, pages)
     }
 
     fn fixture() -> Draft {
@@ -278,15 +282,31 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_draft_for_other_apps_stays_on_disk_and_the_read_succeeds() {
+    fn a_kept_draft_comes_back_after_the_phone_gained_and_lost_an_app() {
+        let mut app = TestAppContext::single();
+        let (editor, cx) = launch(&mut app, None, fixture());
+        edit(&editor, cx);
+        let root = quit(&editor, cx);
+
+        let (editor, cx) = launch(&mut app, Some(root), phone(&["Alpha", "Bravo", "Golf"]));
+        assert_eq!(status(&editor, cx), RESTORED);
+        assert!(!original(&editor, cx));
+        undo(&editor, cx);
+        assert!(original(&editor, cx));
+        assert!(file(&editor, cx).is_none());
+    }
+
+    #[test]
+    fn a_kept_draft_for_another_grid_stays_on_disk_and_the_read_succeeds() {
         let mut app = TestAppContext::single();
         let (editor, cx) = launch(&mut app, None, fixture());
         edit(&editor, cx);
         let kept = file(&editor, cx).unwrap();
         let root = quit(&editor, cx);
 
-        // The phone has gained an app and lost one since.
-        let (editor, cx) = launch(&mut app, Some(root), phone(&["Alpha", "Bravo", "Golf"]));
+        // The phone reports another grid since, so the kept draft has no place in it.
+        let wider = phone_on(5, &["Alpha", "Bravo", "Charlie"]);
+        let (editor, cx) = launch(&mut app, Some(root), wider);
         assert_eq!(status(&editor, cx), UNFIT);
         assert!(original(&editor, cx));
         editor.read_with(cx, |e, _| assert_eq!(e.name(first(e)), "Alpha"));
