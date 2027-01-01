@@ -1928,8 +1928,7 @@ impl Editor {
         cx.notify();
     }
 
-    // Apply is offered in a development build, for a ready phone, an empty shelf and at least
-    // one change.
+    // Apply is offered for a ready phone, an empty shelf and at least one change.
     pub(super) fn apply_offered(&self) -> bool {
         self.can_apply()
             && self.draft.shelf().is_empty()
@@ -1939,25 +1938,15 @@ impl Editor {
     // The sheet's one sentence: what Apply does, or why it is not offered. Nothing changed
     // needs none.
     pub(super) fn apply_note(&self) -> Option<String> {
-        let folders = !self.draft.folder_edits().is_empty();
-        if self.draft.preview().is_empty() && !folders {
+        if self.draft.preview().is_empty() && self.draft.folder_edits().is_empty() {
             return None;
         }
         let note = if self.apply_offered() {
-            let backup =
-                "A backup is saved on this Mac first. iOS may close gaps or remove empty pages.";
-            if folders {
-                return Some(format!(
-                    "{backup} Folder changes are untested on a real iPhone, so check them afterwards."
-                ));
-            }
-            backup
+            "A backup is saved on this Mac first. iOS may close gaps or remove empty pages."
         } else if !self.connection.live() {
             "This is a sample. Read an iPhone to apply changes to it."
         } else if !self.connection.ready() {
             "Read the iPhone again to apply."
-        } else if !cfg!(debug_assertions) {
-            "This version can't change the iPhone yet."
         } else if !self.draft.shelf().is_empty() {
             "Move everything off the shelf to apply."
         } else {
@@ -2099,8 +2088,6 @@ impl Editor {
                 )))
             })
             .child(div().flex_1());
-        // Only a development build has a way to write.
-        #[cfg(debug_assertions)]
         let footer = footer.when(offered, |el| {
             el.child(close("cancel-review", "Cancel")).child(
                 accent(button("apply-iphone", "Apply  ⌘↩"))
@@ -2763,8 +2750,6 @@ impl Render for Editor {
         };
         let phone = if self.rehearsal.is_some() {
             "Offline sample".to_owned()
-        } else if apply || backups {
-            format!("{} · Experimental", self.connection.label())
         } else {
             self.connection.label().to_owned()
         };

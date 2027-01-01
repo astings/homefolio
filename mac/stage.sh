@@ -26,7 +26,7 @@ spctl --assess --type execute "$copy"
     {
         echo "# Homefolio $version ($build)"
         echo
-        echo "Private rehearsal for Apple silicon on macOS 26+. USB is read-only."
+        echo "Private rehearsal for Apple silicon on macOS 26+. Apply and Restore change the iPhone over USB."
         echo "Source commit $(git rev-parse HEAD)"
         echo
         git log -10 --no-merges --format='- %s (%h)'

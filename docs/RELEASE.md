@@ -1,6 +1,6 @@
 # Mac draft release
 
-The S09 candidate is **Homefolio.app** for Apple silicon, targeting macOS 26.0 and later. Its bundle ID is `com.homefolio.app`. The app and its `--mcp` server share one executable and signature. USB remains read-only. The target still needs a clean Mac installation test.
+The S09 candidate is **Homefolio.app** for Apple silicon, targeting macOS 26.0 and later. Its bundle ID is `com.homefolio.app`. The app and its `--mcp` server share one executable and signature. Build 6.2 only reads over USB. A candidate built from the current source can also apply and restore. The target still needs a clean Mac installation test.
 
 Use [Mac draft release](https://github.com/astings/homefolio/actions/workflows/rehearsal.yml) in the public repository. One manual run builds, signs, notarizes and checks the app. It stops with a [draft](https://docs.github.com/en/rest/releases/releases#list-releases) visible to repository writers. Logs are public. The workflow never publishes a release or uploads an [Actions artifact](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts). Ordinary [CI](../.github/workflows/ci.yml) runs without Apple credentials.
 
@@ -46,7 +46,7 @@ Use a clean Apple silicon Mac or fresh VM at the deployment floor. While signed 
 
 1. Unzip the app in Finder. Check that `xattr -p com.apple.quarantine Homefolio.app` finds the download marker. If absent, repeat the browser download in a clean environment. Move the app to Applications and launch it normally. Stop on any Gatekeeper rejection. Never remove quarantine or override policy. Check the version and developer.
 2. On the offline layout choose **MCP server → Test server**. Use a separate client with command `/Applications/Homefolio.app/Contents/MacOS/Homefolio` and argument `--mcp`. Confirm that reads fail before sharing. Complete the [six-move Work example](MCP.md#try-the-work-example), including saving and undoing. Confirm revocation.
-3. With permission to read one trusted phone, follow the [USB walkthrough](../README.md#try-the-mac-prototype). Check the displayed phone, icon loading and a draft-only dock edit across a recheck. Open a separate offline sample, share it and close it. Confirm the client loses access and the original window retains its edit. Undo. No Apply or Restore.
+3. With permission to read one trusted phone, follow the [USB walkthrough](../README.md#try-the-mac-prototype). Check the displayed phone, icon loading and a draft-only dock edit across a recheck. Open a separate offline sample, share it and close it. Confirm the client loses access and the original window retains its edit. Undo. Apply or Restore only with the owner's authorization for that phone.
 4. Record the commit, build, architecture, OS versions and pass or failure for each check in the [session log](LOG.md). Omit personal device details, layouts, certificates and account identifiers. Leave S09 open until all checks pass.
 
 ## Optional private build with local signing

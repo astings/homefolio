@@ -1,4 +1,4 @@
-//! USB reads for the editor and probe. Only development builds can send a reviewed test swap.
+//! USB reads for the editor and probe, and the one way to write: a reviewed change.
 //! Run on a dedicated worker thread.
 use crate::recovery::Reading;
 use idevice::{
@@ -278,8 +278,7 @@ pub(crate) async fn send_icons(
 }
 
 /// No raw USB setter. Only a consumed review can access the private transport.
-#[cfg(debug_assertions)]
-pub fn apply_test(
+pub fn apply(
     key: &DeviceKey,
     review: crate::recovery::Review,
     draft: &crate::Draft,

@@ -401,9 +401,9 @@ impl Editor {
             || self.modal()
     }
 
-    // Only a development build can change the phone, and only in a live session.
+    // Only a live session can change the phone.
     fn can_apply(&self) -> bool {
-        cfg!(debug_assertions) && self.connection.ready() && !self.connection.busy()
+        self.connection.ready() && !self.connection.busy()
     }
 
     // Backups are stored per phone. Listing them needs no connection.
@@ -1084,7 +1084,6 @@ impl Editor {
                 "r" if !self.connection.busy() => self.read_usb(false, window, cx),
                 // The Apply sheet's shortcut. Return alone, a repeat or another modifier
                 // never applies, so a stray key cannot write to the phone.
-                #[cfg(debug_assertions)]
                 "enter"
                     if self.review
                         && !event.is_held

@@ -39,7 +39,7 @@ A useful proposal names the apps assigned to each page, flags ambiguous apps and
 3. Require explicit confirmation in the Mac app. Save and validate a durable local recovery snapshot before sending anything. A failed backup cancels the write. Keep earlier backups accessible during a restore.
 4. Send once and read again from the phone. Compare the full observable result with the approved draft. If different or uncertain, retain both versions, explain the difference and offer a fresh read. Never retry or roll back blindly. Restore goes through the same review and checks.
 
-**Development testing** — An owner who accepts manual rearrangement can review and apply a multi-page draft from the local development build. Show the changes, with the complete proposed layout on request. Say that iOS may change spacing, widget settings or visibility, and require one explicit confirmation. Restore the selected full icon state through the same checks. Keep release support gated on physical verification.
+**Development and release builds** — Apply, Restore and Backups run the same checks in the same order in both builds. Show the changes, with the complete proposed layout on request. Say that iOS may change spacing, widget settings or visibility, and require one explicit confirmation. Restore the selected full icon state through the same checks. The owner reported on 2027-01-01 that repeated Apply and Restore runs from the development build worked on their iPhone. No agent observed them.
 
 ## Proposed first-release limits
 

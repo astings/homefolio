@@ -1,11 +1,9 @@
 use super::*;
 use board::{ACCENT, FILL, LINE, accent, button, disclosure, row};
 use gpui::{Div, FontWeight, Role, div, rgb, rgba};
-#[cfg(any(debug_assertions, test))]
-use homefolio::recovery::Review;
 use homefolio::{
     Snapshot,
-    recovery::{ExtraPage, Reading, Report, Status, extra_page, load},
+    recovery::{ExtraPage, Reading, Report, Review, Status, extra_page, load},
     usb,
 };
 use std::{
@@ -35,7 +33,6 @@ pub(super) struct Pending {
 }
 
 impl Pending {
-    #[cfg(any(debug_assertions, test))]
     fn new(device: String, draft: Draft) -> Check<Self> {
         if !draft.shelf().is_empty() {
             return Err("Nonempty shelf");
@@ -104,7 +101,6 @@ impl Pending {
             .collect()
     }
 
-    #[cfg(any(debug_assertions, test))]
     pub(super) fn check(&self, device: &str, editor: &Draft) -> Check<Review> {
         if self.before.device != device {
             return Err("Device");
@@ -245,6 +241,8 @@ fn selected_copy(paths: Vec<Backup>, index: usize, device: &str) -> Panel {
         .and_then(|backup| load(&backup.path, device))
         .and_then(|source| Snapshot::parse(source).map_err(|_| "Cannot open the layout."))
         .map(|snapshot| Box::new(Draft::new(snapshot)));
+    // Only a development build offers to clear an extra page. Such a page came from its first
+    // write, which did not yet name the apps to keep off the Home Screen.
     let extra = paths
         .get(index)
         .filter(|_| layout.is_ok() && cfg!(debug_assertions))
@@ -281,11 +279,10 @@ fn new_directory(root: &Path) -> Check<PathBuf> {
     recovery::copies_dir(root).map_err(|_| "Cannot create the backups folder.")
 }
 
-#[cfg(any(debug_assertions, test))]
 fn device_lock(root: &Path) -> Check<fs::File> {
     let lock = fs::File::open(root).map_err(|_| "Cannot lock the backups folder.")?;
     lock.try_lock()
-        .map_err(|_| "Another test is in progress.")?;
+        .map_err(|_| "Another change is in progress.")?;
     Ok(lock)
 }
 
@@ -389,7 +386,6 @@ impl Editor {
 
     // What Apply would send: the change built from the draft, then checked against the editor.
     // Nothing here talks to the phone.
-    #[cfg(debug_assertions)]
     pub(super) fn approve(&self) -> Check<(Review, Draft)> {
         let (key, label) = self.connection.selected().ok_or("Read an iPhone first.")?;
         let id = key.recovery_id(label);
@@ -399,7 +395,6 @@ impl Editor {
 
     // Apply, in one step. The sheet's Apply button and ⌘Return are the explicit confirmation.
     // A change that fails its checks stops here, before any USB call.
-    #[cfg(debug_assertions)]
     pub(super) fn apply_now(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.can_apply() || self.device_panel.is_some() {
             return;
@@ -415,7 +410,7 @@ impl Editor {
                     move |key, _, root| {
                         let dir = new_directory(&root)?;
                         let _lock = device_lock(&root)?;
-                        let result = usb::apply_test(&key, review, &draft, &dir)?;
+                        let result = usb::apply(&key, review, &draft, &dir)?;
                         Ok(Panel::Result(Box::new(result), None))
                     },
                 );
@@ -579,9 +574,6 @@ impl Editor {
             if !cleanup && read.source == target {
                 return Err("The iPhone already has this layout. No restore is needed.");
             }
-            if !cfg!(debug_assertions) {
-                return Err("The iPhone's layout differs. This build is read-only.");
-            }
             if parked {
                 return Err("Nonempty shelf");
             }
@@ -601,7 +593,6 @@ impl Editor {
         });
     }
 
-    #[cfg(debug_assertions)]
     fn confirm_device(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some((key, label)) = self.connection.selected() else {
             return;
@@ -632,7 +623,7 @@ impl Editor {
             move |key, _, root| {
                 let dir = new_directory(&root)?;
                 let _lock = device_lock(&root)?;
-                let result = usb::apply_test(&key, review, &pending.draft, &dir)?;
+                let result = usb::apply(&key, review, &pending.draft, &dir)?;
                 Ok(Panel::Result(Box::new(result), None))
             },
         );
@@ -865,11 +856,9 @@ impl Panel {
                         body.child(contents(draft, Vec::new()).flex_initial())
                     })
                     .child(note(
-                        "The current layout is backed up first. iOS may close gaps or reset widgets. Restore is experimental.",
+                        "The current layout is backed up first. iOS may close gaps or reset widgets.",
                     ));
-                // Only a development build has a way to write.
-                #[cfg(debug_assertions)]
-                let body = body.child(
+                body.child(
                     buttons()
                         .child(
                             button("cancel-send", "Cancel")
@@ -892,8 +881,7 @@ impl Panel {
                                 },
                             )),
                         ),
-                );
-                body
+                )
             }
             // One screen per outcome, each with its next step.
             Self::Result(report, check) => {

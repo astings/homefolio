@@ -1632,16 +1632,15 @@ fn two_selected_apps_make_a_folder_named_inline_and_listed_in_the_review() {
     draw(cx);
     #[cfg(debug_assertions)]
     assert!(cx.debug_bounds("folder-edit-0").is_some());
-    // With a phone ready, the sheet's note adds that folder changes are untested. The session
-    // ends again before any key is pressed, so nothing here can apply.
-    #[cfg(debug_assertions)]
+    // With a phone ready, a new folder is a change to apply, under the same note as a move. The
+    // session ends again before any key is pressed, so nothing here can apply.
     editor.update(cx, |e, _| {
-        assert!(!e.apply_note().unwrap().contains("Folder"));
+        assert!(!e.apply_offered());
         e.connection.connect_fixture();
-        assert!(
-            e.apply_note().unwrap().ends_with(
-                "Folder changes are untested on a real iPhone, so check them afterwards."
-            )
+        assert!(e.apply_offered());
+        assert_eq!(
+            e.apply_note().unwrap(),
+            "A backup is saved on this Mac first. iOS may close gaps or remove empty pages."
         );
         e.connection.ended = true;
     });
@@ -2280,7 +2279,6 @@ fn the_sheet_offers_apply_only_when_the_phone_is_ready() {
     assert!(editor.read_with(cx, |e, _| e.apply_note().is_none()));
 }
 
-#[cfg(debug_assertions)]
 #[test]
 fn return_alone_never_applies() {
     use gpui::{ClickEvent, KeyboardButton, KeyboardClickEvent};

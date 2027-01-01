@@ -11,7 +11,6 @@ use std::{
 // Pages show after every icon is answered, or this long after the layout arrived.
 const LOADING: Duration = Duration::from_secs(8);
 
-// Only a development build can change the phone.
 // A phone may be plugged in while the tests run. Only the opt-in USB test may reach it.
 #[cfg(test)]
 thread_local! {
@@ -24,11 +23,7 @@ pub(crate) fn usb_guard(_what: &str) {
     assert!(USB_TEST.get(), "tests must not start USB work: {_what}");
 }
 
-const CONNECTED: &str = if cfg!(debug_assertions) {
-    "Connected"
-} else {
-    "Connected · Read only"
-};
+const CONNECTED: &str = "Connected";
 
 #[derive(Default)]
 pub(super) struct Connection {

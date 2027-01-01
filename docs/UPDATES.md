@@ -17,7 +17,7 @@ Before restarting, Homefolio asks every window whether it [holds work](../mac/sr
 | The draft is shared over MCP | Choose **Revoke access** |
 | The iPhone is being read or compared, or the App Store is being asked for categories | Wait for it to end |
 
-Then choose **Check for Updates…** again. Quitting discards unsaved work and undo history. Release builds, including update-enabled ones, remain read-only.
+Then choose **Check for Updates…** again. Quitting discards unsaved work and undo history. Release builds, including update-enabled ones, apply and restore like the development build.
 
 ## Check locally without release credentials
 
@@ -71,4 +71,4 @@ UPDATE_FEED_URL=https://example.invalid/appcast.xml UPDATE_PUBLIC_KEY="$(openssl
 - If promotion was interrupted, compare the live feed to A and B before acting. A ZIP without a matching feed can remain unused. Restore A or finish an approved promotion using identical verified files. Never overwrite a versioned ZIP.
 - A Mac already running B needs a corrected higher build C. Preserve user data and investigate compatibility before any manual recovery. Never force a downgrade or disable signature, quarantine or Gatekeeper checks.
 
-**Public launch remains unapproved.** Complete the [roadmap checks](superpowers/plans/2026-12-25-homefolio.md), including VoiceOver, device safety and clean installation. Review dependency notices, supported OS and device combinations, read-only limitations and the production host and key with the owner. Obtain explicit release authorization before any public promotion.
+**Public launch remains unapproved.** Complete the [roadmap checks](superpowers/plans/2026-12-25-homefolio.md), including VoiceOver, device safety and clean installation. Review dependency notices, supported OS and device combinations, what Apply and Restore cannot preserve and the production host and key with the owner. Obtain explicit release authorization before any public promotion.
