@@ -832,6 +832,38 @@ fn an_app_taken_out_of_the_library_is_told_apart_by_the_file_or_by_the_library()
 }
 
 #[test]
+fn an_app_taken_out_of_the_library_is_the_same_app_after_one_there_was_renamed() {
+    let read = |hotel: &str| {
+        let names = [("hotel", hotel), ("india", "Yak"), ("golf", "Xylo")];
+        let names = names.map(|(app, name)| (format!("example.{app}"), name.to_owned()));
+        let installed = "Phone Alpha Bravo Golf Hotel India";
+        let source = source(6, "Phone", vec![apps("Alpha Bravo")], installed);
+        Draft::new(Snapshot::parse_named(source, &names.into()).unwrap())
+    };
+    // Saved while the Library read Xylo, Yak, Zebra.
+    let mut saved = read("Zebra");
+    relocate(&mut saved, "Zebra", List::Page(0), 2);
+    let (_root, dir) = keep(&saved);
+    // An update renames Zebra, which now comes first there. The source holds no names.
+    let mut current = read("Wombat");
+    assert_eq!(current.snapshot().source(), saved.snapshot().source());
+    let profile = entry(&dir, &current);
+    assert_eq!(profile.note, "");
+    open(&mut current, &profile);
+    let view = shown(&current);
+    assert_eq!(view["Page(0)"][..3], ["Alpha", "Bravo", "Wombat"]);
+    assert_eq!(view["Library"], ["Xylo", "Yak"]);
+    // A list that is not the saved Library is a damaged file, with the same source too.
+    let path = dir.join("profiles/Work.plist");
+    let mut wrong = Value::from_file(&path).unwrap();
+    wrong.as_dictionary_mut().unwrap()["library"]
+        .as_array_mut()
+        .unwrap()[0] = "example.other".into();
+    wrong.to_file_binary(&path).unwrap();
+    assert!(refusal(&dir, &read("Wombat")).starts_with("Damaged"));
+}
+
+#[test]
 fn the_picker_counts_new_and_missing_apps_and_the_status_repeats_them() {
     let mut app = gpui::TestAppContext::single();
     let (editor, cx) = app.add_window_view(Editor::new);

@@ -133,7 +133,10 @@ pub fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<(Layout, Folde
         return Err("Saved for a different phone".into());
     }
     let source = data.get("source").ok_or(DAMAGED)?;
-    if source != draft.snapshot().source() {
+    // The App Library's slots follow display names, which the source does not hold: an app
+    // renamed there moves them while the source stays equal. The file's list tells them apart.
+    let listed = data.get("library").and_then(Value::as_array);
+    if source != draft.snapshot().source() || listed.is_some_and(|apps| !in_order(draft, apps)) {
         return remap(dir, draft, value, source).map(|(saved, _)| saved);
     }
     let rows = data.get("lists").and_then(Value::as_array).ok_or(DAMAGED)?;
@@ -217,6 +220,13 @@ pub fn decode(dir: &Path, draft: &Draft, value: &Value) -> Result<(Layout, Folde
         .preview_folders(&target, &folders)
         .map_err(|_| DAMAGED)?;
     Ok((target, folders))
+}
+
+// Whether the draft's App Library started as the apps a file lists, in that order.
+fn in_order(draft: &Draft, listed: &[Value]) -> bool {
+    let library = &draft.snapshot().original()[&List::Library];
+    let apps = library.iter().map(|&id| bundle(draft, id));
+    apps.eq(listed.iter().map(Value::as_string))
 }
 
 // An app's bundle identifier. None for a folder, a widget or a record the model keeps in place.
@@ -318,6 +328,11 @@ fn remap(dir: &Path, draft: &Draft, value: &Value, source: &Value) -> Result<Ope
     };
     let saved = Snapshot::parse_named(source.clone(), &names).map_err(|_| DAMAGED)?;
     let mut old = Draft::new(saved);
+    // A list that is not the saved Library is a damaged file. `decode` would come back here
+    // for it without an end.
+    if listed.is_some_and(|apps| !in_order(&old, apps)) {
+        return Err(DAMAGED.into());
+    }
     let (layout, folders) = decode(dir, &old, value)?;
     let metrics = |source: &Value| Some(source.as_dictionary()?.get("metrics")?.clone());
     if metrics(source) != metrics(now.source()) {
@@ -335,15 +350,11 @@ fn remap(dir: &Path, draft: &Draft, value: &Value, source: &Value) -> Result<Ope
         return Err("Widgets or fixed items changed".into());
     }
     let shelved = &old.snapshot().original()[&List::Library];
-    let apps = shelved.iter().map(|&id| bundle(&old, id));
-    let ordered = match listed {
-        Some(listed) if apps.eq(listed.iter().map(Value::as_string)) => true,
-        Some(_) => return Err(DAMAGED.into()),
-        None => shelved.iter().all(|&id| {
+    let ordered = listed.is_some()
+        || shelved.iter().all(|&id| {
             let current = bundle(&old, id).and_then(|app| after.apps.get(app));
             current.is_some_and(|id| home.contains(id))
-        }),
-    };
+        });
     if !ordered && shelved.iter().any(|id| !plan[&List::Library].contains(id)) {
         return Err("App Library changed".into());
     }
