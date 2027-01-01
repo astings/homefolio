@@ -128,9 +128,11 @@ S11, S12 and the offline portion of S14 can proceed independently. Take one sess
 
 ### S12 — Protect drafts and reopen compatible profiles
 
-- [ ] Cover Close Window, the window close button and Quit across all windows. Offer save, discard and cancel for unsaved work. Reuse the same edit detection for S11. Extend [profile loading](../../../mac/src/profiles/files.rs) beyond exact source equality on the same phone. Preview new, missing, offloaded or ambiguous apps and grid differences. Keep the saved profile and current draft intact when identity or placement is uncertain.
+- [x] Cover Close Window, the window close button and Quit across all windows. Offer save, discard and cancel for unsaved work. Reuse the same edit detection for S11. Extend [profile loading](../../../mac/src/profiles/files.rs) beyond exact source equality on the same phone. Preview new, missing, offloaded or ambiguous apps and grid differences. Keep the saved profile and current draft intact when identity or placement is uncertain.
 
 **Pass when** cancellation and a failed save preserve work in every affected window. Test profile versions 1–3, folder names, gaps, changed inventory, incompatible grids and a different phone. An unambiguous change such as an unrelated installation can be reviewed and opened as one undoable edit. A rejected switch changes nothing. No phone writes.
+
+**Built in V1 (2027-01-01), with a different first half.** There is no save, discard and cancel dialog, because the owner asked for fewer confirmations. A phone's draft is written to `draft.plist` after every edit, and the first read after a launch brings it back as one undoable edit ([`kept.rs`](../../../mac/src/kept.rs)). A profile opens in a layout of the same phone that changed since it was saved: apps match by bundle identifier, folders by name, and the row shows counts of new and missing apps ([`files.rs`](../../../mac/src/profiles/files.rs)). Tests cover versions 1–3, folder names, gaps, a changed inventory, another grid, another phone, moved widgets and duplicate identities. A refused profile changes nothing. The cancellation case of the check below no longer exists. Limits are in the [log](../../LOG.md#2027-01-01--v1-preparation-for-10).
 
 ### S13 — Define what the editor can safely send
 
