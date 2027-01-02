@@ -259,12 +259,12 @@ enum Load {
     Ask,
 }
 
-// What a read does to the draft. The same layout from the same phone keeps the draft and its
+// What a read does to the draft. The same icons from the same phone keep the draft and its
 // history. Edits made since the read began (`confirmed`) are kept too. Another layout loads
 // when that loses nothing: no history, a `first` read, which replaces the offline sample or
 // no layout at all, or a phone that already holds the draft's layout, as after Apply. That
-// layout leaves out the shelf, so the shelf must be empty. Otherwise ask, unless the owner
-// already chose to load.
+// layout leaves out the shelf, so the shelf must be empty, and it has the draft's `gaps`: the
+// cells recorded as fixed for this read. Otherwise ask, unless the owner already chose to load.
 fn replace_draft(
     draft: &Draft,
     source: &Value,
@@ -272,16 +272,23 @@ fn replace_draft(
     first: bool,
     confirmed: u64,
     force: bool,
+    gaps: &std::collections::BTreeMap<usize, homefolio::Pins>,
 ) -> Result<Load, &'static str> {
-    if same_phone && draft.snapshot().source() == source {
-        Ok(Load::Keep)
+    let snapshot = draft.snapshot();
+    let held = draft.shelf().is_empty() && *source == draft.materialize() && draft.pins() == *gaps;
+    if same_phone && snapshot.source() == source {
+        // The draft started from these icons. It also started from these gaps unless a write
+        // since then recorded others, or dropped the record. Only then does it load again, and
+        // only when that loses nothing.
+        let settled = snapshot.pins(snapshot.original()) == *gaps;
+        Ok(if settled || (draft.has_history() && !held) {
+            Load::Keep
+        } else {
+            Load::Replace
+        })
     } else if draft.revision() != confirmed && draft.has_history() {
         Err("Edited during the read · Read again to load the iPhone")
-    } else if force
-        || first
-        || !draft.has_history()
-        || (draft.shelf().is_empty() && *source == draft.materialize())
-    {
+    } else if force || first || !draft.has_history() || held {
         Ok(Load::Replace)
     } else {
         Ok(Load::Ask)
@@ -305,11 +312,23 @@ async fn read_and_watch(
                 .as_ref()
                 .is_some_and(|(key, _)| *key == phone.key);
             let first = !editor.connection.live();
-            let load = replace_draft(&editor.draft, &source, same_phone, first, confirmed, force)?;
+            // The gaps this phone was last told to keep.
+            let root = editor.data_dir().with_file_name(phone.key.storage_key());
+            let gaps = crate::gaps::recall(&root, &source);
+            let load = replace_draft(
+                &editor.draft,
+                &source,
+                same_phone,
+                first,
+                confirmed,
+                force,
+                &gaps,
+            )?;
             let snapshot = match load {
                 Load::Replace => Some(
                     Snapshot::parse_named(source, &phone.names)
-                        .map_err(|_| "Unsupported layout. The current draft was kept.")?,
+                        .map_err(|_| "Unsupported layout. The current draft was kept.")?
+                        .pinned(&gaps),
                 ),
                 Load::Keep => None,
                 // The dialog asks. Its answer starts a new read, so this one ends here.
@@ -634,6 +653,8 @@ mod tests {
                     approved: read.clone(),
                     observed: Some(read),
                     recording_error: None,
+                    pins: Default::default(),
+                    unseen: false,
                 };
                 Ok(Panel::Result(Box::new(report), None))
             };
@@ -684,6 +705,8 @@ mod tests {
                     approved: read.clone(),
                     observed: Some(read),
                     recording_error: None,
+                    pins: Default::default(),
+                    unseen: false,
                 }),
                 None,
             );
@@ -744,6 +767,60 @@ mod tests {
     }
 
     #[test]
+    fn a_write_that_only_fixed_cells_reloads_the_draft_with_its_gaps() {
+        let source = homefolio::recovery::fixture();
+        let none = std::collections::BTreeMap::new();
+        let list = List::Page(0);
+        let read = |gaps| Draft::new(Snapshot::parse(source.clone()).unwrap().pinned(gaps));
+        let mut draft = read(&none);
+        // Notes moves two cells on, leaving a gap. The phone's icon order stays the same.
+        let notes = draft.layout()[&list][1];
+        draft.move_item(notes, Position { list, index: 3 }).unwrap();
+        let (confirmed, gaps) = (draft.revision(), draft.pins());
+        assert_eq!(draft.materialize(), source);
+        let load = |draft: &Draft, gaps| {
+            replace_draft(draft, &source, true, false, confirmed, false, gaps)
+        };
+        // Before the write nothing is recorded, so a read keeps the draft and its history.
+        assert_eq!(load(&draft, &none), Ok(Load::Keep));
+        // After it the read puts the gap back, which the draft did not start from. The phone
+        // holds the draft, so it loads without asking and the gap is no longer a change.
+        assert_eq!(load(&draft, &gaps), Ok(Load::Replace));
+        let loaded = read(&gaps);
+        assert_eq!(loaded.layout(), draft.layout());
+        assert!(!loaded.repins() && loaded.preview().is_empty());
+        assert_eq!(load(&loaded, &gaps), Ok(Load::Keep));
+
+        // The record is gone, as after a write that could not be confirmed. A draft without
+        // history loads the packed page. One with edits stays, whether they moved icons or
+        // only gaps: the phone does not hold it.
+        assert_eq!(load(&loaded, &none), Ok(Load::Replace));
+        let mut closed = read(&gaps);
+        closed
+            .move_item(notes, Position { list, index: 1 })
+            .unwrap();
+        assert_eq!(closed.materialize(), source);
+        let mut moved = read(&gaps);
+        let clock = moved.layout()[&list][0];
+        moved.move_item(clock, Position { list, index: 5 }).unwrap();
+        for (edited, gaps) in [(&closed, &gaps), (&moved, &none), (&moved, &gaps)] {
+            let kept = replace_draft(edited, &source, true, false, edited.revision(), false, gaps);
+            assert_eq!(kept, Ok(Load::Keep));
+        }
+        // Closing the gap, once the phone is known to be packed, is what the phone holds.
+        let packed = replace_draft(
+            &closed,
+            &source,
+            true,
+            false,
+            closed.revision(),
+            false,
+            &none,
+        );
+        assert_eq!(packed, Ok(Load::Replace));
+    }
+
+    #[test]
     fn a_read_keeps_loads_or_asks_by_what_would_be_lost() {
         let mut draft = sample();
         let source = draft.snapshot().source().clone();
@@ -758,15 +835,39 @@ mod tests {
         // Nothing to lose: any other layout or phone loads.
         let fresh = draft.revision();
         assert_eq!(
-            replace_draft(&draft, &source, true, false, fresh, false),
+            replace_draft(
+                &draft,
+                &source,
+                true,
+                false,
+                fresh,
+                false,
+                &Default::default()
+            ),
             Ok(Load::Keep)
         );
         assert_eq!(
-            replace_draft(&draft, &other, true, false, fresh, false),
+            replace_draft(
+                &draft,
+                &other,
+                true,
+                false,
+                fresh,
+                false,
+                &Default::default()
+            ),
             Ok(Load::Replace)
         );
         assert_eq!(
-            replace_draft(&draft, &source, false, false, fresh, false),
+            replace_draft(
+                &draft,
+                &source,
+                false,
+                false,
+                fresh,
+                false,
+                &Default::default()
+            ),
             Ok(Load::Replace)
         );
         let calls = draft.layout()[&List::Dock][0];
@@ -778,22 +879,54 @@ mod tests {
         let confirmed = draft.revision();
         // The same layout from the same phone keeps the draft and its history.
         assert_eq!(
-            replace_draft(&draft, &source, true, false, confirmed, false),
+            replace_draft(
+                &draft,
+                &source,
+                true,
+                false,
+                confirmed,
+                false,
+                &Default::default()
+            ),
             Ok(Load::Keep)
         );
         // Another layout would replace the changes, so ask.
         assert_eq!(
-            replace_draft(&draft, &other, true, false, confirmed, false),
+            replace_draft(
+                &draft,
+                &other,
+                true,
+                false,
+                confirmed,
+                false,
+                &Default::default()
+            ),
             Ok(Load::Ask)
         );
         assert_eq!(
-            replace_draft(&draft, &source, false, false, confirmed, false),
+            replace_draft(
+                &draft,
+                &source,
+                false,
+                false,
+                confirmed,
+                false,
+                &Default::default()
+            ),
             Ok(Load::Ask)
         );
         // The iPhone already holds the draft's layout, as after Apply: nothing is lost.
         let applied = draft.materialize();
         assert_eq!(
-            replace_draft(&draft, &applied, true, false, confirmed, false),
+            replace_draft(
+                &draft,
+                &applied,
+                true,
+                false,
+                confirmed,
+                false,
+                &Default::default()
+            ),
             Ok(Load::Replace)
         );
         // A parked item is in no layout the iPhone can hold, so loading would lose it.
@@ -810,28 +943,75 @@ mod tests {
                 true,
                 false,
                 parked.revision(),
-                false
+                false,
+                &Default::default()
             ),
             Ok(Load::Ask)
         );
         // The offline sample makes way for a phone, and Load iPhone Layout was the answer.
         assert_eq!(
-            replace_draft(&draft, &other, false, true, confirmed, false),
+            replace_draft(
+                &draft,
+                &other,
+                false,
+                true,
+                confirmed,
+                false,
+                &Default::default()
+            ),
             Ok(Load::Replace)
         );
         assert_eq!(
-            replace_draft(&draft, &other, true, false, confirmed, true),
+            replace_draft(
+                &draft,
+                &other,
+                true,
+                false,
+                confirmed,
+                true,
+                &Default::default()
+            ),
             Ok(Load::Replace)
         );
         // An edit made during the read stays, even when loading was the answer.
         draft.move_item(calls, dock(0)).unwrap();
-        assert!(replace_draft(&draft, &other, true, false, confirmed, false).is_err());
-        assert!(replace_draft(&draft, &other, true, false, confirmed, true).is_err());
+        assert!(
+            replace_draft(
+                &draft,
+                &other,
+                true,
+                false,
+                confirmed,
+                false,
+                &Default::default()
+            )
+            .is_err()
+        );
+        assert!(
+            replace_draft(
+                &draft,
+                &other,
+                true,
+                false,
+                confirmed,
+                true,
+                &Default::default()
+            )
+            .is_err()
+        );
         // Undone edits leave no changes, but a history to protect.
         assert!(draft.undo() && draft.undo() && draft.preview().is_empty());
         let undone = draft.revision();
         assert_eq!(
-            replace_draft(&draft, &other, true, false, undone, false),
+            replace_draft(
+                &draft,
+                &other,
+                true,
+                false,
+                undone,
+                false,
+                &Default::default()
+            ),
             Ok(Load::Ask)
         );
     }

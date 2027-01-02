@@ -2104,15 +2104,17 @@ fn move_camera(e: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
     assert_ne!(e.draft.materialize(), *e.draft.snapshot().source());
 }
 
-// A change iOS does not keep: the last icon of page 1 moves to that page's last empty cell.
-// The icon order is the same, so a test that presses Apply by mistake stops before any USB call.
+// A change iOS cannot keep: the folder that ends page 3 moves to that page's last empty cell.
+// The icon order is the same and a folder has no cell to fix, so a test that presses Apply by
+// mistake stops before any USB call.
 fn move_into_empty_space(e: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
-    let page = List::Page(0);
+    let page = List::Page(2);
     let ids = &e.draft.layout()[&page];
     let from = ids.iter().rposition(|id| !id.is_gap()).unwrap();
     let to = ids.iter().rposition(|id| id.is_gap()).unwrap();
     assert!(to > from);
     let id = ids[from];
+    assert!(e.draft.is_folder(id));
     e.select(id, cx);
     e.activate(
         Position {
@@ -2126,6 +2128,7 @@ fn move_into_empty_space(e: &mut Editor, window: &mut Window, cx: &mut Context<E
     );
     assert!(!e.draft.preview().is_empty() && e.draft.shelf().is_empty());
     assert_eq!(e.draft.materialize(), *e.draft.snapshot().source());
+    assert!(!e.draft.repins());
 }
 
 #[test]
@@ -2384,7 +2387,7 @@ fn a_change_that_only_moves_empty_space_stops_before_usb() {
             };
             assert_eq!(
                 device::reason(why),
-                "These changes only move empty space, which iOS doesn't keep."
+                "iOS can't keep a gap before a folder or a widget."
             );
             assert!(!e.connection.busy());
             assert!(!e.data_dir().join("Recovery").exists());
@@ -2491,6 +2494,8 @@ fn result_screens_name_one_next_step() {
                 approved: read.clone(),
                 observed: Some(read),
                 recording_error,
+                pins: Default::default(),
+                unseen: false,
             }),
             None,
         )
@@ -2571,6 +2576,8 @@ fn check_again_keeps_the_result_when_no_read_can_start() {
                 approved: read,
                 observed: None,
                 recording_error: None,
+                pins: Default::default(),
+                unseen: false,
             }),
             None,
         ));

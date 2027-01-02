@@ -1,4 +1,4 @@
-use crate::{Cell, Error, Layout, List, PlacementId, Position, grid};
+use crate::{Cell, Error, Layout, List, Pins, PlacementId, Position, grid};
 use plist::{Dictionary, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -141,6 +141,82 @@ impl Snapshot {
         crate::positions(&self.original)
             .filter(|(_, pos)| pos.list != List::Library)
             .filter_map(|(id, _)| Some((id, self.app_identifier(id)?)))
+    }
+
+    /// The cells to fix on each page so that the phone keeps its gaps, as the cell's number in
+    /// reading order. iOS packs every icon that is not fixed, so only the icons after a page's
+    /// first gap are. Only an app has an identifier to fix. A page with a folder, a widget or a
+    /// clip after a gap, or with that app twice, gets nothing and packs on the phone.
+    pub fn pins(&self, layout: &Layout) -> BTreeMap<usize, Pins> {
+        let mut pages = BTreeMap::new();
+        for (&list, ids) in layout {
+            let List::Page(page) = list else { continue };
+            let Some(last) = ids.iter().rposition(|id| !id.is_gap()) else {
+                continue;
+            };
+            let Some(first) = ids[..last].iter().position(|id| id.is_gap()) else {
+                continue;
+            };
+            let cells = self.cells(list, ids);
+            let apps: Vec<_> = ids
+                .iter()
+                .map(|&id| (!id.is_gap()).then(|| self.app_identifier(id)).flatten())
+                .collect();
+            let fixed: Option<Pins> = (first..=last)
+                .filter(|&index| !ids[index].is_gap())
+                .map(|index| {
+                    let app = apps[index].filter(|app| {
+                        apps.iter().filter(|other| **other == Some(*app)).count() == 1
+                    })?;
+                    let cell = cells.get(index)?;
+                    let number = cell.row * self.limits.columns + cell.column;
+                    Some((app.to_owned(), number as u64))
+                })
+                .collect();
+            if let Some(fixed) = fixed {
+                pages.insert(page, fixed);
+            }
+        }
+        pages
+    }
+
+    /// The same phone with these cells fixed on its original pages. The phone reports a page's
+    /// icons in order and never their cells, so gaps sent earlier are put back here: the fixed
+    /// icons first, the others in the first free cells. A page that does not take its cells, or
+    /// whose order they would change, stays packed.
+    pub fn pinned(mut self, pins: &BTreeMap<usize, Pins>) -> Self {
+        for (&page, fixed) in pins {
+            let list = List::Page(page);
+            let Some(ids) = self.original.get(&list) else {
+                continue;
+            };
+            let ids: Vec<_> = ids.iter().copied().filter(|id| !id.is_gap()).collect();
+            let (columns, rows) = self.grid(list);
+            let spot = |id| self.app_identifier(id).and_then(|app| fixed.get(app));
+            let mut placed: Vec<(PlacementId, Cell)> = Vec::new();
+            let mut fits = true;
+            for &id in &ids {
+                if let Some(&number) = spot(id) {
+                    let cell = grid::at(columns, number as usize, self.size(id));
+                    fits &= grid::free(columns, rows, &placed, &cell);
+                    placed.push((id, cell));
+                }
+            }
+            for &id in ids.iter().filter(|&&id| spot(id).is_none()) {
+                match grid::first_fit(columns, rows, &placed, 0, self.size(id)) {
+                    Some(cell) => placed.push((id, cell)),
+                    None => fits = false,
+                }
+            }
+            if !fits {
+                continue;
+            }
+            let padded = grid::pad(columns, rows, &placed);
+            if padded.iter().filter(|id| !id.is_gap()).eq(ids.iter()) {
+                self.original.insert(list, padded);
+            }
+        }
+        self
     }
 
     pub(super) fn app_identifier(&self, id: PlacementId) -> Option<&str> {

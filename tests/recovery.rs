@@ -1,7 +1,7 @@
 //! Fault injection for the same recovery path as the Mac rehearsal.
-use homefolio::{Draft, List, Position, Snapshot, recovery::*};
+use homefolio::{Draft, List, Pins, Position, Snapshot, recovery::*};
 use plist::{Dictionary, Value};
-use std::fs;
+use std::{collections::BTreeMap, fs};
 use tempfile::tempdir;
 
 fn page(source: &mut Value) -> &mut Vec<Value> {
@@ -590,6 +590,158 @@ fn a_gap_can_encode_the_same_swap_but_cannot_reuse_a_different_review() {
     );
     assert_eq!(phone.sends, 0);
     assert!(!path.exists());
+}
+
+// Keeps what was sent and, like the phone, answers with the icons in order only.
+struct Recorder(Reading, Option<Dictionary>);
+
+impl Device for Recorder {
+    fn read(&mut self) -> Option<Reading> {
+        Some(self.0.clone())
+    }
+
+    fn send(&mut self, archive: &Dictionary) -> Result<(), &'static str> {
+        let mut state = vec![archive["buttonBar"].clone()];
+        state.extend_from_slice(archive["iconLists"].as_array().unwrap());
+        self.0.source.as_dictionary_mut().unwrap()["iconState"] = Value::Array(state);
+        self.1 = Some(archive.clone());
+        Ok(())
+    }
+}
+
+#[test]
+fn a_gap_between_apps_is_sent_as_fixed_cells_and_put_back_on_the_next_read() {
+    let (_, before, swapped) = setup();
+    let list = List::Page(0);
+    let mut draft = before.draft().unwrap();
+    let notes = draft.layout()[&list][1];
+    draft.move_item(notes, Position { list, index: 3 }).unwrap();
+    // The same icons in the same order. Only the cell of Notes differs.
+    assert_eq!(draft.materialize(), before.source);
+    let pins = BTreeMap::from([(0, Pins::from([("example.notes".to_owned(), 3)]))]);
+    assert_eq!(draft.pins(), pins);
+    assert!(draft.repins());
+
+    let copies = tempdir().unwrap();
+    let mut phone = Recorder(before.clone(), None);
+    let report = review(&before, &draft)
+        .apply(&mut phone, &draft, true, &copies.path().join("gap.plist"))
+        .unwrap();
+    assert!(report.status == Status::Verified);
+    assert_eq!(report.pins, pins);
+    let sent = phone.1.take().unwrap();
+    let icons = before.archive().unwrap();
+    assert_eq!(sent.len(), 5);
+    for key in ["buttonBar", "iconLists", "ignored"] {
+        assert_eq!(sent[key], icons[key]);
+    }
+    let names = sent["listUniqueIdentifiers"].as_array().unwrap();
+    assert_eq!(names.len(), 1);
+    let name = names[0].as_string().unwrap();
+    assert_eq!(name.len(), 36);
+    let pages = sent["listMetadata"].as_dictionary().unwrap();
+    assert_eq!(pages.len(), 1);
+    let fixed = Dictionary::from_iter([("example.notes", Value::Integer(3.into()))]);
+    assert_eq!(
+        pages[name],
+        Value::Dictionary(Dictionary::from_iter([
+            ("fixedLocations", Value::Dictionary(fixed)),
+            ("fixedLocationsGridColumns", Value::Integer(4.into())),
+            ("fixedLocationsGridRows", Value::Integer(6.into())),
+        ]))
+    );
+
+    // The phone reports the order only. The fixed cells put the gap back, and then nothing is
+    // left to send.
+    let after = phone.read().unwrap();
+    assert_eq!(after.source, before.source);
+    let read = || Snapshot::parse(after.source.clone()).unwrap();
+    let shown = Draft::new(read().pinned(&report.pins));
+    assert_eq!(shown.layout(), draft.layout());
+    assert!(!shown.repins());
+    assert_eq!(Review::prepare(&after, &shown), Ok(None));
+    // Without them the page is packed, as the phone's own answer reads.
+    assert_eq!(
+        Draft::new(read()).layout(),
+        before.draft().unwrap().layout()
+    );
+
+    // Closing the gap sends the icons alone.
+    let mut closed = Draft::new(read().pinned(&report.pins));
+    closed
+        .move_item(notes, Position { list, index: 1 })
+        .unwrap();
+    assert!(closed.pins().is_empty() && closed.repins());
+    let report = review(&after, &closed)
+        .apply(
+            &mut phone,
+            &closed,
+            true,
+            &copies.path().join("closed.plist"),
+        )
+        .unwrap();
+    assert!(report.status == Status::Verified && report.pins.is_empty());
+    assert_eq!(phone.1.take().unwrap(), icons);
+
+    // So does a draft that never had a gap.
+    let mut phone = Recorder(before.clone(), None);
+    let report = review(&before, &swapped)
+        .apply(
+            &mut phone,
+            &swapped,
+            true,
+            &copies.path().join("swap.plist"),
+        )
+        .unwrap();
+    assert!(report.status == Status::Verified && report.pins.is_empty());
+    assert_eq!(phone.1.unwrap().len(), 3);
+}
+
+#[test]
+fn only_apps_after_a_gap_are_fixed_and_a_folder_or_widget_after_one_packs_the_page() {
+    let read = multi_page();
+    let list = List::Page(0);
+    let cell = |draft: &Draft, id| {
+        let index = draft.layout()[&list].iter().position(|&x| x == id).unwrap();
+        let cell = draft.slots(list)[index];
+        (cell.row * 4 + cell.column) as u64
+    };
+    // Page 1 holds a folder, a small widget and Maps, in that order, with no gap.
+    let mut draft = read.draft().unwrap();
+    let (folder, maps) = (draft.layout()[&list][0], draft.layout()[&list][2]);
+    assert!(draft.pins().is_empty());
+
+    // Maps after a gap is fixed. The folder and the widget before the gap are not.
+    draft.move_item(maps, Position { list, index: 6 }).unwrap();
+    let at = cell(&draft, maps);
+    assert!(at > 3);
+    let pins = BTreeMap::from([(0, Pins::from([("example.maps".to_owned(), at)]))]);
+    assert_eq!(draft.pins(), pins);
+    let again = Snapshot::parse(draft.materialize()).unwrap().pinned(&pins);
+    let names = |layout: &homefolio::Layout, draft: &Draft| -> Vec<_> {
+        let cells = draft.cells(list, &layout[&list]);
+        layout[&list]
+            .iter()
+            .zip(cells)
+            .filter(|(id, _)| !id.is_gap())
+            .map(|(_, cell)| (cell.row, cell.column))
+            .collect()
+    };
+    let shown = Draft::new(again);
+    assert_eq!(names(shown.layout(), &shown), names(draft.layout(), &draft));
+
+    // A folder after a gap has no identifier to fix, so the page gets no cells at all.
+    draft
+        .move_item(folder, Position { list, index: 12 })
+        .unwrap();
+    assert!(cell(&draft, folder) > at);
+    assert!(draft.pins().is_empty());
+
+    // Cells that no longer fit the page leave it packed.
+    let packed = Snapshot::parse(read.source.clone()).unwrap();
+    let before = packed.original().clone();
+    let off = BTreeMap::from([(0, Pins::from([("example.maps".to_owned(), 99)]))]);
+    assert_eq!(packed.pinned(&off).original(), &before);
 }
 
 #[test]

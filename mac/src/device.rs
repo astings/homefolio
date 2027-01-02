@@ -17,10 +17,12 @@ type Check<T> = Result<T, &'static str>;
 const NO_BACKUPS: &str = "No backups yet. One is saved before every change to the iPhone.";
 const BACKUPS_NOTE: &str = "Backups stay on this Mac, unencrypted. They hold your app list and layout. Spacing, hidden pages and widget settings may be missing.";
 
-// The draft holds the phone's icons in the phone's order.
-const UNCHANGED: &str = "No change to send. USB records icon order but omits empty cells.";
+// The draft holds the phone's icons in the phone's order and fixes the cells the phone holds.
+const UNCHANGED: &str = "No change to send.";
 // A fresh read after an unknown result found another layout.
 const DIFFERS: &str = "The iPhone differs from what was sent.";
+// A fresh read after an unknown result of a write that changed gaps only.
+const UNSEEN: &str = "Gaps can't be checked over USB.";
 // Heads a stopped Apply, Restore or restore check.
 const NOT_SENT: &str = "Nothing was sent";
 // Heads the dialog that stays up while the phone is read again after a verified write.
@@ -38,7 +40,7 @@ impl Pending {
             return Err("Nonempty shelf");
         }
         let source = draft.snapshot().source().clone();
-        if source == draft.materialize() {
+        if source == draft.materialize() && !draft.repins() {
             return Err(UNCHANGED);
         }
         Ok(Self {
@@ -309,7 +311,7 @@ pub(super) fn reason(message: &'static str) -> &'static str {
     match message {
         "Nonempty shelf" => "Move everything off the shelf first.",
         "Device" => "The connected iPhone or its iOS version changed.",
-        UNCHANGED => "These changes only move empty space, which iOS doesn't keep.",
+        UNCHANGED => "iOS can't keep a gap before a folder or a widget.",
         // What the model crate says about a backup file.
         "Unreadable recovery copy" | "Invalid recovery layout" => "This backup can't be read.",
         "Wrong recovery device" => "This backup is from another iPhone or iOS version.",
@@ -350,15 +352,20 @@ fn outcome(report: &Report) -> Outcome {
 }
 
 // What a fresh read means after a result that could not be confirmed. A match is the verified
-// result that the first read-back could not give.
+// result that the first read-back could not give, unless the write changed no icon: the phone
+// then reads the same whether or not it landed.
 fn recheck(mut report: Box<Report>, read: Check<Reading>) -> Panel {
     let check = match read {
         Err(reason) => Some(reason),
         Ok(read)
             if read.device == report.approved.device && read.source == report.approved.source =>
         {
-            report.status = Status::Verified;
-            None
+            if report.unseen {
+                Some(UNSEEN)
+            } else {
+                report.status = Status::Verified;
+                None
+            }
         }
         Ok(_) => Some(DIFFERS),
     };
@@ -467,6 +474,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let panel = result.unwrap_or_else(|why| Panel::Stopped(NOT_SENT, why));
+        if let Panel::Result(report, _) = &panel {
+            crate::gaps::remember(&self.data_dir(), report);
+        }
         // The phone holds this draft, whatever becomes of the read after it. A restore of
         // another layout, or a result that is different or unknown, leaves the kept draft.
         if let Panel::Result(report, None) = &panel
@@ -908,14 +918,14 @@ impl Panel {
                             reason,
                             "Check the iPhone. Nothing is retried automatically.".into(),
                         ],
-                        buttons()
-                            .child(backups())
-                            .child(if *check == Some(DIFFERS) {
+                        buttons().child(backups()).child(
+                            if matches!(*check, Some(DIFFERS | UNSEEN)) {
                                 load("Load iPhone Layout")
                             } else {
                                 accent(button("check-iphone-again", "Check Again"))
                                     .on_click(cx.listener(|e, _, w, cx| e.check_again(w, cx)))
-                            }),
+                            },
+                        ),
                     ),
                 };
                 lines.extend(check.map(String::from));
@@ -1254,6 +1264,8 @@ mod tests {
             approved: approved.clone(),
             observed: Some(approved.clone()),
             recording_error,
+            pins: Default::default(),
+            unseen: false,
         };
         assert_eq!(outcome(&report(Status::Verified, None)), Outcome::Finished);
         assert_eq!(
@@ -1298,6 +1310,14 @@ mod tests {
             panic!("expected a result without a note");
         };
         assert_eq!(outcome(&checked), Outcome::Finished);
+        // A write that changed no icon reads the same whether or not it landed.
+        let mut gaps = unknown();
+        gaps.unseen = true;
+        let Panel::Result(checked, Some(said)) = recheck(gaps, Ok(approved.clone())) else {
+            panic!("expected a result with a note");
+        };
+        assert_eq!(said, UNSEEN);
+        assert_eq!(outcome(&checked), Outcome::Unknown("Send timed out".into()));
         // Another layout or a failed read leaves it unconfirmed, with one more line.
         let other = extra.observed.take().unwrap();
         for (read, note) in [(Ok(other), DIFFERS), (Err("Disconnected"), "Disconnected")] {
@@ -1311,12 +1331,21 @@ mod tests {
 
     #[test]
     fn a_stop_says_why_and_offers_a_read_only_when_the_phone_changed() {
-        // The draft equals the phone: the only "change" could be empty space.
+        // The draft equals the phone: the only "change" could be a gap iOS cannot keep.
         let unchanged = Pending::new("test".into(), phone()).err().unwrap();
         assert_eq!(
             reason(unchanged),
-            "These changes only move empty space, which iOS doesn't keep."
+            "iOS can't keep a gap before a folder or a widget."
         );
+        // A gap before an app is a change to send.
+        let mut gapped = phone();
+        let list = List::Page(0);
+        let notes = gapped.layout()[&list][1];
+        gapped
+            .move_item(notes, homefolio::Position { list, index: 3 })
+            .unwrap();
+        assert_eq!(gapped.materialize(), *gapped.snapshot().source());
+        assert!(Pending::new("test".into(), gapped).is_ok());
         assert!(!stale(unchanged));
         assert_eq!(
             reason("Nonempty shelf"),

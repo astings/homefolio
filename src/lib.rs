@@ -13,6 +13,9 @@ mod swap;
 pub mod usb;
 pub use snapshot::{SIDE_COLUMNS, Snapshot};
 
+/// Cells fixed on one page, by app identifier, as the cell's number in reading order.
+pub type Pins = BTreeMap<String, u64>;
+
 /// An occurrence in one snapshot, independent of its label, bundle or current position.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct PlacementId(usize);
@@ -921,6 +924,16 @@ impl Draft {
     /// Reassemble the decoded offline fixture. This does not establish write compatibility.
     pub fn materialize(&self) -> Value {
         self.snapshot.materialize(&self.layout, &self.names)
+    }
+
+    /// The cells this draft fixes on the phone. See [`Snapshot::pins`].
+    pub fn pins(&self) -> BTreeMap<usize, Pins> {
+        self.snapshot.pins(&self.layout)
+    }
+
+    /// The draft fixes other cells than the phone holds, as far as this Mac knows.
+    pub fn repins(&self) -> bool {
+        self.pins() != self.snapshot.pins(self.snapshot.original())
     }
 }
 

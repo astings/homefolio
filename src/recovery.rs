@@ -1,8 +1,9 @@
 //! Single-use review and durable recovery. A readable backup never authorizes a send.
-use crate::{Change, Draft, Layout, List, Position, Snapshot};
+use crate::{Change, Draft, Layout, List, Pins, Position, Snapshot};
 use plist::{Dictionary, Value};
+use ring::rand::SecureRandom;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     path::{Path, PathBuf},
 };
@@ -291,6 +292,10 @@ pub struct Report {
     pub approved: Reading,
     pub observed: Option<Reading>,
     pub recording_error: Option<&'static str>,
+    /// The cells sent as fixed. The phone never reports them, so no read-back confirms them.
+    pub pins: BTreeMap<usize, Pins>,
+    /// The write changed no icon, only fixed cells. A later read cannot tell whether it landed.
+    pub unseen: bool,
 }
 
 impl Review {
@@ -327,7 +332,8 @@ impl Review {
         } else if read.source != *draft.snapshot().source() {
             return Err("Different draft source");
         }
-        if source == read.source {
+        // The same icons in the same order are still a change when other cells are fixed.
+        if source == read.source && !draft.repins() {
             return Ok(None);
         }
         compatible(&read.source, &source)?;
@@ -379,7 +385,10 @@ impl Review {
         if let Some(field) = self.before.difference(&fresh) {
             return Err(field);
         }
-        let archive = self.approved.archive()?;
+        let pins = draft.pins();
+        let unseen = self.approved.source == self.before.source;
+        let mut archive = self.approved.archive()?;
+        fix(&mut archive, draft.snapshot().grid(List::Page(0)), &pins)?;
         fresh.save(path)?;
         // Prove the reopened copy can undo this exact change before sending.
         if self.approved.restore(path)?.materialize() != fresh.source {
@@ -400,8 +409,75 @@ impl Review {
             approved: self.approved,
             observed,
             recording_error: None,
+            pins,
+            unseen,
         })
     }
+}
+
+// A random version 4 identifier in the form iOS gives its pages.
+fn page_name() -> Check<String> {
+    let mut bytes = [0u8; 16];
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "Cannot name the pages")?;
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
+    Ok([
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-"))
+}
+
+/// Name every page and list the cells fixed on it. iOS keeps a page's gaps only when told
+/// which icons stay in which cell, and packs the page otherwise. An archive without fixed
+/// cells is sent as it always was.
+fn fix(
+    archive: &mut Dictionary,
+    (columns, rows): (usize, usize),
+    pins: &BTreeMap<usize, Pins>,
+) -> Check<()> {
+    if pins.is_empty() {
+        return Ok(());
+    }
+    let pages = archive
+        .get("iconLists")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let names = (0..pages).map(|_| page_name()).collect::<Check<Vec<_>>>()?;
+    let mut metadata = Dictionary::new();
+    for (&page, fixed) in pins {
+        let name = names.get(page).ok_or("Invalid placements")?;
+        let cells = fixed
+            .iter()
+            .map(|(app, &cell)| (app.clone(), Value::Integer(cell.into())))
+            .collect();
+        metadata.insert(
+            name.clone(),
+            Value::Dictionary(Dictionary::from_iter([
+                ("fixedLocations", Value::Dictionary(cells)),
+                (
+                    "fixedLocationsGridColumns",
+                    Value::Integer((columns as u64).into()),
+                ),
+                (
+                    "fixedLocationsGridRows",
+                    Value::Integer((rows as u64).into()),
+                ),
+            ])),
+        );
+    }
+    archive.insert(
+        "listUniqueIdentifiers".into(),
+        Value::Array(names.into_iter().map(Value::from).collect()),
+    );
+    archive.insert("listMetadata".into(), Value::Dictionary(metadata));
+    Ok(())
 }
 
 /// The real transport stays private to the USB module.
@@ -483,7 +559,11 @@ impl Device for Simulator {
             .as_dictionary_mut()
             .ok_or("Invalid sample")?
             .insert("iconState".into(), Value::Array(state));
-        if next.archive()? != *archive {
+        // Page names and fixed cells ride along. They are not icons.
+        let mut icons = archive.clone();
+        icons.remove("listUniqueIdentifiers");
+        icons.remove("listMetadata");
+        if next.archive()? != icons {
             return Err("Unaccounted off-page apps");
         }
         reconstruct(&next.source)?;

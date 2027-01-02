@@ -4,6 +4,7 @@ mod bridge;
 mod connection;
 mod device;
 mod folder;
+mod gaps;
 mod genres;
 mod kept;
 mod layout;
