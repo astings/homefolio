@@ -82,3 +82,7 @@ cargo test --workspace --locked
 | [Research notes](docs/RESEARCH.md) | How the iPhone layout protocol behaves |
 | [Releases](docs/RELEASE.md) and [updates](docs/UPDATES.md) | Signing, notarization and the update feed |
 | [Agent instructions](AGENTS.md) and [log](docs/LOG.md) | For contributors picking up work |
+
+## License
+
+[MIT](LICENSE)
