@@ -257,6 +257,22 @@ The [opt-in GPUI check](../mac/src/connection.rs) made a dock swap in a Mac draf
 
 **2027-01-01 · Reported by the owner, not observed by an agent.** The owner ran Apply and Restore many times from the development build on their iPhone, after the [extra page recovery](#s14-extra-page-recovery), and reports that everything worked. Asked beforehand about a simple move, an Organize result that creates a folder and a restore from a backup, the owner answered that all of it had worked and decided that release builds apply and restore from 1.0. No agent saw these runs. The iOS version, the layouts used and a cell-by-cell comparison are not recorded, so the [physical checklist](#s14-physical-checklist) below is still unrecorded rather than passed.
 
+### G1 gaps over USB
+
+**2027-01-02 · Reported by the owner and by another project. No agent has observed the phone.** The owner applied a draft from 1.0.0 (8.1) with gaps between apps on the last page, and the phone showed the page packed. Everything else arrived as drafted. Until G1 Homefolio sent the icons in order and nothing about their cells.
+
+[Homescreen](https://github.com/kats1123/homescreen-mcp/blob/1bf46f6304a3b7b04a07a86c63ce86b647b04e2f/README.md#gaps-and-hidden-pages-what-ios-allows-over-usb) (MIT) reports, on iOS 27.0.1, that iOS keeps a gap as a fixed cell of its page. The write names each page in `listUniqueIdentifiers` and lists `fixedLocations` under `listMetadata`, as the icon's identifier and its cell number in reading order from zero, beside `fixedLocationsGridColumns` and `fixedLocationsGridRows`. Icons that are not fixed fill the first free cells in order. No read over USB returns the fixed cells, in any format, so a gap made on the phone cannot be seen and a write without fixed cells packs every page. [IconState](https://github.com/Jubstaaa/iconstate/blob/b1c3f47149f2e6193a4d6c67f48036c656d46f5c/README.md#what-the-device-will-and-will-not-do) tried four other encodings and the phone packed the icons each time. Only the key names and their meaning were taken from Homescreen. No code was copied.
+
+| Case | What Homefolio does since G1 | Evidence |
+| --- | --- | --- |
+| Gap before an app | Fixes every app after the page's first gap at its cell, by the identifier of its record. | Homescreen's report. The owner's first Apply with the fix is the first check here. |
+| Gap before a folder, a widget or a web clip | Sends no fixed cell for that page, so it packs. A folder and a widget carry no identifier over USB, and a clip's identity is not relied on. | Not tried. Adding an identifier to a folder's record is an untested idea. |
+| Page without a gap before its last icon | Sends the three keys it always sent. | [Tests](../tests/recovery.rs). |
+| After a verified write | Records each page's icons and fixed cells in `gaps.plist` in the phone's folder and puts the gaps back on every read whose page still holds the same icons in the same order. | Tests. The read-back cannot confirm a gap. |
+| A write that is not verified, a restore, a page changed on the phone | Drops the record, or that page's part of it. The page then shows packed in the editor even if the phone still has its gaps, and the next Apply packs it. A draft with edits is kept, not reloaded. | Tests for the record. The phone's side is unknown. |
+| A write that changed gaps only and got no answer | **Check Again** cannot confirm it, because the phone reads the same either way. The result stays unknown. | Tests. |
+| A gap closed by hand on the phone | The icons keep their order, so the record still matches and the next Apply fixes the old cells again. | Follows from the above. Not tried. |
+
 ### S14 physical checklist
 
 The original S13 qualification procedure below is for validating the narrow release baseline. The owner-authorized multi-page development test uses the same review, backup, read-back and separate Restore checks, comparing every page, dock, folder, widget and off-page app with its actual starting state.
