@@ -1,6 +1,6 @@
 # Rehearse a private Mac update
 
-**S10 is open.** Build 6.2 remains the [S09 clean installation candidate](RELEASE.md#check-the-downloaded-candidate). It has no updater. Use two new, separately notarized builds for this rehearsal. Keep all GitHub releases in draft and serve the feed only to the test network.
+**S10 is open.** Build 6.2 remains the [S09 clean installation candidate](RELEASE.md#check-the-downloaded-candidate). It has no updater. Use two new, separately notarized builds for this rehearsal. Keep GitHub releases in draft until the owner publishes one for [the 1.0 channel](#the-10-channel).
 
 ## What users control
 
@@ -18,6 +18,24 @@ Before restarting, Homefolio asks every window whether it [holds work](../mac/sr
 | The iPhone is being read or compared, or the App Store is being asked for categories | Wait for it to end |
 
 Then choose **Check for Updates…** again. Quitting keeps a phone's draft, which the first read of that phone after the launch brings back as one edit. It discards undo history and, in a development build, the offline sample's edits. Release builds, including update-enabled ones, apply and restore like the development build. A release build's window with no layout holds no work, unless it is reading a phone.
+
+## The 1.0 channel
+
+The owner chose this channel on 2027-01-02. The `macos-signing` environment holds its values, so a run with updates ticked now builds for it and no longer for a private staging host.
+
+| Environment value | Value |
+| --- | --- |
+| Variable `UPDATE_FEED_URL` | `https://github.com/astings/homefolio/releases/latest/download/appcast.xml` |
+| Variable `UPDATE_PUBLIC_KEY` | `TyxjuGYxqSqDQ0OXPHgW3QyyPMJYkhDhzQ2pHelYu7g=` |
+| Secret `UPDATE_PRIVATE_KEY` | The key of account `homefolio` in the owner's login Keychain, made with `generate_keys --account homefolio`. |
+
+The feed and the ZIP are files of the newest published release. **Publishing a draft as the latest release is the promotion.** A draft or a pre-release is never offered. Before publishing, download the draft's four files into the `dist/` of a fresh checkout, export the two public values and run `./mac/feed.sh --verify`. [`publish.sh`](../mac/publish.sh) serves a private directory and is not used for this channel.
+
+The address only answers once a release is published, so an upgrade cannot be tried in private. Publish the first build without announcing it, install it on the clean Mac, publish a second build with a higher number and check that the first one offers and installs it.
+
+To withdraw a build, publish a corrected higher build. Deleting the release or marking it as a pre-release stops the offer and makes the previous release the latest again. The feed names its ZIP under `releases/latest/download/`, so a feed held in a cache stops downloading once a newer release is the latest.
+
+The address and the public key ship in every app built for this channel. A lost key or a changed address needs a fresh installation. Keep a copy of the key outside Git. `target/sparkle/bin/generate_keys --account homefolio -x FILE` exports it.
 
 ## Check locally without release credentials
 

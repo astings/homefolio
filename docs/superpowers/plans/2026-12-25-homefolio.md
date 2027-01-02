@@ -168,6 +168,8 @@ Start with `cargo test --locked --offline -p homefolio --test recovery`. Extend 
 
 **Pass when** a clean Apple silicon Mac at the macOS 26 target accepts A through Gatekeeper and upgrades to B from the private feed. Verify Work and Weekend, older profiles and recovery data survive. Test a modified feed and ZIP, an interrupted download, failed notarization and withdrawal of B. Check the installed icon, menus, folder drawer, pinch zoom, wallpaper, authorized USB read and MCP. Listen for the moved icon and destination with VoiceOver to close S02. Record separate results for S02, S09 and S10. Keep any unverified check open.
 
+**Candidates built in R1 (2027-01-02).** Drafts 7.1 and 8.1 are signed and notarized from `2d9531d`, see the [log](../../LOG.md#2027-01-02--r1-10-candidates). 8.1 carries the updater for [the 1.0 channel](../../UPDATES.md#the-10-channel), which the owner chose in place of private hosting. Its downloaded files pass the signature, notarization and feed checks on the development Mac. Still open: every check on a clean Mac, the upgrade, which needs two published builds, and the items above.
+
 ### S17 — Document support and authorize launch
 
 - [ ] Prepare the verified macOS, iOS and device support matrix for publication with the release, distinguishing read-only layouts from those eligible for Apply and Restore. Explain local storage, privacy, optional lookups, MCP sharing, backups and recovery. Review dependency licenses and notices, release notes, production feed, key custody and withdrawal steps.
@@ -175,5 +177,7 @@ Start with `cargo test --locked --offline -p homefolio --test recovery`. Extend 
 **Pass when** the release record identifies the exact candidate, test evidence, supported subset and known limitations. Resolve the preceding open product checks, including S05 and the remaining S10 launch conditions. Obtain explicit owner authorization for the public launch before publishing any build or feed. Until then keep release assets private.
 
 **Started in V1 (2027-01-01).** [Support and privacy](../../SUPPORT.md) holds what was checked, what stays on the Mac and what leaves it. Third-party notices ship inside the app. Still open: the production feed, key custody, withdrawal steps, a license for the repository itself and the owner's explicit authorization of the public launch.
+
+**Feed and key decided in R1 (2027-01-02).** [The 1.0 channel](../../UPDATES.md#the-10-channel) records the feed address, the key's custody and how to withdraw a build. Still open: a license for the repository and the owner's explicit authorization of the public launch.
 
 **Deferred beyond v1** — Wi-Fi, iPad, cloud sync, cross-device profile migration, widget creation or configuration, changing the iPhone wallpaper and further major redesigns. Existing out-of-scope items still require preservation checks before a write.

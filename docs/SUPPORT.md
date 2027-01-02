@@ -30,7 +30,7 @@ Deleting that folder removes all of it. Homefolio has no account and no analytic
 ## What leaves the Mac
 
 - **Get App Store categories**, only when you click it: the identifiers of the listed apps that have no category yet and the Mac's country code, sent to Apple's public lookup service. The button shows how many identifiers it sends.
-- **Check for Updates…**, in a build with updates: a request for the update feed when you choose it, or daily if you tick **Check for updates daily**. An update installs only on request.
+- **Check for Updates…**, in a build with updates: a request to GitHub for the [update feed](UPDATES.md#the-10-channel) when you choose it, or daily if you tick **Check for updates daily**. An update downloads from GitHub and installs only on request.
 
 Nothing else is sent. The development build can also share its invented sample phone with local MCP clients, see [MCP](MCP.md). Release builds cannot share a draft.
 
