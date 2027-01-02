@@ -16,7 +16,7 @@ Your client launches its own server process on demand. If you run `Homefolio --m
 
 ## Connect a local client
 
-1. [Build and open the development app](../README.md#try-the-mac-prototype). Leave it on the original eight-page sample. No phone is needed.
+1. [Build and open the development app](GUIDE.md#build-and-start-the-app). Leave it on the original eight-page sample. No phone is needed.
 2. From the repository root, run `printf '%s\n' "$PWD/target/Homefolio.app/Contents/MacOS/Homefolio"`. Copy the printed path.
 3. Add a local [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio) server in a client that supports MCP 2025-11-25. Set the command to the copied path and the single argument to `--mcp`. No credentials or URL are needed. For clients using `mcpServers`, replace the example path below and merge the entry into your settings.
 
@@ -43,7 +43,7 @@ One editor can share at a time. Opening another profile, starting a phone read o
 
 1. Compare the client's preview with **MCP review** (**⌘K** from the layout). Expect six moves and no changes to the dock or Travel. Use **←** and **→** to see additional changes in longer proposals. Only one proposal can wait for review.
 2. Choose **Dismiss** to leave the draft alone, or **Accept into draft** (**⌘Return**) to make one undoable edit.
-3. Accepting returns you to the layout. Press **⌘P** then **⌘S**, type **Work** and press **Return**. Use a new name if Work already exists. Press **Esc** then **⌘Z**. The six apps return to their starting positions and the saved [profile](../README.md#try-work-and-weekend-offline) remains on the Mac.
+3. Accepting returns you to the layout. Press **⌘P** then **⌘S**, type **Work** and press **Return**. Use a new name if Work already exists. Press **Esc** then **⌘Z**. The six apps return to their starting positions and the saved [profile](GUIDE.md#try-work-and-weekend-offline) remains on the Mac.
 4. Accepting and saving leave sharing on. Press **⌘K**, choose **Revoke access** and check that another `read_draft` fails.
 
 ## Inspect the calls

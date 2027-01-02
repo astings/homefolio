@@ -676,3 +676,13 @@ The first attempt of [run 53230300758](https://github.com/astings/homefolio/acti
 Not done: no update from 8.1 to 9.2 was run, no clean Mac, no phone. Nobody has seen a gap hold on a phone.
 
 **For S16** — See **Now**. The owner can delete the draft of build 9.1 on the releases page.
+
+### 2027-01-02 — D1 README for distribution
+
+**Claude · complete · main, no phone access** — The owner asked for a short README fit for distribution, with screenshots.
+
+**Result** — The [README](../README.md) now gives a summary, features, install, four usage steps, safety, privacy and build notes. The full reference moved unchanged to the [guide](GUIDE.md), with its links rebased. Links into the old README sections now point to the guide, except in this log. Three screenshots in `docs/images/` were rendered offscreen from the invented sample in release mode, with the temporary harness from the screenshot recipe. The harness and its hooks were removed.
+
+**Checks** — Relative links and anchors in the README and guide resolved with a script. `git diff --check` passes. No Rust source changed.
+
+**For S17** — The repository still has no license file. Add one before announcing the project.

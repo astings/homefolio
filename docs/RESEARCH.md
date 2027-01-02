@@ -44,7 +44,7 @@ These observations leave the [notarized Homefolio upgrade](UPDATES.md#clean-mac-
 
 ## S04 results
 
-**2026-12-25 · Read-only editing.** Tested one authorized iPhone 16 Pro on iOS 27.2.1 (24B156), an Apple silicon Mac on macOS 27.2.1 (26B131), Rust 1.100.1, GPUI 0.3.0 and idevice 0.1.68. The [editor](../mac/src/main.rs) and [probe](../src/bin/probe/usb.rs) share a [USB reader](../src/usb.rs). See the [handoff](LOG.md#2026-12-25--s04) and [controls](../README.md#try-the-mac-prototype).
+**2026-12-25 · Read-only editing.** Tested one authorized iPhone 16 Pro on iOS 27.2.1 (24B156), an Apple silicon Mac on macOS 27.2.1 (26B131), Rust 1.100.1, GPUI 0.3.0 and idevice 0.1.68. The [editor](../mac/src/main.rs) and [probe](../src/bin/probe/usb.rs) share a [USB reader](../src/usb.rs). See the [handoff](LOG.md#2026-12-25--s04) and [controls](GUIDE.md#build-and-start-the-app).
 
 ### Observed on hardware
 
@@ -91,7 +91,7 @@ The S02 [standalone Mac package](../mac/Cargo.toml) had no USB dependency. It re
 | Responsiveness | A single local run took about 9 ms from dispatched key to redraw and 5 ms from mouse release to redraw. These timings include the test harness and exclude physical display latency. Image updates did not shift the target. |
 | Accessibility | Buttons expose name, page, row and column or dock position through [GPUI accessibility](https://gpui.rs/docs/app/accessibility/). The focus change was verified in GPUI. **Spoken output is open.** macOS disallowed external accessibility control and the owner deferred the listening check. VoiceOver settings were left alone. |
 
-For the deferred check with the [current controls](../README.md#try-the-mac-prototype), start the offline sample with VoiceOver enabled. Maps on page 1 starts focused. Press **Space**, **2**, **End**, **Return** and listen for Maps and its new location. Undo and repeat by dragging Maps to the **+** on page 2. Record results in the [log](LOG.md#2026-12-25--s02).
+For the deferred check with the [current controls](GUIDE.md#build-and-start-the-app), start the offline sample with VoiceOver enabled. Maps on page 1 starts focused. Press **Space**, **2**, **End**, **Return** and listen for Maps and its new location. Undo and repeat by dragging Maps to the **+** on page 2. Record results in the [log](LOG.md#2026-12-25--s02).
 
 ### Packaging implications
 
@@ -100,7 +100,7 @@ For the deferred check with the [current controls](../README.md#try-the-mac-prot
 
 ## S01 results
 
-**2026-12-25 · USB read verified on one device.** [iPhone 16 Pro](https://everymac.com/ultimate-mac-lookup/?identify=iPhone17%2C1) (`iPhone17,1`), iOS 27.2.1 (24B156), Apple silicon Mac running macOS 27.2.1 (26B131), Rust 1.100.1. See the [session log](LOG.md#2026-12-25--s01) and [reproduction steps](../README.md#run-the-probe).
+**2026-12-25 · USB read verified on one device.** [iPhone 16 Pro](https://everymac.com/ultimate-mac-lookup/?identify=iPhone17%2C1) (`iPhone17,1`), iOS 27.2.1 (24B156), Apple silicon Mac running macOS 27.2.1 (26B131), Rust 1.100.1. See the [session log](LOG.md#2026-12-25--s01) and [reproduction steps](GUIDE.md#run-the-probe).
 
 **Decision** — Keep [idevice 0.1.68](https://docs.rs/idevice/0.1.68/idevice/) pinned for the next read-only integration. Its [MIT license](https://github.com/jkcoxson/idevice/blob/d32c8189c51c2789496b0768039419c3705498c3/LICENSE.txt) and tested coverage make it a viable candidate. Include its notice when distributing and review transitive dependencies before release. No second USB library was needed.
 
@@ -151,7 +151,7 @@ Require confirmation before using a folder name as a category. The fixture measu
 
 **Optional lookup.** Deferred on 2026-12-25 and built on 2026-12-30, see the two entries below. Apple's [archived software lookup example](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html) uses a numeric store ID that the [USB reader](../src/usb.rs) never requests. Bundle ID lookup was unverified at the time. If added, require consent before sending selected app identifiers and storefront to Apple, which also sees the source IP. Exclude device IDs, layout and the rest of the inventory. Label an exact match **App Store genre**. Keep the offline result on refusal, failure or ambiguity.
 
-**2026-12-25 · Organizer simulation.** The [eight-page demo](../README.md#try-work-and-weekend-offline) labels six invented assignments **Demo suggestion**. Actual phone layouts start unclassified. Local edits use **Your choice**, keyed by the phone’s local storage key and bundle ID. No external lookup or automatic inference from folder names. Unassigned apps, including ambiguous items, stay in place. The [rules](../mac/src/organize.rs) group into existing pages or folder pages. Both paths preserved the dock and Travel, moved six apps, produced a stable repeat and reversed in one undo. The [panel checks](../mac/src/organizer_panel.rs) exercised the full fourth page and late artwork. Color ordering uses GPUI’s decoded pixels locally. Missing artwork keeps its slot. Actual App Library categories and alternate icon fidelity are still unknown.
+**2026-12-25 · Organizer simulation.** The [eight-page demo](GUIDE.md#try-work-and-weekend-offline) labels six invented assignments **Demo suggestion**. Actual phone layouts start unclassified. Local edits use **Your choice**, keyed by the phone’s local storage key and bundle ID. No external lookup or automatic inference from folder names. Unassigned apps, including ambiguous items, stay in place. The [rules](../mac/src/organize.rs) group into existing pages or folder pages. Both paths preserved the dock and Travel, moved six apps, produced a stable repeat and reversed in one undo. The [panel checks](../mac/src/organizer_panel.rs) exercised the full fourth page and late artwork. Color ordering uses GPUI’s decoded pixels locally. Missing artwork keeps its slot. Actual App Library categories and alternate icon fidelity are still unknown.
 
 **2026-12-30 · Lookup by bundle ID, observed from this Mac.** Four requests to `https://itunes.apple.com/lookup` with public Apple bundle IDs only. No phone data was sent. `bundleId` accepts several comma-separated identifiers, sent percent-encoded by `curl --data-urlencode`, and returns one result per known app with `bundleId` and `primaryGenreName`. With `country=fr`, 18 of 20 Apple apps came back, including Camera, Messages, Safari, Photos, Wallet, Health and Find My. Settings (`com.apple.Preferences`) and App Store (`com.apple.AppStore`) were absent. Phone came back with `country=us`. Genre names were English with `country=fr`. An unknown identifier is missing from the results without an error. A country that is no storefront (`zz`) gets HTTP 400. A response is about 10 KB per app. Not observed: a batch of 50, a result limit, rate limits, third-party apps and apps sold in one storefront only.
 
@@ -201,7 +201,7 @@ Start with [idevice](https://docs.rs/idevice/latest/idevice/) as a Rust candidat
 
 ### S13 read-only USB comparison
 
-**2026-12-27 · Observed** on iPhone 16 Pro (`iPhone17,1`), iOS 27.2.1 (24B156), macOS 27.2.1 (26B131), idevice 0.1.68. The [probe](../README.md#run-the-probe) matched layout, metrics and inventory across two fresh reads. Four pages held 14, 17, 18 and 15 items, with 24 folders, eight widgets and four dock items. Six display-only records matched placeholders or demoted apps.
+**2026-12-27 · Observed** on iPhone 16 Pro (`iPhone17,1`), iOS 27.2.1 (24B156), macOS 27.2.1 (26B131), idevice 0.1.68. The [probe](GUIDE.md#run-the-probe) matched layout, metrics and inventory across two fresh reads. Four pages held 14, 17, 18 and 15 items, with 24 folders, eight widgets and four dock items. Six display-only records matched placeholders or demoted apps.
 
 A temporary read-only check ran `Snapshot::parse_named`, `Draft::materialize`, binary plist encoding and decoding, then parsed again in memory. The unedited source, cells and records across all 35 lists matched. A fresh USB read also matched. Of 430 inventory IDs, 223 had no corresponding icon and 203 carried a hidden tag. The editor inferred 20 Library entries. Physical membership, page visibility and spacing remain **unknown**. The rehearsal stopped at page count. No device writes, restores or personal captures.
 
@@ -225,7 +225,7 @@ The [opt-in GPUI check](../mac/src/connection.rs) made a dock swap in a Mac draf
 
 ### S14 multi-page Apply
 
-**2026-12-27 · Development scope.** The owner accepted the possibility of manually rebuilding the Home Screen on the authorized iPhone. The development app now offers [full layout Apply and Restore](../README.md#apply-and-restore-an-iphone-layout). The S13 two-app rehearsal remains a narrow regression check. The app validates the actual draft and reopens the serialized target and backup. Restore uses the selected snapshot's complete icon state. The original source, device, build, inventory, grid and non-layout metadata must remain compatible. The final confirmation is required for every physical send.
+**2026-12-27 · Development scope.** The owner accepted the possibility of manually rebuilding the Home Screen on the authorized iPhone. The development app now offers [full layout Apply and Restore](GUIDE.md#apply-and-restore-an-iphone-layout). The S13 two-app rehearsal remains a narrow regression check. The app validates the actual draft and reopens the serialized target and backup. Restore uses the selected snapshot's complete icon state. The original source, device, build, inventory, grid and non-layout metadata must remain compatible. The final confirmation is required for every physical send.
 
 **Observed over USB.** On the same iPhone 16 Pro running iOS 27.3.1 (24C101), macOS 27.2.1 (26B131), idevice 0.1.68, the opt-in [GPUI test](../mac/src/connection.rs) reached the Apply confirmation at 610 × 650 with a Mac-only dock change. It cancelled the sheet, saved a temporary reference and verified a matching Restore was skipped. No USB write, physical restore or retained capture. Repeat with an authorized multi-page phone using `cargo test --locked --offline -p homefolio-mac usb_multi_page_review_and_in_memory_restore_are_read_only -- --ignored`.
 
@@ -251,7 +251,7 @@ The [opt-in GPUI check](../mac/src/connection.rs) made a dock swap in a Mac draf
 
 **Offline evidence.** A temporary GPUI test replayed the saved records locally. Recovery listed all 12 removals, including the display-only icon. The outgoing frame explicitly excluded all 12. The in-memory receiver reconstructed the approved four pages with the page 2 edit. Both review and confirmation controls fit at 610 × 650. [Synthetic tests](../tests/recovery.rs) cover the archive, membership changes and mismatches. [Mac tests](../mac/src/device.rs) reject later phone edits and check that removals include apps missing from the inferred Library panel.
 
-**Hardware still open.** No new send or restore during this investigation. [Review extra page](../README.md#apply-and-restore-an-iphone-layout) targets the approved layout. Review Restore targets the pre-Apply layout. Each requires its own confirmation, backup and single full write. After any confirmed correction, compare the dock and all pages, check the page 2 widget and verify the 12 apps are still available off the Home Screen. Reread once and investigate any difference before another change.
+**Hardware still open.** No new send or restore during this investigation. [Review extra page](GUIDE.md#apply-and-restore-an-iphone-layout) targets the approved layout. Review Restore targets the pre-Apply layout. Each requires its own confirmation, backup and single full write. After any confirmed correction, compare the dock and all pages, check the page 2 widget and verify the 12 apps are still available off the Home Screen. Reread once and investigate any difference before another change.
 
 ### S14 owner report
 

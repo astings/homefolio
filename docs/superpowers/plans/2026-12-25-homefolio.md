@@ -20,7 +20,7 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 ## S01 — Find out what USB can read
 
-- [x] **Deliver a compatibility report and a repeatable read-only probe.** See the [S01 results](../../RESEARCH.md#s01-results), [run instructions](../../../README.md#run-the-probe) and [synthetic layout](../../../tests/fixtures/phone.plist).
+- [x] **Deliver a compatibility report and a repeatable read-only probe.** See the [S01 results](../../RESEARCH.md#s01-results), [run instructions](../../GUIDE.md#run-the-probe) and [synthetic layout](../../../tests/fixtures/phone.plist).
 
 **Pass when** two independent reads on a named model and OS build have been compared with the visible phone. Record stable fields, omissions, trust failures and changes after reconnecting in the research notes. Recommend the smallest layout that could safely be tested in S05. Zero writes.
 
@@ -30,7 +30,7 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [ ] **Deliver one framework decision and a runnable interaction sample.** Use the S01 example. Try GPUI first with several pages of icons, delayed images, a folder and the dock. Check the cost of packaging a Mac app, bundling MCP and integrating signed updates. Record the choice in [research notes](../../RESEARCH.md).
 
-**Trial status** — [GPUI retained](../../RESEARCH.md#s02-results). The [offline sample](../../../README.md#try-the-mac-prototype) launched and passed the interaction checks. Leave this session unchecked until spoken destination feedback is confirmed. The owner deferred that check.
+**Trial status** — [GPUI retained](../../RESEARCH.md#s02-results). The [offline sample](../../GUIDE.md#build-and-start-the-app) launched and passed the interaction checks. Leave this session unchecked until spoken destination feedback is confirmed. The owner deferred that check.
 
 **Pass when** an icon can move across pages by mouse and keyboard while images load, VoiceOver announces the destination, and a packaged app launches on the test Mac. Record observed responsiveness and any blockers. If GPUI requires disproportionate custom work for these basics, try the same exercise in Tauri and document the tradeoff. Keep only the selected approach.
 
@@ -46,7 +46,7 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [x] **Deliver the first usable editor.** Connect S01–S03. Implement the [connect, recognize, arrange and review flow](../../PRODUCT.md#a-first-session-on-the-mac), including real icon loading, placeholders, search, folder and dock moves, multi-selection and visible changes. Keep an offline example for demos and UI checks.
 
-**Result** — [Read-only USB checks](../../RESEARCH.md#s04-results) on one authorized phone and [offline GPUI tests](../../../mac/src/tests.rs) passed. See the [walkthrough](../../../README.md#try-the-mac-prototype) and [handoff](../../LOG.md#2026-12-25--s04).
+**Result** — [Read-only USB checks](../../RESEARCH.md#s04-results) on one authorized phone and [offline GPUI tests](../../../mac/src/tests.rs) passed. See the [walkthrough](../../GUIDE.md#build-and-start-the-app) and [handoff](../../LOG.md#2026-12-25--s04).
 
 **Pass when** a person can locate a particular app across many pages, move it into a folder, change the dock and undo both changes. Repeat with the keyboard. Check cold and warm icon loads, resize, disconnect, locked phone and reconnect. Verify the draft survives and no device write occurs.
 
@@ -64,7 +64,7 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [x] **Deliver a local profile picker with named previews.** Builds on S03–S04. Save, rename, duplicate and reopen profiles for the selected phone. Keep a versioned local format and separate automatic recovery snapshots. Compare saved arrangements with current inventory before preparing a switch.
 
-**Result** — [Work and Weekend](../../../README.md#try-work-and-weekend-offline) survived a relaunch and switched as undoable drafts. [Compatibility tests](../../../mac/src/profiles/tests.rs) passed. Version 1 requires an exact source match. Hardware switching awaits S05.
+**Result** — [Work and Weekend](../../GUIDE.md#try-work-and-weekend-offline) survived a relaunch and switched as undoable drafts. [Compatibility tests](../../../mac/src/profiles/tests.rs) passed. Version 1 requires an exact source match. Hardware switching awaits S05.
 
 **Pass when** Work and Weekend survive relaunch and switching back restores the intended draft. Check new and missing apps, changed grid, wrong phone, damaged profile and unsaved edits. Selecting a profile never writes. Verify switching on hardware through S05 when available.
 
@@ -72,7 +72,7 @@ Each checkbox covers one working session. Use [the log](../../LOG.md) for active
 
 - [x] **Deliver scoped, reversible bulk edits.** Requires S03–S04. Investigate iOS category access, assess a labeled fallback and support user corrections. Offer page or folder grouping, alphabetical sorting and local icon-color sorting. Preview overflow and preserve excluded items.
 
-**Result** — The [offline example](../../../README.md#choose-what-to-organize) passed with both page and folder destinations. [Category sources](../../RESEARCH.md#s07-category-sources) distinguish demo suggestions and local choices. Grouping uses existing destinations.
+**Result** — The [offline example](../../GUIDE.md#choose-what-to-organize) passed with both page and folder destinations. [Category sources](../../RESEARCH.md#s07-category-sources) distinguish demo suggestions and local choices. Grouping uses existing destinations.
 
 **Pass when** the [Business and Entertainment example](../../PRODUCT.md#three-ways-to-prepare-another-layout) works with an ambiguous app, unavailable artwork, a full page and no network. Repeating a sort is stable. A single undo restores the input. Verify the source of each category is understandable and no identifiers leave the Mac without consent.
 
@@ -122,7 +122,7 @@ S11, S12 and the offline portion of S14 can proceed independently. Take one sess
 
 - [ ] Integrate `s10/updates` at `793d6b1` with the UI2, ICON1 and UI3 changes on main. Read `git show s10/updates:docs/UPDATES.md` before merging. Preserve both handoff histories and the unconditional icon copy in [packaging](../../../mac/package.sh). Keep update checks opt-in and installation user-confirmed.
 
-**Pass when** the [workspace checks](../../../README.md#check-the-workspace) and S10 local rehearsal pass together. Verify the icon, menus and bundled MCP in both build modes. Exercise two windows and a delayed download. A drag, an uncommitted folder name, a rename without any move, a changed draft, active sharing or a busy device must postpone restart. Repeat after resolving the edits. Leave signed distribution checks for S16.
+**Pass when** the [workspace checks](../../GUIDE.md#check-the-workspace) and S10 local rehearsal pass together. Verify the icon, menus and bundled MCP in both build modes. Exercise two windows and a delayed download. A drag, an uncommitted folder name, a rename without any move, a changed draft, active sharing or a busy device must postpone restart. Repeat after resolving the edits. Leave signed distribution checks for S16.
 
 **Merged in V1 (2027-01-01).** `s10/updates` is merged into `v1/release` with both histories. `Editor::holds_work` in [`main.rs`](../../../mac/src/main.rs) carries the restart rule, and seven tests cover the six conditions, the all-clear case and two windows. Both build modes pass the workspace checks and the S10 local rehearsal. Not exercised in a running app: the menus, the settings dialog, the postponed alert and a delayed download. They move to S16, so this checkbox stays open.
 
