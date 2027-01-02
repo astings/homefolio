@@ -180,4 +180,6 @@ Start with `cargo test --locked --offline -p homefolio --test recovery`. Extend 
 
 **Feed and key decided in R1 (2027-01-02).** [The 1.0 channel](../../UPDATES.md#the-10-channel) records the feed address, the key's custody and how to withdraw a build. Still open: a license for the repository and the owner's explicit authorization of the public launch.
 
+**Published in R2 (2027-01-02).** The owner asked to publish 8.1, and it is the [latest release](../../LOG.md#2027-01-02--r2-100-published). This checkbox stays open: the clean Mac checks, the upgrade, S05 and the license file are not done.
+
 **Deferred beyond v1** — Wi-Fi, iPad, cloud sync, cross-device profile migration, widget creation or configuration, changing the iPhone wallpaper and further major redesigns. Existing out-of-scope items still require preservation checks before a write.

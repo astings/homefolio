@@ -4,6 +4,10 @@ Arrange an iPhone Home Screen on your Mac. Search for apps, move them across pag
 
 **Homefolio can [apply a draft to the iPhone and restore a saved layout](#apply-and-restore-an-iphone-layout).** Development and release builds run the same checks. You can [compare a draft with your iPhone](#compare-a-draft-with-your-iphone) first. A release build opens with no layout and one **Read iPhone** button. The development build opens on an invented phone instead, and adds an [offline rehearsal](#practice-apply-and-restore) and an [MCP server](#propose-the-same-moves-with-mcp). Save a profile to keep an arrangement on your Mac after quitting. Unsaved drafts and undo history stay in memory.
 
+## Install
+
+Download the ZIP from the [latest release](https://github.com/astings/homefolio/releases/latest), unzip it and move Homefolio to Applications. It needs Apple silicon and macOS 26 or later. [Support and privacy](docs/SUPPORT.md) lists what was checked and what the app stores and sends.
+
 ## Try the Mac prototype
 
 On macOS with stable Rust and Xcode, run the following from the repository root. This builds an ad hoc signed development app for local testing.
@@ -147,7 +151,7 @@ cargo test --workspace --locked
 
 The bundle check uses `jq` to verify the MCP version and both tools without sharing a draft. Regular CI builds the development app. The owner can manually [build a Mac draft release](docs/RELEASE.md) for Developer ID signing, Apple notarization and clean installation checks.
 
-Only [builds with updates](docs/UPDATES.md) include **Homefolio → Check for Updates…** and **Update Settings…**. Daily checks start off. You choose when to download and install. The restart [waits](docs/UPDATES.md#what-users-control) while any window has unsaved changes, an open sheet, MCP sharing or a phone job. The feed is a file of the newest published [release](docs/UPDATES.md#the-10-channel). None is published yet.
+Only [builds with updates](docs/UPDATES.md) include **Homefolio → Check for Updates…** and **Update Settings…**. Daily checks start off. You choose when to download and install. The restart [waits](docs/UPDATES.md#what-users-control) while any window has unsaved changes, an open sheet, MCP sharing or a phone job. The feed is a file of the newest published [release](docs/UPDATES.md#the-10-channel).
 
 ## Project documents
 
